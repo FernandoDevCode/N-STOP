@@ -99,8 +99,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -208,10 +206,7 @@ fun LibraryScreen(
     val likedSources by viewModel.likedSources.collectAsStateWithLifecycle()
 
     // Home's Liked card queued a focus before the tab switch: land on Liked.
-    // The tab is ALSO handed to the content pager — on a cold restore the
-    // pager re-emits its SAVED page through the settled-page push-back and
-    // would clobber this selectTab (device-reproduced); the pager must be
-    // scrolled explicitly, not just the ViewModel state.
+    // Open the dedicated liked collection without a pager or competing state.
     androidx.compose.runtime.LaunchedEffect(Unit) {
         if (viewModel.consumeDeepLinkFocus() == com.stash.core.data.navigation.LibraryFocus.LIKED) {
             viewModel.selectTab(LibraryTab.LIKED)
@@ -747,9 +742,18 @@ internal fun LibraryContent(
                 LibraryToolGlyph(LibraryGlyph.Search, stringResource(R.string.nostop_library_search))
             }
             } else {
-                Spacer(Modifier.weight(1f))
+                Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable { sortFilterOpen = true },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LibraryToolGlyph(LibraryGlyph.Filter, null)
+                    Text(stringResource(when (state.sortOrder) {
+                        SortOrder.RECENT -> R.string.sonora_library_recent_sort
+                        SortOrder.ALPHABETICAL -> R.string.sonora_library_alpha_sort
+                        SortOrder.MOST_PLAYED -> R.string.sonora_library_played_sort
+                        SortOrder.DURATION -> R.string.sonora_library_duration_sort
+                    }), style = VisualDesign.Body, color = VisualDesign.Muted, maxLines = 2)
+                }
             }
-            IconButton(onClick = { sortFilterOpen = true }) {
+            if (detail) IconButton(onClick = { sortFilterOpen = true }) {
                 LibraryToolGlyph(LibraryGlyph.Filter, stringResource(R.string.nostop_library_sort_filter))
             }
             // Preserve all existing library tools in the real overflow menu.
@@ -1558,15 +1562,15 @@ private fun PlaylistsGrid(
                 item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                     EmptyTabMessage(
                         noMatch = noMatch,
-                        fallback = if (anyServiceConnected) "Sync your playlists to see them here"
-                        else "Connect a service in Settings to see your playlists",
+                        fallback = stringResource(R.string.sonora_library_empty_collections),
                         onClear = onClearFilters,
                     )
                 }
             }
             items(playlists, key = { "playlist:${it.id}" }) { playlist ->
                 VisualLibraryRow(VisualCard(playlist.id.toString(), playlist.name,
-                    stringResource(R.string.sonora_library_playlist_type) + " · " + playlist.trackCount,
+                    (if (playlist.pinned) stringResource(R.string.sonora_library_pinned) + " · " else "") +
+                        stringResource(R.string.sonora_library_playlist_type) + " · " + playlist.trackCount,
                     playlist.artUrl), { onPlayPlaylist(playlist) }, { selectedPlaylist = playlist })
             }
             items(artists, key = { "artist:${it.name}" }) { artist ->
@@ -1583,11 +1587,12 @@ private fun PlaylistsGrid(
             state = gridState,
             // Pinned playlists lead (A–Z among themselves), so the letters run A–Z twice:
             // each bubble is still the letter of the playlist under it.
-            sectionLabel = if (alphabetical && collectionTab == LibraryTab.PLAYLISTS) {
-                alphabeticalSectionLabel(playlists, leadingItems = 1 + if (showLiked) 1 else 0) { it.name }
-            } else {
-                null
-            },
+            sectionLabel = if (alphabetical) when (collectionTab) {
+                LibraryTab.PLAYLISTS -> alphabeticalSectionLabel(playlists, leadingItems = 1 + if (showLiked) 1 else 0) { it.name }
+                LibraryTab.ARTISTS -> alphabeticalSectionLabel(artists, leadingItems = 1) { it.name }
+                LibraryTab.ALBUMS -> alphabeticalSectionLabel(albums, leadingItems = 1) { it.name }
+                else -> null
+            } else null,
         )
     }
 
