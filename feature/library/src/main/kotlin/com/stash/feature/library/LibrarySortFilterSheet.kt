@@ -44,6 +44,7 @@ fun LibrarySortFilterSheet(
     onFilterSelected: (SourceFilter) -> Unit,
     onDismiss: () -> Unit,
     sheetState: SheetState = rememberModalBottomSheetState(),
+    likedOriginContent: (@Composable () -> Unit)? = null,
 ) {
     val sorts = buildList {
         add(SortOrder.RECENT to "Recently added")
@@ -96,6 +97,8 @@ fun LibrarySortFilterSheet(
                     }
                 }
             }
+
+            likedOriginContent?.invoke()
 
             if (showSourceFilter) {
                 SheetLabel("SHOW ONLY")
