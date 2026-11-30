@@ -25,6 +25,8 @@ import com.stash.core.model.Track
 internal val RowHorizontalPadding = 20.dp
 internal val ArtSize = 48.dp
 internal val ArtGap = 12.dp
+internal val LibraryArtSize = 44.dp
+internal val LibraryArtGap = 16.dp
 internal val SmallGap = 8.dp
 internal val BadgeGap = 4.dp
 internal val MoreButtonSize = 32.dp
@@ -97,7 +99,7 @@ internal fun rememberTrackListItemFit(
 ): TrackRowFit {
     val density = LocalDensity.current
     val typography = MaterialTheme.typography
-    val titleStyle = if (libraryAppearance) typography.bodyLarge.copy(fontWeight = FontWeight.Medium) else typography.bodyMedium
+    val titleStyle = if (libraryAppearance) typography.bodyLarge.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium) else typography.bodyMedium
     val smallStyle = typography.bodySmall
     val labelStyle = typography.labelSmall
 
@@ -116,7 +118,7 @@ internal fun rememberTrackListItemFit(
             // Trailing status slot: spinner, equaliser icon, or the duration.
             val statusWidth = when {
                 isResolving -> ResolvingSize.roundToPx()
-                isPlaying -> PlayingIconSize.roundToPx()
+                isPlaying -> if (libraryAppearance) 19.dp.roundToPx() else PlayingIconSize.roundToPx()
                 else -> textWidth(formatDuration(track.durationMs), smallStyle)
             }
 
@@ -145,7 +147,8 @@ internal fun rememberTrackListItemFit(
             // Everything that isn't the title column, with labels shown.
             val fixed = 2 * RowHorizontalPadding.roundToPx() +
                 (if (selectionActive) CheckboxWidth.roundToPx() + SmallGap.roundToPx() else 0) +
-                ArtSize.roundToPx() + ArtGap.roundToPx() +
+                (if (libraryAppearance) LibraryArtSize else ArtSize).roundToPx() +
+                (if (libraryAppearance) LibraryArtGap else ArtGap).roundToPx() +
                 SmallGap.roundToPx() + statusWidth +
                 (if (libraryAppearance) 0 else SmallGap.roundToPx() + dotsWidth + labelsExtra) +
                 (if (hasMoreButton) MoreButtonSize.roundToPx() else 0)
