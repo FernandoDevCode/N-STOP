@@ -31,6 +31,10 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -89,6 +93,8 @@ fun TrackListItem(
     selected: Boolean = false,
     /** Only opt-in exceptional surfaces show a permanent overflow icon. */
     showMoreButton: Boolean = false,
+    /** Library-only visual treatment; other callers keep their existing layout. */
+    libraryAppearance: Boolean = false,
 ) {
     val hasMoreButton = !selectionActive && showMoreButton && onMoreClick != null
     // Inside a TrackRowFitScope the list shares one width reading and one text measurer; on its own
@@ -100,7 +106,7 @@ fun TrackListItem(
             track, environment.rowWidth, environment.measurer, isPlaying, isResolving, selectionActive, hasMoreButton,
         )
         TrackListItemRow(
-            track, onClick, modifier, isPlaying, onMoreClick, onLongPress, isResolving, selectionActive, selected, showMoreButton, fit,
+            track, onClick, modifier, isPlaying, onMoreClick, onLongPress, isResolving, selectionActive, selected, showMoreButton, fit, libraryAppearance,
         )
     } else {
         BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
@@ -108,7 +114,7 @@ fun TrackListItem(
                 track, maxWidth, rememberTextMeasurer(), isPlaying, isResolving, selectionActive, hasMoreButton,
             )
             TrackListItemRow(
-                track, onClick, Modifier, isPlaying, onMoreClick, onLongPress, isResolving, selectionActive, selected, showMoreButton, fit,
+                track, onClick, Modifier, isPlaying, onMoreClick, onLongPress, isResolving, selectionActive, selected, showMoreButton, fit, libraryAppearance,
             )
         }
     }
@@ -129,16 +135,17 @@ private fun TrackListItemRow(
     selected: Boolean,
     showMoreButton: Boolean,
     fit: TrackRowFit,
+    libraryAppearance: Boolean,
 ) {
     val haptic = LocalHapticFeedback.current
     val optionsLabel = stringResource(R.string.sonora_track_options)
     val longAction = if (selectionActive) onLongPress else onLongPress ?: onMoreClick
     val extendedColors = StashTheme.extendedColors
-    val primaryColor = MaterialTheme.colorScheme.primary
+    val primaryColor = if (libraryAppearance) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.primary
 
     // Subtle background highlight when this track is currently playing.
     val rowBackground = if (isPlaying) {
-        primaryColor.copy(alpha = 0.06f)
+        primaryColor.copy(alpha = if (libraryAppearance) 0.10f else 0.06f)
     } else {
         androidx.compose.ui.graphics.Color.Transparent
     }
@@ -147,6 +154,13 @@ private fun TrackListItemRow(
         modifier = modifier
             .fillMaxWidth()
             .background(rowBackground)
+            .then(if (libraryAppearance && isPlaying) Modifier.drawBehind {
+                val start = Offset(3.dp.toPx(), 9.dp.toPx())
+                val end = Offset(start.x, size.height - 9.dp.toPx())
+                drawLine(primaryColor.copy(alpha = .12f), start, end, 8.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(primaryColor.copy(alpha = .30f), start, end, 4.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(primaryColor, start, end, 2.dp.toPx(), cap = StrokeCap.Round)
+            } else Modifier)
             .combinedClickable(
                 onClick = onClick,
                 onLongClickLabel = if (!selectionActive && longAction != null) optionsLabel else null,
@@ -232,7 +246,7 @@ private fun TrackListItemRow(
             ) {
                 Text(
                     text = track.title,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = if (libraryAppearance) MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium) else MaterialTheme.typography.bodyMedium,
                     color = if (isPlaying) primaryColor else MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -247,13 +261,22 @@ private fun TrackListItemRow(
                     )
                 }
             }
-            Text(
-                text = track.artist,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = track.artist,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (libraryAppearance) Modifier.weight(1f, fill = false) else Modifier,
+                )
+                if (libraryAppearance) {
+                    SourceIndicator(source = track.source, showLabel = false, monochrome = true)
+                }
+            }
         }
 
         Spacer(modifier = Modifier.width(SmallGap))
@@ -281,7 +304,7 @@ private fun TrackListItemRow(
         Spacer(modifier = Modifier.width(SmallGap))
 
         // -- Source indicator dot + label (dots only when space is tight) --
-        SourceIndicator(source = track.source, showLabel = fit.showSourceLabels)
+        if (!libraryAppearance) SourceIndicator(source = track.source, showLabel = fit.showSourceLabels)
 
         // -- Overflow menu (only when not selecting) --
         if (!selectionActive && showMoreButton && onMoreClick != null) {
