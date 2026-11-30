@@ -15,6 +15,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -89,6 +92,12 @@ class LibraryMineralCaptureTest(private val width: Int, private val fontScale: F
         compose.onNodeWithText("Músicas").assertDoesNotExist()
         compose.onNodeWithText("Curtidas").assertIsSelected()
         compose.onNodeWithText("Todas").assertIsSelected()
+        for (label in listOf("Curtidas", "Playlists", "Artistas", "Álbuns")) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals("Category must not break: $label", 1, layouts.single().lineCount)
+        }
         val bounds = compose.onNodeWithTag("library-capture").fetchSemanticsNode().boundsInRoot
         compose.runOnIdle {
             val output = File("build/reports/tests/testDebugUnitTest/sonora-library").apply { mkdirs() }
