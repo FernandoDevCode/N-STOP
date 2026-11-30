@@ -44,6 +44,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import com.stash.core.ui.visual.MineralEmission
+import com.stash.core.ui.visual.LocalVisualDark
 import coil3.compose.AsyncImage
 import com.stash.core.model.MusicSource
 import com.stash.core.model.Track
@@ -148,11 +154,14 @@ private fun TrackListItemRow(
         androidx.compose.ui.graphics.Color.Transparent
     }
 
+    val libraryDark = libraryAppearance && LocalVisualDark.current
     Box {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(rowBackground)
+            .then(if (libraryDark && isPlaying) Modifier.background(Brush.horizontalGradient(
+                listOf(androidx.compose.ui.graphics.Color(0xFF353944), androidx.compose.ui.graphics.Color(0xFF292D37), androidx.compose.ui.graphics.Color(0xFF2D303A)),
+            )) else Modifier.background(rowBackground))
             .combinedClickable(
                 onClick = onClick,
                 onLongClickLabel = if (!selectionActive && longAction != null) optionsLabel else null,
@@ -172,7 +181,7 @@ private fun TrackListItemRow(
                     })
                 }
             }
-            .padding(horizontal = RowHorizontalPadding, vertical = 8.dp),
+            .padding(horizontal = RowHorizontalPadding, vertical = if (libraryAppearance) 6.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // -- Leading selection checkbox (only while selecting) --
@@ -190,7 +199,7 @@ private fun TrackListItemRow(
         val artUrl = track.albumArtPath ?: track.albumArtUrl
         Box(
             modifier = Modifier
-                .size(ArtSize)
+                .size(if (libraryAppearance) LibraryArtSize else ArtSize)
                 .clip(RoundedCornerShape(8.dp))
                 .background(extendedColors.elevatedSurface),
             contentAlignment = Alignment.Center,
@@ -212,7 +221,21 @@ private fun TrackListItemRow(
             }
         }
 
-        Spacer(modifier = Modifier.width(ArtGap))
+        Spacer(modifier = Modifier.width(if (libraryAppearance) LibraryArtGap else ArtGap))
+        if (libraryAppearance && isPlaying && !isResolving) {
+            val glyph: androidx.compose.ui.graphics.drawscope.DrawScope.(androidx.compose.ui.graphics.Color) -> Unit = androidx.compose.runtime.remember {
+                { color ->
+                    val heights = listOf(.43f, .82f, .58f, .33f)
+                    heights.forEachIndexed { index, height ->
+                        val x = size.width * (.23f + index * .18f)
+                        drawLine(color, Offset(x, size.height * (1f - height) / 2f),
+                            Offset(x, size.height * (1f + height) / 2f), 1.25.dp.toPx(), StrokeCap.Round)
+                    }
+                }
+            }
+            MineralEmission(true, Modifier.size(14.dp).semantics { contentDescription = "Now playing" }, mask = glyph)
+            Spacer(Modifier.width(5.dp))
+        }
 
         // -- Title + artist column (takes available space) --
         Column(
@@ -238,7 +261,7 @@ private fun TrackListItemRow(
             ) {
                 Text(
                     text = track.title,
-                    style = if (libraryAppearance) MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium) else MaterialTheme.typography.bodyMedium,
+                    style = if (libraryAppearance) MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium) else MaterialTheme.typography.bodyMedium,
                     color = if (isPlaying) primaryColor else MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -259,13 +282,14 @@ private fun TrackListItemRow(
             ) {
                 Text(
                     text = track.artist,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = if (libraryAppearance) MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp) else MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = if (libraryAppearance) Modifier.weight(1f, fill = false) else Modifier,
                 )
                 if (libraryAppearance) {
+                    Text("·", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     SourceIndicator(source = track.source, showLabel = false, monochrome = true)
                 }
             }
@@ -280,6 +304,7 @@ private fun TrackListItemRow(
                 color = primaryColor,
                 strokeWidth = 2.dp,
             )
+            isPlaying && libraryAppearance -> Unit
             isPlaying -> Icon(
                 imageVector = Icons.Default.GraphicEq,
                 contentDescription = "Now playing",
@@ -311,8 +336,8 @@ private fun TrackListItemRow(
         }
     }
     if (libraryAppearance && isPlaying) {
-        MineralGlow(width = 2.25.dp, height = 42.dp, haloSpace = 8.dp,
-            modifier = Modifier.align(Alignment.CenterStart).padding(start = 1.dp))
+        MineralGlow(width = 2.25.dp, height = 40.dp, haloSpace = 8.dp,
+            centerOffsetX = (-6).dp, modifier = Modifier.align(Alignment.CenterStart))
     }
     }
 }
