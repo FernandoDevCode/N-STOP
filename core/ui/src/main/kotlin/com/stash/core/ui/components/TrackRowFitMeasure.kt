@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -92,17 +93,18 @@ internal fun rememberTrackListItemFit(
     isResolving: Boolean,
     selectionActive: Boolean,
     hasMoreButton: Boolean,
+    libraryAppearance: Boolean = false,
 ): TrackRowFit {
     val density = LocalDensity.current
     val typography = MaterialTheme.typography
-    val titleStyle = typography.bodyMedium
+    val titleStyle = if (libraryAppearance) typography.bodyLarge.copy(fontWeight = FontWeight.Medium) else typography.bodyMedium
     val smallStyle = typography.bodySmall
     val labelStyle = typography.labelSmall
 
     return remember(
         measurer, density, rowWidth, track.title, track.durationMs, track.source,
         track.fileFormat, track.bitsPerSample, track.sampleRateHz,
-        isPlaying, isResolving, selectionActive, hasMoreButton,
+        isPlaying, isResolving, selectionActive, hasMoreButton, libraryAppearance,
         titleStyle, smallStyle, labelStyle,
     ) {
         // Unbounded width (e.g. a horizontally scrolling parent): everything fits.
@@ -119,7 +121,7 @@ internal fun rememberTrackListItemFit(
             }
 
             // Source indicator: dots always, labels optionally.
-            val labels = sourceIndicatorLabels(track.source)
+            val labels = if (libraryAppearance) emptyList() else sourceIndicatorLabels(track.source)
             val spacing = SourceIndicatorSpacing.roundToPx()
             val dotsWidth = if (labels.isEmpty()) {
                 0
@@ -145,7 +147,7 @@ internal fun rememberTrackListItemFit(
                 (if (selectionActive) CheckboxWidth.roundToPx() + SmallGap.roundToPx() else 0) +
                 ArtSize.roundToPx() + ArtGap.roundToPx() +
                 SmallGap.roundToPx() + statusWidth +
-                SmallGap.roundToPx() + dotsWidth + labelsExtra +
+                (if (libraryAppearance) 0 else SmallGap.roundToPx() + dotsWidth + labelsExtra) +
                 (if (hasMoreButton) MoreButtonSize.roundToPx() else 0)
 
             val titleMin = TitleMinShare.roundToPx()
