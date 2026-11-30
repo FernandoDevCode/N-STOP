@@ -615,10 +615,10 @@ class LibraryViewModel @Inject constructor(
     private fun navigateCollection(target: LibraryTab) {
         val current = _controls.value.activeTab
         if (!current.isTrackCollection && target.isTrackCollection) collectionReturnTab = current
+        val crossingCollection = current != target && (current.isTrackCollection || target.isTrackCollection)
+        if (crossingCollection) _searchQuery.value = ""
         _controls.update {
-            it.copy(activeTab = target,
-                searchQuery = if (it.activeTab.isTrackCollection != target.isTrackCollection ||
-                    (it.activeTab.isTrackCollection && it.activeTab != target)) "" else it.searchQuery)
+            it.copy(activeTab = target, searchQuery = if (crossingCollection) "" else it.searchQuery)
         }
     }
 
