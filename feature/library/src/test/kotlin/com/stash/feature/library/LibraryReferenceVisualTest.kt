@@ -38,15 +38,14 @@ class LibraryReferenceVisualTest {
                     var source by remember { mutableStateOf("Todas") }
                     Column(Modifier.width(360.dp)) {
                         LibraryUnderlineTabs(
-                            labels = listOf("Músicas", "Curtidas", "Playlists", "Artistas", "Álbuns"),
+                            labels = listOf("Curtidas", "Playlists", "Artistas", "Álbuns"),
                             selected = category,
                             onSelect = { category = it },
                         )
-                        LibraryUnderlineTabs(
+                        LibraryOriginSelector(
                             labels = listOf("Todas", "Sonora", "Spotify"),
                             selected = source,
                             onSelect = { source = it },
-                            compact = true,
                         )
                     }
                 }
@@ -56,7 +55,8 @@ class LibraryReferenceVisualTest {
         compose.onNodeWithText("Todas").assertIsSelected()
         compose.onNodeWithText("Spotify").performClick().assertIsSelected()
         compose.onNodeWithText("Curtidas").assertIsSelected()
-        compose.onNodeWithText("Músicas").performClick().assertIsSelected()
+        compose.onNodeWithText("Músicas").assertDoesNotExist()
+        compose.onNodeWithText("Playlists").performClick().assertIsSelected()
         compose.onNodeWithText("Curtidas").assertIsNotSelected()
         compose.onNodeWithText("Spotify").assertIsSelected()
     }
