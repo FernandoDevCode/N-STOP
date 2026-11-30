@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.semantics.Role
@@ -641,7 +642,7 @@ private fun LibraryContent(
             Column(Modifier.weight(1f)) {
                 Text(
                     stringResource(R.string.sonora_library_heading),
-                    style = VisualDesign.PageTitle,
+                    style = VisualDesign.HeroTitle,
                     color = VisualDesign.Ink,
                     modifier = Modifier.semantics { heading() },
                 )
@@ -932,7 +933,7 @@ private fun LibraryContent(
 
 /** Flat, scrollable tabs: no pill backgrounds and no clipped categories on narrow phones. */
 @Composable
-private fun LibraryUnderlineTabs(
+internal fun LibraryUnderlineTabs(
     labels: List<String>,
     selected: String,
     onSelect: (String) -> Unit,
@@ -942,7 +943,7 @@ private fun LibraryUnderlineTabs(
     val ink = VisualDesign.Ink
     val muted = VisualDesign.Muted
     Row(
-        modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+        modifier.fillMaxWidth().selectableGroup().horizontalScroll(rememberScrollState())
             .padding(horizontal = VisualDesign.Gutter),
         horizontalArrangement = Arrangement.spacedBy(if (compact) 20.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
