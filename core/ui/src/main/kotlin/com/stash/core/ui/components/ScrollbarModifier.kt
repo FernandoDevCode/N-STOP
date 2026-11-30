@@ -106,9 +106,25 @@ private fun DrawScope.clampedThumbFraction(rawFraction: Float): Float =
  * oversized full-width header item, and averaging it in makes the position
  * estimate lurch whenever the header scrolls in or out of the viewport.
  */
-private fun avgSizeSkippingHeader(items: List<Pair<Int, Int>>): Float {
-    val body = items.filter { it.first != 0 }.ifEmpty { items }
-    return body.sumOf { it.second }.toFloat() / body.size
+private inline fun <T> avgSizeSkippingHeader(
+    items: List<T>,
+    index: (T) -> Int,
+    extent: (T) -> Int,
+): Float {
+    var bodySum = 0L
+    var bodyCount = 0
+    var totalSum = 0L
+    for (i in items.indices) {
+        val item = items[i]
+        val length = extent(item)
+        totalSum += length
+        if (index(item) != 0) {
+            bodySum += length
+            bodyCount++
+        }
+    }
+    return if (bodyCount > 0) bodySum.toFloat() / bodyCount
+    else totalSum.toFloat() / items.size.coerceAtLeast(1)
 }
 
 /**
@@ -434,7 +450,7 @@ fun BoxScope.VerticalScrollbar(
             val totalItems = layout.totalItemsCount
             if (totalItems == 0 || layout.visibleItemsInfo.isEmpty()) return@drawWithContent
             val firstVisible = layout.visibleItemsInfo.first()
-            val avgItemSize = avgSizeSkippingHeader(layout.visibleItemsInfo.map { it.index to it.size })
+            val avgItemSize = avgSizeSkippingHeader(layout.visibleItemsInfo, { it.index }, { it.size })
             val estimatedTotalHeight = avgItemSize * totalItems
             if (estimatedTotalHeight <= layout.viewportEndOffset) return@drawWithContent
 
@@ -475,7 +491,7 @@ fun BoxScope.VerticalScrollbar(
                     val total = layout.totalItemsCount
                     if (total > 0 && layout.visibleItemsInfo.isNotEmpty()) {
                         val avgItemSize =
-                            avgSizeSkippingHeader(layout.visibleItemsInfo.map { it.index to it.size })
+                            avgSizeSkippingHeader(layout.visibleItemsInfo, { it.index }, { it.size })
                         val maxScrollPx =
                             (avgItemSize * total - layout.viewportEndOffset).coerceAtLeast(0f)
                         val targetPx = progress * maxScrollPx
@@ -525,7 +541,7 @@ fun BoxScope.VerticalScrollbar(
             if (totalItems == 0 || layout.visibleItemsInfo.isEmpty()) return@drawWithContent
             val firstVisible = layout.visibleItemsInfo.first()
             val avgItemHeight =
-                avgSizeSkippingHeader(layout.visibleItemsInfo.map { it.index to it.size.height })
+                avgSizeSkippingHeader(layout.visibleItemsInfo, { it.index }, { it.size.height })
             val columns = layout.visibleItemsInfo.map { it.column }.distinct().size.coerceAtLeast(1)
             val totalRows = (totalItems + columns - 1) / columns
             val estimatedTotalHeight = avgItemHeight * totalRows
@@ -565,7 +581,7 @@ fun BoxScope.VerticalScrollbar(
                             .map { it.column }.distinct().size.coerceAtLeast(1)
                         val totalRows = (totalItems + columns - 1) / columns
                         val avgRowHeight = avgSizeSkippingHeader(
-                            layout.visibleItemsInfo.map { it.index to it.size.height },
+                            layout.visibleItemsInfo, { it.index }, { it.size.height },
                         )
                         val maxScrollPx =
                             (avgRowHeight * totalRows - layout.viewportEndOffset).coerceAtLeast(0f)
