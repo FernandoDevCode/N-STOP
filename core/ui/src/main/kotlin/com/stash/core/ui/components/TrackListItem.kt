@@ -103,7 +103,7 @@ fun TrackListItem(
     val environment = LocalTrackRowFitEnvironment.current
     if (environment != null) {
         val fit = rememberTrackListItemFit(
-            track, environment.rowWidth, environment.measurer, isPlaying, isResolving, selectionActive, hasMoreButton,
+            track, environment.rowWidth, environment.measurer, isPlaying, isResolving, selectionActive, hasMoreButton, libraryAppearance,
         )
         TrackListItemRow(
             track, onClick, modifier, isPlaying, onMoreClick, onLongPress, isResolving, selectionActive, selected, showMoreButton, fit, libraryAppearance,
@@ -111,7 +111,7 @@ fun TrackListItem(
     } else {
         BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
             val fit = rememberTrackListItemFit(
-                track, maxWidth, rememberTextMeasurer(), isPlaying, isResolving, selectionActive, hasMoreButton,
+                track, maxWidth, rememberTextMeasurer(), isPlaying, isResolving, selectionActive, hasMoreButton, libraryAppearance,
             )
             TrackListItemRow(
                 track, onClick, Modifier, isPlaying, onMoreClick, onLongPress, isResolving, selectionActive, selected, showMoreButton, fit, libraryAppearance,
@@ -301,7 +301,7 @@ private fun TrackListItemRow(
             )
         }
 
-        Spacer(modifier = Modifier.width(SmallGap))
+        if (!libraryAppearance) Spacer(modifier = Modifier.width(SmallGap))
 
         // -- Source indicator dot + label (dots only when space is tight) --
         if (!libraryAppearance) SourceIndicator(source = track.source, showLabel = fit.showSourceLabels)
