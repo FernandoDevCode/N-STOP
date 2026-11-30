@@ -1,6 +1,9 @@
 package com.stash.core.ui.visual
 
 import android.graphics.Bitmap
+import android.util.LruCache
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -82,6 +85,24 @@ private fun gaussian(mask: FloatArray, width: Int, height: Int, sigma: Float): F
     return output
 }
 
+// Only stable, explicitly identified silhouettes enter this bounded cache.
+// A lazy row leaving the viewport must not evict its optical mask; eviction
+// never recycles a bitmap that a current draw node may still reference.
+private data class EmissionKey(
+    val shape: Any,
+    val size: Size,
+    val density: Float,
+    val fontScale: Float,
+    val layoutDirection: LayoutDirection,
+    val style: MineralGlowStyle,
+)
+private data class EmissionRaster(val image: ImageBitmap, val offset: Offset)
+private val emissionCache = object : LruCache<EmissionKey, EmissionRaster>(2 * 1024 * 1024) {
+    override fun sizeOf(key: EmissionKey, value: EmissionRaster): Int =
+        value.image.width * value.image.height * 4
+}
+private data class RoundedEmissionShape(val width: Dp, val height: Dp, val offsetX: Dp)
+
 /**
  * One deterministic bitmap bloom on every Android version, including software
  * screenshot canvases. Independent inner and outer Gaussian masks add their
@@ -97,6 +118,7 @@ fun MineralEmission(
     modifier: Modifier,
     style: MineralGlowStyle = MineralLight.Default,
     mask: DrawScope.(Color) -> Unit,
+    cacheKey: Any? = null,
 ) {
     val dark = LocalVisualDark.current
     val core = if (dark) style.core else MaterialTheme.colorScheme.onBackground
@@ -107,7 +129,12 @@ fun MineralEmission(
         // The halo is low-frequency; cap its raster resolution on high-DPI devices.
         // The independently drawn core remains at full native resolution.
         val rasterScale = (1.5f / density).coerceAtMost(1f)
-        val glow = if (dark && size.width > 0f && size.height > 0f) {
+        val key = cacheKey?.let { EmissionKey(it, size, density, fontScale, layoutDirection, style) }
+        var glow = if (dark && key != null) emissionCache.get(key) else null
+        // Defer the expensive convolution until the indicator emits light.
+        // Inactive tabs never allocate a mask just because they are composed.
+        fun buildGlow(): EmissionRaster? {
+            if (!dark || size.width <= 0f || size.height <= 0f) return null
             val innerSigma = (style.innerRadius.toPx() * .40f * rasterScale).coerceAtLeast(.5f)
             val outerSigma = (style.outerRadius.toPx() * .72f * rasterScale).coerceAtLeast(.5f)
             val pad = ceil(maxOf(innerSigma, outerSigma) * 3f).toInt() + 1
@@ -132,11 +159,14 @@ fun MineralEmission(
                 pixels[i] = (light.times(255).roundToInt() shl 24) or 0x00FFFFFF
             }
             bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
-            bitmap.asImageBitmap() to Offset(-pad.toFloat(), -pad.toFloat())
-        } else null
+            val raster = EmissionRaster(bitmap.asImageBitmap(), Offset(-pad.toFloat(), -pad.toFloat()))
+            if (key != null) emissionCache.put(key, raster)
+            return raster
+        }
         onDrawBehind {
             val energy = strength.value
             if (energy > 0f) {
+                if (glow == null && dark) glow = key?.let { emissionCache.get(it) } ?: buildGlow()
                 glow?.let { (image, offset) ->
                     scale(1f / rasterScale, pivot = Offset.Zero) {
                         drawImage(image, topLeft = offset, alpha = energy)
@@ -169,5 +199,6 @@ fun MineralGlow(
             )
         }
     }
-    MineralEmission(active, modifier.size(width + haloSpace * 2, height + haloSpace * 2), style, mask)
+    val key = remember(width, height, centerOffsetX) { RoundedEmissionShape(width, height, centerOffsetX) }
+    MineralEmission(active, modifier.size(width + haloSpace * 2, height + haloSpace * 2), style, mask, cacheKey = key)
 }

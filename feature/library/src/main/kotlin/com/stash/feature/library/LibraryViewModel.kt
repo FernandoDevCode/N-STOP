@@ -18,6 +18,7 @@ import com.stash.data.download.files.LocalImportCoordinator
 import com.stash.data.download.files.LocalImportState
 import com.stash.core.model.Playlist
 import com.stash.core.model.Track
+import com.stash.core.model.PlayerState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -65,6 +66,10 @@ private val LOSSLESS_CODECS = setOf("flac", "alac", "wav", "ape", "tta", "wv", "
  * if this ever folds accents or skips a leading "The", the bubble must too.
  */
 internal val alphabeticalOrder: Comparator<String> = String.CASE_INSENSITIVE_ORDER
+
+/** The Library paints track identity, not progress, queue or transport ticks. */
+internal fun Flow<PlayerState>.libraryPlayingTrackIds(): Flow<Long?> =
+    map { it.currentTrack?.id }.distinctUntilChanged()
 
 /** Shared track search predicate — every Library list matches title/artist/album. */
 private fun Track.matchesQuery(query: String): Boolean =
@@ -476,12 +481,7 @@ class LibraryViewModel @Inject constructor(
             // active source/search filter, which only narrows the visible list).
             librarySongCount = allTracks.size,
         )
-    }.combine(playerRepository.playerState) { libraryState, playerState ->
-        // Overlay the currently-playing track ID so the UI can highlight it.
-        libraryState.copy(
-            currentlyPlayingTrackId = playerState.currentTrack?.id,
-        )
-    }.combine(artistImageDao.observeAll()) { libraryState, images ->
+    }.combine(artistImageDao.observeAll().distinctUntilChanged()) { libraryState, images ->
         // Overlay real artist photos (ArtistImageBackfillWorker output) keyed
         // by the SAME primary-artist name the Artists tab groups by. Artists
         // without a photo keep photoUrl = null → UI falls back to artUrl.
@@ -491,6 +491,10 @@ class LibraryViewModel @Inject constructor(
             singleTrackArtists = libraryState.singleTrackArtists
                 .map { it.copy(photoUrl = photoByName[it.name]) },
         )
+    }.combine(playerRepository.playerState.libraryPlayingTrackIds()) { libraryState, trackId ->
+        // Only an actual identity change crosses this boundary. Photo maps and
+        // collection projections never rerun on the 250ms progress clock.
+        libraryState.copy(currentlyPlayingTrackId = trackId)
     }
         // The whole filter+sort+lowercase pipeline above re-runs on every
         // keystroke AND every Room invalidation; on a >1k-track library that
@@ -539,22 +543,27 @@ class LibraryViewModel @Inject constructor(
                 LikedFilter.SPOTIFY -> external.filter { it.source == MusicSource.SPOTIFY || it.source == MusicSource.BOTH }
                 LikedFilter.YOUTUBE -> external.filter { it.source == MusicSource.YOUTUBE }
             }
-        }.flatMapLatest { playlists ->
-            if (playlists.isEmpty()) {
+        }.map { playlists -> playlists.map { it.id }.distinct() }
+            .distinctUntilChanged()
+            .flatMapLatest { playlistIds ->
+            if (playlistIds.isEmpty()) {
                 flowOf(emptyList())
             } else {
-                combine(playlists.map { musicRepository.getTracksByPlaylist(it.id) }) { arrays ->
+                combine(playlistIds.map { musicRepository.getTracksByPlaylist(it) }) { arrays ->
                     mergeLikedMemberships(arrays.flatMap { it.toList() })
                 }
             }
         }.let { likedFlow ->
-            combine(likedFlow, _controls) { tracks, controls ->
-                val query = controls.searchQuery.trim().lowercase()
+            // Only query and order affect this projection. Navigation and
+            // download-source filters must not re-sort a large liked collection.
+            val likedControls = _controls.map { it.searchQuery to it.sortOrder }.distinctUntilChanged()
+            combine(likedFlow, likedControls) { tracks, (searchQuery, sortOrder) ->
+                val query = searchQuery.trim().lowercase()
                 val narrowed = if (query.isEmpty()) tracks else tracks.filter { it.matchesQuery(query) }
                 // #455: the merged list arrives as each source's playlist glued end to
                 // end in position order, and the sort control never reached it — a song
                 // liked today sat in the middle. Sort here, where the list is complete.
-                sortLikedTracks(narrowed, controls.sortOrder)
+                sortLikedTracks(narrowed, sortOrder)
             }
         }
             // Same rationale as uiState: dedupe + search filtering is pure

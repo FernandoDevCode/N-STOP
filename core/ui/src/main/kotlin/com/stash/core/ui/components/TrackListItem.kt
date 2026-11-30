@@ -233,7 +233,8 @@ private fun TrackListItemRow(
                     }
                 }
             }
-            MineralEmission(true, Modifier.size(14.dp).semantics { contentDescription = "Now playing" }, mask = glyph)
+            MineralEmission(true, Modifier.size(14.dp).semantics { contentDescription = "Now playing" },
+                mask = glyph, cacheKey = "library-playing-equalizer-v1")
             Spacer(Modifier.width(5.dp))
         }
 
@@ -312,7 +313,7 @@ private fun TrackListItemRow(
                 modifier = Modifier.size(PlayingIconSize),
             )
             track.durationMs > 0L -> Text(
-                text = formatDuration(track.durationMs),
+                text = androidx.compose.runtime.remember(track.durationMs) { formatDuration(track.durationMs) },
                 style = MaterialTheme.typography.bodySmall,
                 color = extendedColors.textTertiary,
             )

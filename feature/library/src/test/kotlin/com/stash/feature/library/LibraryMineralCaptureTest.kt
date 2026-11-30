@@ -21,6 +21,12 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import com.stash.core.ui.visual.MineralEmission
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import com.stash.core.ui.visual.MineralGlow
 import com.stash.core.ui.visual.MineralLight
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -188,6 +194,48 @@ class LibraryMineralCaptureTest(private val width: Int, private val fontScale: F
             }
             bitmap.recycle()
         }
+    }
+
+    @Test fun opticalMaskIsLazyAndSurvivesReenteringComposition() {
+        lateinit var view: View
+        var shown by mutableStateOf(true)
+        var active by mutableStateOf(false)
+        val key = Any()
+        var rasterizations = 0
+        val mask: DrawScope.(Color) -> Unit = { color ->
+            if (color == Color.White) rasterizations++
+            drawRect(color, topLeft = Offset(size.width / 2f - 1f, 4f),
+                size = Size(2f, size.height - 8f))
+        }
+        compose.setContent {
+            view = LocalView.current
+            CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
+                VisualTheme {
+                    Box(Modifier.requiredSize(100.dp, 64.dp)) {
+                        if (shown) MineralEmission(active, Modifier.size(24.dp, 48.dp),
+                            mask = mask, cacheKey = key)
+                    }
+                }
+            }
+        }
+        fun draw() {
+            compose.waitForIdle()
+            compose.runOnIdle {
+                val bitmap = Bitmap.createBitmap(100, 64, Bitmap.Config.ARGB_8888)
+                view.draw(Canvas(bitmap))
+                bitmap.recycle()
+            }
+        }
+        draw()
+        assertEquals(0, rasterizations)
+        compose.runOnIdle { active = true }
+        draw()
+        assertEquals(1, rasterizations)
+        compose.runOnIdle { shown = false }
+        draw()
+        compose.runOnIdle { shown = true }
+        draw()
+        assertEquals(1, rasterizations)
     }
 
     companion object {

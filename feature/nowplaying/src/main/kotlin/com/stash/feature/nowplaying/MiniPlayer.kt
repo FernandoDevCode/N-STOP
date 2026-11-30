@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import com.stash.feature.nowplaying.R
@@ -161,9 +162,10 @@ fun MiniPlayer(
                     controlsBounds = controlsBounds,
                     artworkBounds = artworkBounds,
                 )
-                .miniPlayerFriction(position, uiState.durationMs, seek, friction, controlsBounds)
-                .sonoraMiniGlass(MiniShape)
         ) {
+            // Keep the live glass/content display list separate from the animated rail.
+            // An animation frame must not re-record the backdrop and transport controls.
+            Box(Modifier.fillMaxWidth().sonoraMiniGlass(MiniShape)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -343,6 +345,12 @@ fun MiniPlayer(
                 enabled = seekEnabled,
                 onSeek = viewModel::onSeekTo,
                 modifier = Modifier.align(Alignment.BottomCenter),
+            )
+            }
+            Box(
+                Modifier.matchParentSize()
+                    .graphicsLayer { clip = false }
+                    .miniPlayerFriction(position, uiState.durationMs, seek, friction, controlsBounds),
             )
         }
     }
