@@ -19,7 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.ceil
@@ -104,17 +104,21 @@ fun MineralEmission(
         if (active) 1f else 0f, tween(MineralLight.TransitionMs), label = "mineral-emission",
     )
     Canvas(modifier.drawWithCache {
+        // The halo is low-frequency; cap its raster resolution on high-DPI devices.
+        // The independently drawn core remains at full native resolution.
+        val rasterScale = (1.5f / density).coerceAtMost(1f)
         val glow = if (dark && size.width > 0f && size.height > 0f) {
-            val innerSigma = (style.innerRadius.toPx() * .68f).coerceAtLeast(.5f)
-            val outerSigma = (style.outerRadius.toPx() * .60f).coerceAtLeast(.5f)
+            val innerSigma = (style.innerRadius.toPx() * .40f * rasterScale).coerceAtLeast(.5f)
+            val outerSigma = (style.outerRadius.toPx() * .72f * rasterScale).coerceAtLeast(.5f)
             val pad = ceil(maxOf(innerSigma, outerSigma) * 3f).toInt() + 1
-            val w = ceil(size.width).toInt() + 2 * pad
-            val h = ceil(size.height).toInt() + 2 * pad
+            val w = ceil(size.width * rasterScale).toInt() + 2 * pad
+            val h = ceil(size.height * rasterScale).toInt() + 2 * pad
             val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val emitterSize = size
             val canvas = ComposeCanvas(bitmap.asImageBitmap())
             canvas.save()
             canvas.translate(pad.toFloat(), pad.toFloat())
+            canvas.scale(rasterScale, rasterScale)
             CanvasDrawScope().draw(this, layoutDirection, canvas, emitterSize) { mask(Color.White) }
             canvas.restore()
             val pixels = IntArray(w * h)
@@ -133,7 +137,11 @@ fun MineralEmission(
         onDrawBehind {
             val energy = strength.value
             if (energy > 0f) {
-                glow?.let { (image, offset) -> drawImage(image, topLeft = offset, alpha = energy) }
+                glow?.let { (image, offset) ->
+                    scale(1f / rasterScale, pivot = Offset.Zero) {
+                        drawImage(image, topLeft = offset, alpha = energy)
+                    }
+                }
                 mask(core.copy(alpha = energy))
             }
         }
