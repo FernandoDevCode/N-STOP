@@ -53,6 +53,23 @@ class LibraryViewModelTest {
     @After fun tearDown() { Dispatchers.resetMain() }
 
     @Test
+    fun collectionNavigationClearsBothSearchContextsButCategoryFiltersKeepQuery() = runTest {
+        val vm = buildVm()
+        assertEquals(LibraryTab.OVERVIEW, LibraryUiState().activeTab)
+        vm.setSearchQuery("mix")
+        vm.selectTab(LibraryTab.PLAYLISTS)
+        assertEquals("mix", vm.searchQuery.value)
+        vm.selectTab(LibraryTab.LIKED)
+        assertEquals("", vm.searchQuery.value)
+        vm.setSearchQuery("song")
+        vm.returnToCollections()
+        assertEquals("", vm.searchQuery.value)
+        vm.setSearchQuery("album")
+        vm.openDownloads()
+        assertEquals("", vm.searchQuery.value)
+    }
+
+    @Test
     fun playSelectedNext_loops_addNext_per_track() = runTest {
         val playerRepo = playerRepoMock()
         val vm = buildVm(playerRepository = playerRepo)

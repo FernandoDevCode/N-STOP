@@ -604,15 +604,28 @@ class LibraryViewModel @Inject constructor(
 
     // ── Public actions ───────────────────────────────────────────────────
 
-    /** Switch the active content tab. */
+    private var collectionReturnTab = LibraryTab.OVERVIEW
+
+    /** Switch the collection filter or open the dedicated liked collection. */
     fun selectTab(tab: LibraryTab) {
-        _controls.update { it.copy(activeTab = if (tab == LibraryTab.TRACKS) LibraryTab.LIKED else tab) }
+        val target = if (tab == LibraryTab.TRACKS) LibraryTab.LIKED else tab
+        navigateCollection(target)
     }
 
-    /** Explicit access to downloaded music, outside the four primary categories. */
-    fun openDownloads() {
-        _controls.update { it.copy(activeTab = LibraryTab.TRACKS) }
+    private fun navigateCollection(target: LibraryTab) {
+        val current = _controls.value.activeTab
+        if (!current.isTrackCollection && target.isTrackCollection) collectionReturnTab = current
+        val crossingCollection = current != target && (current.isTrackCollection || target.isTrackCollection)
+        if (crossingCollection) _searchQuery.value = ""
+        _controls.update {
+            it.copy(activeTab = target, searchQuery = if (crossingCollection) "" else it.searchQuery)
+        }
     }
+
+    fun returnToCollections() = navigateCollection(collectionReturnTab)
+
+    /** Explicit access to downloaded music, outside the primary categories. */
+    fun openDownloads() = navigateCollection(LibraryTab.TRACKS)
 
     /**
      * One-shot deep-link from Home (Liked card). Screen calls this on every
@@ -1226,7 +1239,7 @@ internal fun mergeLikedMemberships(tracks: List<Track>): List<Track> =
 private const val SEARCH_SETTLE_MS = 150L
 
 private data class ControlState(
-    val activeTab: LibraryTab = LibraryTab.LIKED,
+    val activeTab: LibraryTab = LibraryTab.OVERVIEW,
     val searchQuery: String = "",
     val sortOrder: SortOrder = SortOrder.RECENT,
     val sourceFilter: SourceFilter = SourceFilter.ALL,

@@ -80,4 +80,15 @@
     <string name="sonora_library_shuffle_action">Shuffle</string>
     <string name="sonora_library_all_sources">All</string>
     <string name="sonora_library_downloads">Downloaded music</string>
+    <string name="sonora_library_collection">Collection</string>
+    <string name="sonora_library_origin">Origin of likes</string>
+    <string name="sonora_library_playlist_type">Playlist</string>
+    <string name="sonora_library_artist_type">Artist</string>
+    <string name="sonora_library_album_type">Album</string>
+    <string name="sonora_library_recent_sort">Recently added</string>
+    <string name="sonora_library_alpha_sort">A–Z</string>
+    <string name="sonora_library_played_sort">Most played</string>
+    <string name="sonora_library_duration_sort">Duration</string>
+    <string name="sonora_library_pinned">Pinned</string>
+    <string name="sonora_library_empty_collections">No collections found</string>
 </resources>

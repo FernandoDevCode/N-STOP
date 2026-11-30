@@ -99,8 +99,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -208,14 +206,9 @@ fun LibraryScreen(
     val likedSources by viewModel.likedSources.collectAsStateWithLifecycle()
 
     // Home's Liked card queued a focus before the tab switch: land on Liked.
-    // The tab is ALSO handed to the content pager — on a cold restore the
-    // pager re-emits its SAVED page through the settled-page push-back and
-    // would clobber this selectTab (device-reproduced); the pager must be
-    // scrolled explicitly, not just the ViewModel state.
-    var deepLinkFocusTab by remember { mutableStateOf<LibraryTab?>(null) }
+    // Open the dedicated liked collection without a pager or competing state.
     androidx.compose.runtime.LaunchedEffect(Unit) {
         if (viewModel.consumeDeepLinkFocus() == com.stash.core.data.navigation.LibraryFocus.LIKED) {
-            deepLinkFocusTab = LibraryTab.LIKED
             viewModel.selectTab(LibraryTab.LIKED)
         }
     }
@@ -226,7 +219,9 @@ fun LibraryScreen(
     val selection = com.stash.core.ui.selection.rememberSelectionState()
     androidx.compose.runtime.LaunchedEffect(selection.isActive) { onSelectionModeChanged(selection.isActive) }
     androidx.compose.runtime.LaunchedEffect(state.activeTab) { selection.clear() }
-    androidx.activity.compose.BackHandler(enabled = state.activeTab == LibraryTab.TRACKS && !selection.isActive) { viewModel.selectTab(LibraryTab.LIKED) }
+    androidx.activity.compose.BackHandler(enabled = state.activeTab != LibraryTab.OVERVIEW && !selection.isActive) {
+        if (state.activeTab.isTrackCollection) viewModel.returnToCollections() else viewModel.selectTab(LibraryTab.OVERVIEW)
+    }
     androidx.activity.compose.BackHandler(enabled = selection.isActive) { selection.clear() }
 
     // Batch-flow flags for the Save / Delete / FLAC-upgrade surfaces.
@@ -284,6 +279,7 @@ fun LibraryScreen(
             onShuffleLiked = viewModel::shuffleLiked,
             onTabSelected = viewModel::selectTab,
             onOpenDownloads = viewModel::openDownloads,
+            onReturnToCollections = viewModel::returnToCollections,
             onSearchQueryChanged = viewModel::setSearchQuery,
             onSortOrderChanged = viewModel::setSortOrder,
             onSourceFilterChanged = viewModel::setSourceFilter,
@@ -329,7 +325,6 @@ fun LibraryScreen(
             likedSources = likedSources,
             onSelectLikedSource = viewModel::setLikedFilter,
             onPlayLikedTrack = viewModel::playLiked,
-            deepLinkFocusTab = deepLinkFocusTab,
             onOpenSync = onNavigateToSync,
             onOpenSearch = onNavigateToSearch,
             onOpenAccounts = onNavigateToAccounts,
@@ -610,7 +605,7 @@ internal fun LibraryContent(
     likedSources: Set<LikedFilter>,
     onSelectLikedSource: (LikedFilter) -> Unit,
     onPlayLikedTrack: (Track) -> Unit,
-    deepLinkFocusTab: LibraryTab? = null,
+    onReturnToCollections: () -> Unit = { onTabSelected(LibraryTab.OVERVIEW) },
     onOpenSync: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
     onOpenAccounts: () -> Unit = {},
@@ -642,8 +637,9 @@ internal fun LibraryContent(
         }
         // Opens already showing a query the ViewModel kept (back on this tab, or after a
         // rotation): a hidden field over a still-filtered list was a dead end.
-        var searchOpen by remember { mutableStateOf(searchQuery.isNotEmpty()) }
-        var sortFilterOpen by remember { mutableStateOf(false) }
+        val detail = state.activeTab.isTrackCollection
+        var searchOpen by remember(detail, if (detail) state.activeTab else LibraryTab.OVERVIEW) { mutableStateOf(searchQuery.isNotEmpty()) }
+        var sortFilterOpen by remember(detail, state.activeTab) { mutableStateOf(false) }
 
         // Recent-downloads rail — the scrolling leading content of the Songs
         // landing (scrolls away while the compact header + category chips stay
@@ -669,65 +665,59 @@ internal fun LibraryContent(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (detail) IconButton(onClick = onReturnToCollections) {
+                LibraryToolGlyph(LibraryGlyph.Back, stringResource(R.string.shared_back))
+            }
             Column(Modifier.weight(1f)) {
                 Text(
-                    stringResource(R.string.sonora_library_heading),
+                    stringResource(when (state.activeTab) {
+                        LibraryTab.LIKED -> R.string.nostop_library_liked
+                        LibraryTab.TRACKS -> R.string.sonora_library_downloads
+                        else -> R.string.sonora_library_heading
+                    }),
                     style = VisualDesign.HeroTitle.copy(fontSize = 25.sp, lineHeight = 29.sp, letterSpacing = (-.3).sp),
                     color = VisualDesign.Ink,
                     modifier = Modifier.semantics { heading() },
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    stringResource(R.string.sonora_library_subtitle),
+                    if (state.activeTab == LibraryTab.LIKED && likedFilter != LikedFilter.ALL) {
+                        when (likedFilter) { LikedFilter.STASH -> "Sonora"; LikedFilter.SPOTIFY -> "Spotify"; LikedFilter.YOUTUBE -> "YouTube"; else -> "" }
+                    } else if (detail) stringResource(R.string.sonora_library_collection) else stringResource(R.string.sonora_library_subtitle),
                     style = VisualDesign.Caption.copy(fontSize = 12.sp, lineHeight = 16.sp),
                     color = VisualDesign.Muted,
                 )
             }
-            IconButton(onClick = onOpenSettings) {
-                val label = stringResource(R.string.nonstop_library_settings)
-                VisualHeaderIcon(VisualHeaderSymbol.Settings, Modifier.size(22.dp).semantics { contentDescription = label })
-            }
-            IconButton(onClick = { importPicker.launch(arrayOf("audio/*")) }) {
-                LibraryToolGlyph(LibraryGlyph.Add, stringResource(R.string.nostop_library_import_tracks))
+            if (!detail) {
+                IconButton(onClick = { if (searchOpen) onSearchQueryChanged(""); searchOpen = !searchOpen }) {
+                    LibraryToolGlyph(LibraryGlyph.Search, stringResource(R.string.nostop_library_search))
+                }
+                IconButton(onClick = { importPicker.launch(arrayOf("audio/*")) }) {
+                    LibraryToolGlyph(LibraryGlyph.Add, stringResource(R.string.nostop_library_import_tracks))
+                }
             }
         }
 
-        val chipTabs = listOf(
-            stringResource(R.string.nostop_library_liked) to LibraryTab.LIKED,
-            stringResource(R.string.nostop_library_playlists) to LibraryTab.PLAYLISTS,
-            stringResource(R.string.nostop_library_artists) to LibraryTab.ARTISTS,
-            stringResource(R.string.nostop_library_albums) to LibraryTab.ALBUMS,
-        )
-        LibraryUnderlineTabs(
-            labels = chipTabs.map { it.first },
-            selected = chipTabs.firstOrNull { it.second == state.activeTab }?.first.orEmpty(),
-            onSelect = { label -> onTabSelected(chipTabs.first { it.first == label }.second) },
-            modifier = Modifier.testTag("library-category-tabs"),
-        )
-
-        if (state.activeTab == LibraryTab.LIKED) {
-            val origins = buildList {
-                add(stringResource(R.string.sonora_library_all_sources) to LikedFilter.ALL)
-                add("Sonora" to LikedFilter.STASH)
-                add("Spotify" to LikedFilter.SPOTIFY)
-                if (LikedFilter.YOUTUBE in likedSources || likedFilter == LikedFilter.YOUTUBE) add("YouTube" to LikedFilter.YOUTUBE)
-            }
-            LibraryOriginSelector(
-                labels = origins.map { it.first },
-                selected = origins.first { it.second == likedFilter }.first,
-                onSelect = { label -> onSelectLikedSource(origins.first { it.first == label }.second) },
-                modifier = Modifier.testTag("library-liked-origins"),
+        if (!detail) {
+            val chipTabs = listOf(
+                stringResource(R.string.sonora_library_all_sources) to LibraryTab.OVERVIEW,
+                stringResource(R.string.nostop_library_playlists) to LibraryTab.PLAYLISTS,
+                stringResource(R.string.nostop_library_artists) to LibraryTab.ARTISTS,
+                stringResource(R.string.nostop_library_albums) to LibraryTab.ALBUMS,
             )
-        } else if (state.activeTab == LibraryTab.TRACKS) {
-            Text(stringResource(R.string.sonora_library_downloads),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                style = VisualDesign.Heading, color = VisualDesign.Ink)
+            LibraryUnderlineTabs(
+                labels = chipTabs.map { it.first },
+                selected = chipTabs.first { it.second == state.activeTab }.first,
+                onSelect = { label -> onTabSelected(chipTabs.first { it.first == label }.second) },
+                modifier = Modifier.testTag("library-category-tabs"),
+            )
         }
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val likedTabActive = state.activeTab == LibraryTab.LIKED
+            if (detail) {
             Row(
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
@@ -751,7 +741,19 @@ internal fun LibraryContent(
             }) {
                 LibraryToolGlyph(LibraryGlyph.Search, stringResource(R.string.nostop_library_search))
             }
-            IconButton(onClick = { sortFilterOpen = true }) {
+            } else {
+                Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable { sortFilterOpen = true },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LibraryToolGlyph(LibraryGlyph.Filter, null)
+                    Text(stringResource(when (state.sortOrder) {
+                        SortOrder.RECENT -> R.string.sonora_library_recent_sort
+                        SortOrder.ALPHABETICAL -> R.string.sonora_library_alpha_sort
+                        SortOrder.MOST_PLAYED -> R.string.sonora_library_played_sort
+                        SortOrder.DURATION -> R.string.sonora_library_duration_sort
+                    }), style = VisualDesign.Body, color = VisualDesign.Muted, maxLines = 2)
+                }
+            }
+            if (detail) IconButton(onClick = { sortFilterOpen = true }) {
                 LibraryToolGlyph(LibraryGlyph.Filter, stringResource(R.string.nostop_library_sort_filter))
             }
             // Preserve all existing library tools in the real overflow menu.
@@ -844,6 +846,18 @@ internal fun LibraryContent(
                 onSortSelected = onSortOrderChanged,
                 onFilterSelected = onSourceFilterChanged,
                 onDismiss = { sortFilterOpen = false },
+                likedOriginContent = if (state.activeTab == LibraryTab.LIKED) ({
+                    val origins = buildList {
+                        add(stringResource(R.string.sonora_library_all_sources) to LikedFilter.ALL)
+                        add("Sonora" to LikedFilter.STASH)
+                        add("Spotify" to LikedFilter.SPOTIFY)
+                        if (LikedFilter.YOUTUBE in likedSources || likedFilter == LikedFilter.YOUTUBE) add("YouTube" to LikedFilter.YOUTUBE)
+                    }
+                    Text(stringResource(R.string.sonora_library_origin), modifier = Modifier.padding(start = 20.dp, top = 12.dp), style = VisualDesign.Caption, color = VisualDesign.Muted)
+                    LibraryOriginSelector(labels = origins.map { it.first }, selected = origins.first { it.second == likedFilter }.first,
+                        onSelect = { label -> onSelectLikedSource(origins.first { it.first == label }.second) },
+                        modifier = Modifier.testTag("library-liked-origins"))
+                }) else null,
             )
         }
 
@@ -884,106 +898,55 @@ internal fun LibraryContent(
                 onOpenSearch = onOpenSearch,
                 onOpenAccounts = onOpenAccounts,
             )
-        } else {
-            // Swiping left/right moves between the category pages too — the
-            // pager and the chip row drive the same activeTab state: a chip
-            // tap animates the pager here; a settled swipe pushes the tab
-            // back to the ViewModel (both sync no-ops when already aligned).
-            // New saveable key prevents legacy five-tab pager indexes from restoring into four tabs.
-            val pagerState = key("library-four-categories") {
-                rememberPagerState(
-                    initialPage = chipTabs.indexOfFirst { it.second == state.activeTab }.coerceAtLeast(0),
-                ) { chipTabs.size }
-            }
-            LaunchedEffect(state.activeTab) {
-                val idx = chipTabs.indexOfFirst { it.second == state.activeTab }
-                if (idx >= 0 && idx != pagerState.currentPage) pagerState.animateScrollToPage(idx)
-            }
-            LaunchedEffect(pagerState) {
-                snapshotFlow { pagerState.settledPage }.collect { page ->
-                    onTabSelected(chipTabs[page].second)
-                }
-            }
-            // Deep link (Home's Liked card) must beat the restored pager
-            // page: on a cold restore the push-back above re-emits the SAVED
-            // page and overwrites the deep-link's selectTab. Scrolling the
-            // pager directly is deterministic — the settled emission then
-            // pushes the same tab back, self-consistently.
-            LaunchedEffect(deepLinkFocusTab) {
-                val idx = chipTabs.indexOfFirst { it.second == deepLinkFocusTab }
-                if (idx >= 0) pagerState.scrollToPage(idx)
-            }
-            // A–Z order: every page's scrollbar shows a letter bubble while it's dragged.
+        } else if (state.activeTab == LibraryTab.LIKED) {
             val alphabetical = state.sortOrder == SortOrder.ALPHABETICAL
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-            ) { page ->
-                when (chipTabs[page].second) {
-                    LibraryTab.PLAYLISTS -> PlaylistsGrid(
-                        playlists = state.playlists,
-                        anyServiceConnected = anyServiceConnected,
-                        onPlayPlaylist = onPlayPlaylist,
-                        onAddPlaylistToQueue = onAddPlaylistToQueue,
-                        onRemovePlaylist = onRemovePlaylist,
-                        onDeletePlaylist = onDeletePlaylist,
-                        isMirrored = isMirrored,
-                        canDeleteEverywhere = canDeleteEverywhere,
-                        followedPlaylistIds = followedPlaylistIds,
-                        onUnfollowPlaylist = onUnfollowPlaylist,
-                        onSetPlaylistImage = onSetPlaylistImage,
-                        onRemovePlaylistImage = onRemovePlaylistImage,
-                        onTogglePlaylistPinned = onTogglePlaylistPinned,
-                        onTogglePlaylistOnHome = onTogglePlaylistOnHome,
-                        header = {},
-                        noMatch = noMatchMessage("playlists", state.searchQuery),
-                        onClearFilters = clearSearch,
-                        alphabetical = alphabetical,
-                    )
-                    LibraryTab.TRACKS -> Unit // Downloads are accessed from the overflow, not the pager.
-                    LibraryTab.LIKED -> LikedTab(
-                        tracks = likedTracks,
-                        currentlyPlayingTrackId = state.currentlyPlayingTrackId,
-                        onTrackClick = onPlayLikedTrack,
-                        onPlayNext = onPlayNext,
-                        onAddToQueue = onAddToQueue,
-                        onDeleteTrack = onDeleteTrack,
-                        selection = selection,
-                        userPlaylists = userPlaylists,
-                        onSaveToPlaylist = onSaveToPlaylist,
-                        onCreatePlaylistWithTrack = onCreatePlaylistWithTrack,
-                        onDownloadTrack = onDownloadTrack,
-                        onRemoveDownloadTrack = onRemoveDownloadTrack,
-                        noMatch = noMatchMessage("liked songs", state.searchQuery),
-                        onClearFilters = clearSearch,
-                        alphabetical = alphabetical,
-                    )
-                    LibraryTab.ARTISTS -> ArtistsGrid(
-                        artists = state.artists,
-                        singleTrackArtists = state.singleTrackArtists,
-                        anyServiceConnected = anyServiceConnected,
-                        onPlayArtist = onPlayArtist,
-                        onAddArtistToQueue = onAddArtistToQueue,
-                        onDeleteArtist = onDeleteArtist,
-                        header = {},
-                        noMatch = noMatchMessage("artists", state.searchQuery),
-                        onClearFilters = clearSearch,
-                        alphabetical = alphabetical,
-                    )
-                    LibraryTab.ALBUMS -> AlbumsGrid(
-                        albums = state.albums,
-                        singleTrackAlbums = state.singleTrackAlbums,
-                        anyServiceConnected = anyServiceConnected,
-                        onPlayAlbum = onPlayAlbum,
-                        onAddAlbumToQueue = onAddAlbumToQueue,
-                        onOpenAlbum = onOpenAlbum,
-                        header = {},
-                        noMatch = noMatchMessage("albums", state.searchQuery),
-                        onClearFilters = clearSearch,
-                        alphabetical = alphabetical,
-                    )
-                }
-            }
+            LikedTab(
+                tracks = likedTracks,
+                currentlyPlayingTrackId = state.currentlyPlayingTrackId,
+                onTrackClick = onPlayLikedTrack,
+                onPlayNext = onPlayNext,
+                onAddToQueue = onAddToQueue,
+                onDeleteTrack = onDeleteTrack,
+                selection = selection,
+                userPlaylists = userPlaylists,
+                onSaveToPlaylist = onSaveToPlaylist,
+                onCreatePlaylistWithTrack = onCreatePlaylistWithTrack,
+                onDownloadTrack = onDownloadTrack,
+                onRemoveDownloadTrack = onRemoveDownloadTrack,
+                noMatch = noMatchMessage("liked songs", state.searchQuery),
+                onClearFilters = clearSearch,
+                alphabetical = alphabetical,
+            )
+        } else {
+            val alphabetical = state.sortOrder == SortOrder.ALPHABETICAL
+            PlaylistsGrid(
+                playlists = if (state.activeTab == LibraryTab.OVERVIEW || state.activeTab == LibraryTab.PLAYLISTS) state.playlists else emptyList(),
+                collectionTab = state.activeTab,
+                artists = if (state.activeTab == LibraryTab.OVERVIEW || state.activeTab == LibraryTab.ARTISTS) state.artists + state.singleTrackArtists else emptyList(),
+                albums = if (state.activeTab == LibraryTab.OVERVIEW || state.activeTab == LibraryTab.ALBUMS) state.albums + state.singleTrackAlbums else emptyList(),
+                showLiked = state.activeTab in listOf(LibraryTab.OVERVIEW, LibraryTab.PLAYLISTS) && stringResource(R.string.nostop_library_liked).contains(searchQuery, ignoreCase = true),
+                showDownloads = state.activeTab == LibraryTab.OVERVIEW && stringResource(R.string.sonora_library_downloads).contains(searchQuery, ignoreCase = true),
+                onOpenLiked = { onTabSelected(LibraryTab.LIKED) }, onOpenDownloads = onOpenDownloads,
+                onPlayArtist = onPlayArtist, onAddArtistToQueue = onAddArtistToQueue, onDeleteArtist = onDeleteArtist,
+                onOpenAlbum = onOpenAlbum, onPlayAlbum = onPlayAlbum, onAddAlbumToQueue = onAddAlbumToQueue,
+                anyServiceConnected = anyServiceConnected,
+                onPlayPlaylist = onPlayPlaylist,
+                onAddPlaylistToQueue = onAddPlaylistToQueue,
+                onRemovePlaylist = onRemovePlaylist,
+                onDeletePlaylist = onDeletePlaylist,
+                isMirrored = isMirrored,
+                canDeleteEverywhere = canDeleteEverywhere,
+                followedPlaylistIds = followedPlaylistIds,
+                onUnfollowPlaylist = onUnfollowPlaylist,
+                onSetPlaylistImage = onSetPlaylistImage,
+                onRemovePlaylistImage = onRemovePlaylistImage,
+                onTogglePlaylistPinned = onTogglePlaylistPinned,
+                onTogglePlaylistOnHome = onTogglePlaylistOnHome,
+                header = {},
+                noMatch = noMatchMessage("collections", state.searchQuery),
+                onClearFilters = clearSearch,
+                alphabetical = alphabetical,
+            )
         }
     }
     }
@@ -1011,7 +974,7 @@ private fun Modifier.libraryAtmosphere(): Modifier = drawWithCache {
     }
 }
 
-private enum class LibraryGlyph { Add, Shuffle, Search, Filter, More }
+private enum class LibraryGlyph { Add, Shuffle, Search, Filter, More, Back }
 
 /** Thin optical paths instead of the heavy generic filled action glyphs. */
 @Composable
@@ -1024,6 +987,10 @@ private fun LibraryToolGlyph(glyph: LibraryGlyph, label: String?) {
             val stroke = Stroke(1.45f, cap = StrokeCap.Round, join = StrokeJoin.Round)
             val path = Path()
             when (glyph) {
+                LibraryGlyph.Back -> {
+                    path.moveTo(19f, 12f); path.lineTo(5f, 12f)
+                    path.moveTo(11f, 6f); path.lineTo(5f, 12f); path.lineTo(11f, 18f)
+                }
                 LibraryGlyph.Add -> {
                     path.moveTo(12f, 3.5f); path.lineTo(12f, 20.5f)
                     path.moveTo(3.5f, 12f); path.lineTo(20.5f, 12f)
@@ -1496,10 +1463,39 @@ private fun LocalImportStrip(
 
 // ── Playlists tab (2-column grid) ────────────────────────────────────────────
 
+@Composable
+private fun LibraryCollectionShortcut(title: String, icon: ImageVector, onOpen: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 20.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(66.dp).clip(RoundedCornerShape(6.dp))
+            .background(Brush.linearGradient(listOf(MineralLight.Raised, MineralLight.Surface))),
+            contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = MineralLight.Default.core, modifier = Modifier.size(30.dp))
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(title, style = VisualDesign.Body.copy(fontWeight = FontWeight.SemiBold), color = VisualDesign.Ink)
+            Text(stringResource(R.string.sonora_library_collection), style = VisualDesign.Caption, color = VisualDesign.Muted)
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun PlaylistsGrid(
     playlists: List<Playlist>,
+    collectionTab: LibraryTab,
+    artists: List<ArtistInfo>,
+    albums: List<AlbumInfo>,
+    showLiked: Boolean,
+    showDownloads: Boolean,
+    onOpenLiked: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onPlayArtist: (String) -> Unit,
+    onAddArtistToQueue: (String) -> Unit,
+    onDeleteArtist: (String) -> Unit,
+    onOpenAlbum: (AlbumInfo) -> Unit,
+    onPlayAlbum: (String, String) -> Unit,
+    onAddAlbumToQueue: (String, String) -> Unit,
     anyServiceConnected: Boolean,
     onPlayPlaylist: (Playlist) -> Unit,
     onAddPlaylistToQueue: (Playlist) -> Unit,
@@ -1541,46 +1537,67 @@ private fun PlaylistsGrid(
         playlistForImagePick = null
     }
 
-    val gridState = rememberLazyGridState()
+    var selectedArtist by remember { mutableStateOf<ArtistInfo?>(null) }
+    var selectedAlbum by remember { mutableStateOf<AlbumInfo?>(null) }
+    val gridState = key(collectionTab) { rememberLazyGridState() }
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(1),
             contentPadding = PaddingValues(top = 8.dp, bottom = bottomChromePadding(8.dp)),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             // Full-width leading header (Shuffle hero + recent rail, Songs-tab only).
             item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                 header()
             }
-            if (playlists.isEmpty()) {
+            if (showLiked) item(key = "collection:liked") {
+                LibraryCollectionShortcut(stringResource(R.string.nostop_library_liked), Icons.Filled.FavoriteBorder, onOpenLiked)
+            }
+            if (showDownloads) item(key = "collection:downloads") {
+                LibraryCollectionShortcut(stringResource(R.string.sonora_library_downloads), Icons.Filled.Download, onOpenDownloads)
+            }
+            if (playlists.isEmpty() && artists.isEmpty() && albums.isEmpty() && !showLiked && !showDownloads) {
                 item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                     EmptyTabMessage(
                         noMatch = noMatch,
-                        fallback = if (anyServiceConnected) "Sync your playlists to see them here"
-                        else "Connect a service in Settings to see your playlists",
+                        fallback = stringResource(R.string.sonora_library_empty_collections),
                         onClear = onClearFilters,
                     )
                 }
             }
-            items(playlists, key = { it.id }) { playlist ->
+            items(playlists, key = { "playlist:${it.id}" }) { playlist ->
                 VisualLibraryRow(VisualCard(playlist.id.toString(), playlist.name,
-                    (if (playlist.pinned) "Fixada · " else "") + pluralize(playlist.trackCount, "track") + " · " + playlist.source.name,
+                    (if (playlist.pinned) stringResource(R.string.sonora_library_pinned) + " · " else "") +
+                        stringResource(R.string.sonora_library_playlist_type) + " · " + playlist.trackCount,
                     playlist.artUrl), { onPlayPlaylist(playlist) }, { selectedPlaylist = playlist })
+            }
+            items(artists, key = { "artist:${it.name}" }) { artist ->
+                VisualLibraryRow(VisualCard(artist.name, artist.name, stringResource(R.string.sonora_library_artist_type),
+                    artist.photoUrl ?: artist.artUrl, round = true), { onPlayArtist(artist.name) }, { selectedArtist = artist })
+            }
+            items(albums, key = { "album:${it.name}|${it.artist}" }) { album ->
+                VisualLibraryRow(VisualCard("${album.name}|${album.artist}", album.name,
+                    stringResource(R.string.sonora_library_album_type) + " · " + album.artist, album.artPath ?: album.artUrl),
+                    { onOpenAlbum(album) }, { selectedAlbum = album })
             }
         }
         VerticalScrollbar(
             state = gridState,
             // Pinned playlists lead (A–Z among themselves), so the letters run A–Z twice:
             // each bubble is still the letter of the playlist under it.
-            sectionLabel = if (alphabetical) {
-                alphabeticalSectionLabel(playlists, leadingItems = 1) { it.name }
-            } else {
-                null
-            },
+            sectionLabel = if (alphabetical) when (collectionTab) {
+                LibraryTab.PLAYLISTS -> alphabeticalSectionLabel(playlists, leadingItems = 1 + if (showLiked) 1 else 0) { it.name }
+                LibraryTab.ARTISTS -> alphabeticalSectionLabel(artists, leadingItems = 1) { it.name }
+                LibraryTab.ALBUMS -> alphabeticalSectionLabel(albums, leadingItems = 1) { it.name }
+                else -> null
+            } else null,
         )
     }
+
+    LibraryArtistMenu(selectedArtist, { selectedArtist = null }, onPlayArtist, onAddArtistToQueue, onDeleteArtist)
+    LibraryAlbumMenu(selectedAlbum, { selectedAlbum = null }, onPlayAlbum, onAddAlbumToQueue)
 
     // ── Context-menu bottom sheet ───────────────────────────────────────
     selectedPlaylist?.let { playlist ->
@@ -2100,109 +2117,21 @@ private fun BottomSheetActionRow(
 
 // ── Artists tab (2-column grid) ──────────────────────────────────────────────
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ArtistsGrid(
-    artists: List<ArtistInfo>,
-    singleTrackArtists: List<ArtistInfo>,
-    anyServiceConnected: Boolean,
+private fun LibraryArtistMenu(
+    selectedArtist: ArtistInfo?,
+    onDismiss: () -> Unit,
     onPlayArtist: (String) -> Unit,
     onAddArtistToQueue: (String) -> Unit,
     onDeleteArtist: (String) -> Unit,
-    header: @Composable () -> Unit = {},
-    /** Empty-state line when the search emptied the grid (see [noMatchMessage]). */
-    noMatch: String? = null,
-    onClearFilters: () -> Unit = {},
-    /** Sorted A–Z: the scrollbar shows a letter bubble while dragged. */
-    alphabetical: Boolean = false,
 ) {
-    if (artists.isEmpty() && singleTrackArtists.isEmpty()) {
-        Column {
-            header()
-            EmptyTabMessage(
-                noMatch = noMatch,
-                fallback = if (anyServiceConnected) "Sync your library to see artists here"
-                else "Connect a service in Settings to see your artists",
-                onClear = onClearFilters,
-            )
-        }
-        return
-    }
-
     var artistToDelete by remember { mutableStateOf<ArtistInfo?>(null) }
-    var selectedArtist by remember { mutableStateOf<ArtistInfo?>(null) }
-    var showSingleTrack by remember { mutableStateOf(false) }
-
-    val displayList = if (showSingleTrack) artists + singleTrackArtists else artists
-
-    val gridState = rememberLazyGridState()
-    Box(Modifier.fillMaxSize()) {
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Fixed(1),
-            contentPadding = PaddingValues(top = 8.dp, bottom = bottomChromePadding(8.dp)),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }) { header() }
-            items(displayList, key = { it.name }) { artist ->
-                VisualLibraryRow(VisualCard(artist.name, artist.name, pluralize(artist.trackCount, "track"),
-                    artist.photoUrl ?: artist.artUrl, round = true), { onPlayArtist(artist.name) }, { selectedArtist = artist })
-            }
-
-            // Collapsible section for single-track artists
-            if (singleTrackArtists.isNotEmpty()) {
-                item(span = { GridItemSpan(2) }) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp)
-                            .clickable { showSingleTrack = !showSingleTrack },
-                        color = StashTheme.extendedColors.glassBackground,
-                        shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp, StashTheme.extendedColors.glassBorder,
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = if (showSingleTrack) "Hide single-track artists"
-                                else "${singleTrackArtists.size} artists with 1 track",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(
-                                imageVector = if (showSingleTrack) Icons.Default.ExpandLess
-                                else Icons.Default.ExpandMore,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        VerticalScrollbar(
-            state = gridState,
-            // Item 0 is the header; the "artists with 1 track" toggle after the grid shows no letter.
-            sectionLabel = if (alphabetical) {
-                alphabeticalSectionLabel(displayList, leadingItems = 1) { it.name }
-            } else {
-                null
-            },
-        )
-    }
-
     // ── Context-menu bottom sheet ───────────────────────────────────────
     selectedArtist?.let { artist ->
         val sheetState = rememberModalBottomSheetState()
         ModalBottomSheet(
-            onDismissRequest = { selectedArtist = null },
+            onDismissRequest = { onDismiss() },
             sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
@@ -2234,7 +2163,7 @@ private fun ArtistsGrid(
                 label = "Play All by Artist",
                 onClick = {
                     onPlayArtist(artist.name)
-                    selectedArtist = null
+                    onDismiss()
                 },
             )
             BottomSheetActionRow(
@@ -2242,7 +2171,7 @@ private fun ArtistsGrid(
                 label = com.stash.core.ui.components.playNextLabel(com.stash.core.ui.components.LocalListenTogetherRole.current, "Add to Queue"), // session: queue or suggest
                 onClick = {
                     onAddArtistToQueue(artist.name)
-                    selectedArtist = null
+                    onDismiss()
                 },
             )
             BottomSheetActionRow(
@@ -2251,7 +2180,7 @@ private fun ArtistsGrid(
                 tint = MaterialTheme.colorScheme.error,
                 onClick = {
                     artistToDelete = artist
-                    selectedArtist = null
+                    onDismiss()
                 },
             )
 
@@ -2284,111 +2213,19 @@ private fun ArtistsGrid(
     }
 }
 
-// ── Albums tab (2-column grid) ───────────────────────────────────────────────
-
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AlbumsGrid(
-    albums: List<AlbumInfo>,
-    singleTrackAlbums: List<AlbumInfo>,
-    anyServiceConnected: Boolean,
+private fun LibraryAlbumMenu(
+    selectedAlbum: AlbumInfo?,
+    onDismiss: () -> Unit,
     onPlayAlbum: (String, String) -> Unit,
     onAddAlbumToQueue: (String, String) -> Unit,
-    onOpenAlbum: (AlbumInfo) -> Unit,
-    header: @Composable () -> Unit = {},
-    /** Empty-state line when the search emptied the grid (see [noMatchMessage]). */
-    noMatch: String? = null,
-    onClearFilters: () -> Unit = {},
-    /** Sorted A–Z: the scrollbar shows a letter bubble while dragged. */
-    alphabetical: Boolean = false,
 ) {
-    if (albums.isEmpty() && singleTrackAlbums.isEmpty()) {
-        Column {
-            header()
-            EmptyTabMessage(
-                noMatch = noMatch,
-                fallback = if (anyServiceConnected) "Sync your library to see albums here"
-                else "Connect a service in Settings to see your albums",
-                onClear = onClearFilters,
-            )
-        }
-        return
-    }
-
-    var selectedAlbum by remember { mutableStateOf<AlbumInfo?>(null) }
-    var showSingleTrack by remember { mutableStateOf(false) }
-
-    val displayList = if (showSingleTrack) albums + singleTrackAlbums else albums
-
-    val gridState = rememberLazyGridState()
-    Box(Modifier.fillMaxSize()) {
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Fixed(1),
-            contentPadding = PaddingValues(top = 8.dp, bottom = bottomChromePadding(8.dp)),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }) { header() }
-            items(displayList, key = { "${it.name}|${it.artist}" }) { album ->
-                VisualLibraryRow(VisualCard("${album.name}|${album.artist}", album.name,
-                    "${album.artist} · ${album.trackCount}", album.artPath ?: album.artUrl),
-                    { onOpenAlbum(album) }, { selectedAlbum = album })
-            }
-
-            // Collapsible section for single-track albums
-            if (singleTrackAlbums.isNotEmpty()) {
-                item(span = { GridItemSpan(2) }) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp)
-                            .clickable { showSingleTrack = !showSingleTrack },
-                        color = StashTheme.extendedColors.glassBackground,
-                        shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp, StashTheme.extendedColors.glassBorder,
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = if (showSingleTrack) "Hide single-track albums"
-                                else "${singleTrackAlbums.size} albums with 1 track",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(
-                                imageVector = if (showSingleTrack) Icons.Default.ExpandLess
-                                else Icons.Default.ExpandMore,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        VerticalScrollbar(
-            state = gridState,
-            // Item 0 is the header; the "albums with 1 track" toggle after the grid shows no letter.
-            sectionLabel = if (alphabetical) {
-                alphabeticalSectionLabel(displayList, leadingItems = 1) { it.name }
-            } else {
-                null
-            },
-        )
-    }
-
     // ── Context-menu bottom sheet ───────────────────────────────────────
     selectedAlbum?.let { album ->
         val sheetState = rememberModalBottomSheetState()
         ModalBottomSheet(
-            onDismissRequest = { selectedAlbum = null },
+            onDismissRequest = { onDismiss() },
             sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
@@ -2422,7 +2259,7 @@ private fun AlbumsGrid(
                 label = "Play Album",
                 onClick = {
                     onPlayAlbum(album.name, album.artist)
-                    selectedAlbum = null
+                    onDismiss()
                 },
             )
             BottomSheetActionRow(
@@ -2430,7 +2267,7 @@ private fun AlbumsGrid(
                 label = com.stash.core.ui.components.playNextLabel(com.stash.core.ui.components.LocalListenTogetherRole.current, "Add to Queue"), // session: queue or suggest
                 onClick = {
                     onAddAlbumToQueue(album.name, album.artist)
-                    selectedAlbum = null
+                    onDismiss()
                 },
             )
 

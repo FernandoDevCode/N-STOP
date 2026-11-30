@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.stash.core.model.MusicSource
 import com.stash.core.model.Track
+import com.stash.core.model.Playlist
 import com.stash.core.ui.selection.rememberSelectionState
 import com.stash.core.ui.theme.StashTheme
 import com.stash.core.ui.visual.VisualTheme
@@ -63,15 +64,19 @@ class LibraryMineralCaptureTest(private val width: Int, private val fontScale: F
             CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
                 StashTheme(darkTheme = true) {
                     VisualTheme {
-                        var tab by remember { mutableStateOf(LibraryTab.LIKED) }
+                        var tab by remember { mutableStateOf(LibraryTab.OVERVIEW) }
                         var origin by remember { mutableStateOf(LikedFilter.ALL) }
                         Box(Modifier.requiredSize(width.dp, 740.dp).testTag("library-capture")) {
                             LibraryContent(
                                 state = LibraryUiState(activeTab = tab, isLoading = false,
-                                    currentlyPlayingTrackId = 1L, tracks = tracks),
+                                    currentlyPlayingTrackId = 1L, tracks = tracks,
+                                    playlists = listOf(Playlist(id = 10L, name = "Road trip", source = MusicSource.SPOTIFY)),
+                                    artists = listOf(ArtistInfo("Polyphia", 3, 720_000L)),
+                                    albums = listOf(AlbumInfo("Luar", "Gilberto Gil", 2))),
                                 searchQuery = "", importState = LocalImportState.Idle,
                                 onShuffleLibrary = {}, onShuffleLiked = {},
                                 onTabSelected = { tab = it }, onOpenDownloads = { tab = LibraryTab.TRACKS },
+                                onReturnToCollections = { tab = LibraryTab.OVERVIEW },
                                 onSearchQueryChanged = {}, onSortOrderChanged = {}, onSourceFilterChanged = {},
                                 onTrackClick = {}, onPlayNext = {}, onAddToQueue = {}, onDeleteTrack = { _, _ -> },
                                 onPlayPlaylist = {}, onAddPlaylistToQueue = {}, onRemovePlaylist = {},
@@ -93,30 +98,54 @@ class LibraryMineralCaptureTest(private val width: Int, private val fontScale: F
             }
         }
         compose.onNodeWithTag("library-category-tabs").assertExists()
-        compose.onNodeWithTag("library-liked-origins").assertExists()
+        compose.onNodeWithTag("library-liked-origins").assertDoesNotExist()
         compose.onNodeWithText("Músicas").assertDoesNotExist()
-        compose.onNodeWithText("Curtidas").assertIsSelected()
         compose.onNodeWithText("Todas").assertIsSelected()
-        for (label in listOf("Curtidas", "Playlists", "Artistas", "Álbuns")) {
+        compose.onNodeWithText("Curtidas").assertExists()
+        compose.onNodeWithText("CAN YOU FEEL IT").assertDoesNotExist()
+        for (label in listOf("Todas", "Playlists", "Artistas", "Álbuns")) {
             val layouts = mutableListOf<TextLayoutResult>()
             compose.onNodeWithText(label, useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             assertEquals("Category must not break: $label", 1, layouts.single().lineCount)
         }
         val bounds = compose.onNodeWithTag("library-capture").fetchSemanticsNode().boundsInRoot
-        compose.runOnIdle {
-            val output = File("build/reports/tests/testDebugUnitTest/sonora-library").apply { mkdirs() }
-            val bitmap = Bitmap.createBitmap(width, 740, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            canvas.translate(-bounds.left, -bounds.top)
-            view.draw(canvas)
-            File(output, "library-api${android.os.Build.VERSION.SDK_INT}-${width}-font${fontScale}.png").outputStream().use {
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+        fun capture(name: String) {
+            compose.runOnIdle {
+                val output = File("build/reports/tests/testDebugUnitTest/sonora-library").apply { mkdirs() }
+                val bitmap = Bitmap.createBitmap(width, 740, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                canvas.translate(-bounds.left, -bounds.top)
+                view.draw(canvas)
+                File(output, "${name}-api${android.os.Build.VERSION.SDK_INT}-${width}-font${fontScale}.png").outputStream().use {
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+                bitmap.recycle()
             }
-            bitmap.recycle()
         }
-        compose.onNodeWithText("Spotify").performClick().assertIsSelected()
-        compose.onNodeWithText("Curtidas").assertIsSelected()
+        capture("library-collections")
+        compose.onNodeWithText("Curtidas").performClick()
+        compose.onNodeWithTag("library-category-tabs").assertDoesNotExist()
+        compose.onNodeWithTag("library-liked-origins").assertDoesNotExist()
+        compose.onNodeWithText("CAN YOU FEEL IT").assertExists()
+        capture("library-liked")
+        compose.onNodeWithContentDescription("Ordenar e filtrar").performClick()
+        compose.onNodeWithTag("library-liked-origins").assertExists()
+        compose.onNode(hasText("Spotify") and hasClickAction()).performScrollTo().performClick().assertIsSelected()
+        // System back dismisses the contextual sheet, not the collection.
+        compose.onNodeWithTag("library-filter-close").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Voltar").performClick()
+        compose.onNodeWithTag("library-category-tabs").assertExists()
+        compose.onNodeWithText("Todas").assertIsSelected()
+        compose.onNodeWithTag("library-liked-origins").assertDoesNotExist()
+        compose.onNodeWithText("Artistas").also { if (fontScale > 1f) it.performScrollTo() }.performClick().assertIsSelected()
+        compose.onNodeWithText("Polyphia").assertExists()
+        compose.onNodeWithText("Road trip").assertDoesNotExist()
+        compose.onNodeWithText("Todas").also { if (fontScale > 1f) it.performScrollTo() }.performClick().assertIsSelected()
+        compose.onNodeWithText("Músicas baixadas").performClick()
+        compose.onNodeWithTag("library-category-tabs").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Voltar").performClick()
+        compose.onNodeWithTag("library-category-tabs").assertExists()
     }
 
     /** Fail on the old API-34 capture (zero halo) and the old weak API-28 bloom. */
