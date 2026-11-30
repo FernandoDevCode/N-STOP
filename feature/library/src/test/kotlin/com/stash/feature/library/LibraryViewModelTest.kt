@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -51,6 +52,23 @@ class LibraryViewModelTest {
 
     @Before fun setUp() { Dispatchers.setMain(dispatcher) }
     @After fun tearDown() { Dispatchers.resetMain() }
+
+    @Test
+    fun playingIdentityIgnoresProgressAndTransportUpdates() = runTest {
+        val first = track(1L)
+        val second = track(2L)
+        val ids = flowOf(
+            PlayerState(),
+            PlayerState(currentTrack = first),
+            PlayerState(currentTrack = first, positionMs = 250, isPlaying = true),
+            PlayerState(currentTrack = first.copy(title = "Updated"), positionMs = 500),
+            PlayerState(currentTrack = first, positionMs = 750, isBuffering = true),
+            PlayerState(currentTrack = second),
+            PlayerState(currentTrack = second, positionMs = 250, isPlaying = true),
+            PlayerState(),
+        ).libraryPlayingTrackIds().toList()
+        assertEquals(listOf(null, 1L, 2L, null), ids)
+    }
 
     @Test
     fun collectionNavigationClearsBothSearchContextsButCategoryFiltersKeepQuery() = runTest {
