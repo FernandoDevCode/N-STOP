@@ -11,7 +11,7 @@ import com.stash.core.model.Track
  * hide the noise from daily-mix one-off entries behind an expandable section.
  */
 data class LibraryUiState(
-    val activeTab: LibraryTab = LibraryTab.LIKED,
+    val activeTab: LibraryTab = LibraryTab.OVERVIEW,
     val searchQuery: String = "",
     val sortOrder: SortOrder = SortOrder.RECENT,
     val sourceFilter: SourceFilter = SourceFilter.ALL,
@@ -40,8 +40,11 @@ data class LibraryUiState(
     val librarySongCount: Int = 0,
 )
 
-/** TRACKS is the dedicated downloads view; the other four are primary categories. */
-enum class LibraryTab { PLAYLISTS, TRACKS, LIKED, ARTISTS, ALBUMS }
+/** Collections overview and category filters; LIKED/TRACKS are dedicated detail destinations. */
+enum class LibraryTab { PLAYLISTS, TRACKS, LIKED, ARTISTS, ALBUMS, OVERVIEW }
+
+internal val LibraryTab.isTrackCollection: Boolean
+    get() = this == LibraryTab.LIKED || this == LibraryTab.TRACKS
 
 /** Source sift for the Liked subcategory: all likes, or one origin. */
 enum class LikedFilter { ALL, STASH, SPOTIFY, YOUTUBE }
