@@ -31,9 +31,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
+import com.stash.core.ui.visual.MineralGlow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -145,22 +143,16 @@ private fun TrackListItemRow(
 
     // Subtle background highlight when this track is currently playing.
     val rowBackground = if (isPlaying) {
-        primaryColor.copy(alpha = if (libraryAppearance) 0.10f else 0.06f)
+        if (libraryAppearance) MaterialTheme.colorScheme.surfaceVariant else primaryColor.copy(alpha = 0.06f)
     } else {
         androidx.compose.ui.graphics.Color.Transparent
     }
 
+    Box {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .background(rowBackground)
-            .then(if (libraryAppearance && isPlaying) Modifier.drawBehind {
-                val start = Offset(3.dp.toPx(), 9.dp.toPx())
-                val end = Offset(start.x, size.height - 9.dp.toPx())
-                drawLine(primaryColor.copy(alpha = .12f), start, end, 8.dp.toPx(), cap = StrokeCap.Round)
-                drawLine(primaryColor.copy(alpha = .30f), start, end, 4.dp.toPx(), cap = StrokeCap.Round)
-                drawLine(primaryColor, start, end, 2.dp.toPx(), cap = StrokeCap.Round)
-            } else Modifier)
             .combinedClickable(
                 onClick = onClick,
                 onLongClickLabel = if (!selectionActive && longAction != null) optionsLabel else null,
@@ -317,6 +309,11 @@ private fun TrackListItemRow(
                 )
             }
         }
+    }
+    if (libraryAppearance && isPlaying) {
+        MineralGlow(width = 2.25.dp, height = 42.dp, haloSpace = 8.dp,
+            modifier = Modifier.align(Alignment.CenterStart).padding(start = 1.dp))
+    }
     }
 }
 
