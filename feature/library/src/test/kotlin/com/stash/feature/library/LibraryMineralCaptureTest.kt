@@ -131,7 +131,7 @@ class LibraryMineralCaptureTest(private val width: Int, private val fontScale: F
         capture("library-liked")
         compose.onNodeWithContentDescription("Ordenar e filtrar").performClick()
         compose.onNodeWithTag("library-liked-origins").assertExists()
-        compose.onNodeWithText("Spotify").performScrollTo().performClick().assertIsSelected()
+        compose.onNode(hasText("Spotify") and hasClickAction()).performScrollTo().performClick().assertIsSelected()
         // System back dismisses the contextual sheet, not the collection.
         compose.onNodeWithTag("library-filter-close").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Voltar").performClick()
