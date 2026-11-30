@@ -127,6 +127,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -618,7 +627,8 @@ internal fun LibraryContent(
     ) else colors
     MaterialTheme(colorScheme = libraryColors) {
     Column(
-        modifier = modifier.fillMaxSize().background(libraryColors.background),
+        modifier = modifier.fillMaxSize().background(libraryColors.background)
+            .then(if (dark) Modifier.libraryAtmosphere() else Modifier),
     ) {
         // -- Heading + Import action --
         // SAF audio picker launched from the "Add tracks" icon button in
@@ -662,7 +672,7 @@ internal fun LibraryContent(
             Column(Modifier.weight(1f)) {
                 Text(
                     stringResource(R.string.sonora_library_heading),
-                    style = VisualDesign.HeroTitle.copy(fontSize = 24.sp, lineHeight = 28.sp),
+                    style = VisualDesign.HeroTitle.copy(fontSize = 25.sp, lineHeight = 29.sp, letterSpacing = (-.3).sp),
                     color = VisualDesign.Ink,
                     modifier = Modifier.semantics { heading() },
                 )
@@ -674,10 +684,11 @@ internal fun LibraryContent(
                 )
             }
             IconButton(onClick = onOpenSettings) {
-                Icon(Icons.Outlined.Settings, stringResource(R.string.nonstop_library_settings), tint = VisualDesign.Ink)
+                val label = stringResource(R.string.nonstop_library_settings)
+                VisualHeaderIcon(VisualHeaderSymbol.Settings, Modifier.size(22.dp).semantics { contentDescription = label })
             }
             IconButton(onClick = { importPicker.launch(arrayOf("audio/*")) }) {
-                Icon(Icons.Outlined.Add, stringResource(R.string.nostop_library_import_tracks), tint = VisualDesign.Ink)
+                LibraryToolGlyph(LibraryGlyph.Add, stringResource(R.string.nostop_library_import_tracks))
             }
         }
 
@@ -726,9 +737,9 @@ internal fun LibraryContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Outlined.Shuffle, contentDescription = null, modifier = Modifier.size(22.dp), tint = VisualDesign.Ink)
+                LibraryToolGlyph(LibraryGlyph.Shuffle, null)
                 Text(stringResource(R.string.sonora_library_shuffle_action),
-                    style = VisualDesign.Body, color = VisualDesign.Ink,
+                    style = VisualDesign.Body.copy(fontSize = 14.sp), color = VisualDesign.Ink,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Box(Modifier.width(1.dp).height(22.dp).background(VisualDesign.Muted.copy(alpha = .35f)))
@@ -738,16 +749,16 @@ internal fun LibraryContent(
                 if (searchOpen) onSearchQueryChanged("")
                 searchOpen = !searchOpen
             }) {
-                Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.nostop_library_search), modifier = Modifier.size(22.dp), tint = VisualDesign.Ink)
+                LibraryToolGlyph(LibraryGlyph.Search, stringResource(R.string.nostop_library_search))
             }
             IconButton(onClick = { sortFilterOpen = true }) {
-                Icon(Icons.Outlined.Tune, contentDescription = stringResource(R.string.nostop_library_sort_filter), modifier = Modifier.size(22.dp), tint = VisualDesign.Ink)
+                LibraryToolGlyph(LibraryGlyph.Filter, stringResource(R.string.nostop_library_sort_filter))
             }
             // Preserve all existing library tools in the real overflow menu.
             var toolsExpanded by remember { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { toolsExpanded = true }) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.nonstop_library_more), modifier = Modifier.size(22.dp), tint = VisualDesign.Ink)
+                    LibraryToolGlyph(LibraryGlyph.More, stringResource(R.string.nonstop_library_more))
                 }
                 androidx.compose.material3.DropdownMenu(
                     expanded = toolsExpanded,
@@ -772,6 +783,7 @@ internal fun LibraryContent(
             }
         }
 
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = VisualDesign.Muted.copy(alpha = .22f))
         Spacer(Modifier.height(8.dp))
         // -- Import progress strip (only when Running / Done / Error) --
         LocalImportStrip(
@@ -977,6 +989,71 @@ internal fun LibraryContent(
     }
 }
 
+/** Ambient mineral lighting sampled from the reference, isolated to the library. */
+private fun Modifier.libraryAtmosphere(): Modifier = drawWithCache {
+    val base = Brush.verticalGradient(
+        0f to Color(0xFF191C25), .42f to Color(0xFF171B24), 1f to MineralLight.Background,
+    )
+    val upper = Brush.radialGradient(
+        colors = listOf(Color(0x253A4556), Color.Transparent),
+        center = Offset(size.width * .37f, size.height * .04f),
+        radius = size.width * .85f,
+    )
+    val lower = Brush.radialGradient(
+        colors = listOf(Color(0x163A4250), Color.Transparent),
+        center = Offset(size.width * .14f, size.height * .70f),
+        radius = size.width * 1.25f,
+    )
+    onDrawBehind {
+        drawRect(base)
+        drawRect(upper)
+        drawRect(lower)
+    }
+}
+
+private enum class LibraryGlyph { Add, Shuffle, Search, Filter, More }
+
+/** Thin optical paths instead of the heavy generic filled action glyphs. */
+@Composable
+private fun LibraryToolGlyph(glyph: LibraryGlyph, label: String?) {
+    val ink = VisualDesign.Ink
+    Canvas(Modifier.size(22.dp).then(
+        if (label != null) Modifier.semantics { contentDescription = label } else Modifier,
+    )) {
+        withTransform({ scale(size.width / 24f, size.height / 24f, Offset.Zero) }) {
+            val stroke = Stroke(1.45f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val path = Path()
+            when (glyph) {
+                LibraryGlyph.Add -> {
+                    path.moveTo(12f, 3.5f); path.lineTo(12f, 20.5f)
+                    path.moveTo(3.5f, 12f); path.lineTo(20.5f, 12f)
+                }
+                LibraryGlyph.Search -> {
+                    drawCircle(ink, 7.1f, Offset(10f, 10f), style = stroke)
+                    path.moveTo(15.3f, 15.3f); path.lineTo(21f, 21f)
+                }
+                LibraryGlyph.Shuffle -> {
+                    path.moveTo(2.5f, 5f); path.cubicTo(9f, 5f, 13.5f, 19f, 21f, 19f)
+                    path.moveTo(2.5f, 19f); path.cubicTo(9f, 19f, 13.5f, 5f, 21f, 5f)
+                    path.moveTo(17.5f, 1.5f); path.lineTo(21f, 5f); path.lineTo(17.5f, 8.5f)
+                    path.moveTo(17.5f, 15.5f); path.lineTo(21f, 19f); path.lineTo(17.5f, 22.5f)
+                }
+                LibraryGlyph.Filter -> {
+                    for ((y, x) in listOf(5f to 15f, 12f to 7f, 19f to 13f)) {
+                        path.moveTo(2f, y); path.lineTo(x - 2.5f, y)
+                        path.moveTo(x + 2.5f, y); path.lineTo(22f, y)
+                        path.moveTo(x, y - 3f); path.lineTo(x, y + 3f)
+                    }
+                }
+                LibraryGlyph.More -> {
+                    for (y in listOf(5f, 12f, 19f)) drawCircle(ink, 1.45f, Offset(12f, y))
+                }
+            }
+            drawPath(path, ink, style = stroke)
+        }
+    }
+}
+
 /** Equal primary destinations when they fit; horizontal scrolling for enlarged text. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1025,7 +1102,7 @@ internal fun LibraryUnderlineTabs(
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                         color = color, textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
                     MineralGlow(
-                        width = (label.length * 5).coerceIn(28, 44).dp,
+                        width = (label.length * 6).coerceIn(28, 44).dp,
                         height = 2.25.dp, active = active, haloSpace = 8.dp,
                     )
                 }
