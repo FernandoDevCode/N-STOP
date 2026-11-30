@@ -606,7 +606,12 @@ class LibraryViewModel @Inject constructor(
 
     /** Switch the active content tab. */
     fun selectTab(tab: LibraryTab) {
-        _controls.update { it.copy(activeTab = tab) }
+        _controls.update { it.copy(activeTab = if (tab == LibraryTab.TRACKS) LibraryTab.LIKED else tab) }
+    }
+
+    /** Explicit access to downloaded music, outside the four primary categories. */
+    fun openDownloads() {
+        _controls.update { it.copy(activeTab = LibraryTab.TRACKS) }
     }
 
     /**
@@ -1221,7 +1226,7 @@ internal fun mergeLikedMemberships(tracks: List<Track>): List<Track> =
 private const val SEARCH_SETTLE_MS = 150L
 
 private data class ControlState(
-    val activeTab: LibraryTab = LibraryTab.TRACKS,
+    val activeTab: LibraryTab = LibraryTab.LIKED,
     val searchQuery: String = "",
     val sortOrder: SortOrder = SortOrder.RECENT,
     val sourceFilter: SourceFilter = SourceFilter.ALL,
