@@ -3,6 +3,7 @@ package com.stash.feature.library
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.CompositionLocalProvider
@@ -10,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -18,6 +20,9 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import com.stash.core.ui.visual.MineralGlow
+import com.stash.core.ui.visual.MineralLight
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -112,6 +117,48 @@ class LibraryMineralCaptureTest(private val width: Int, private val fontScale: F
         }
         compose.onNodeWithText("Spotify").performClick().assertIsSelected()
         compose.onNodeWithText("Curtidas").assertIsSelected()
+    }
+
+    /** Fail on the old API-34 capture (zero halo) and the old weak API-28 bloom. */
+    @Test fun glowHasMeasuredFalloffOnActualCanvas() {
+        lateinit var view: View
+        compose.setContent {
+            view = LocalView.current
+            CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
+                VisualTheme {
+                    Box(
+                        Modifier.requiredSize(100.dp, 64.dp)
+                            .background(MineralLight.Background).testTag("glow-probe"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MineralGlow(width = 44.dp, height = 2.25.dp)
+                    }
+                }
+            }
+        }
+        val bounds = compose.onNodeWithTag("glow-probe").fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle {
+            val bitmap = Bitmap.createBitmap(100, 64, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            canvas.translate(-bounds.left, -bounds.top)
+            view.draw(canvas)
+            fun red(y: Int) = android.graphics.Color.red(bitmap.getPixel(50, y))
+            val center = (29..35).maxByOrNull { red(it) }!!
+            val background = red(10)
+            val near = maxOf(red(center - 3), red(center + 3))
+            val far = maxOf(red(center - 6), red(center + 6))
+            assertTrue("Mineral core must stay crisp: ${red(center)}", red(center) >= 230)
+            assertTrue("Near halo must emit light, not disappear: ${near - background}", near - background >= 40)
+            assertTrue("Outer halo must remain visible: ${far - background}", far - background >= 8)
+            assertTrue("Halo must dissipate gradually", near > far && far > red(10))
+            assertTrue("Both sides must emit light", minOf(red(center - 3), red(center + 3)) - background >= 25)
+            assertTrue("No solid gray border outside the optical falloff", red(12) - background <= 2)
+            val output = File("build/reports/tests/testDebugUnitTest/sonora-library").apply { mkdirs() }
+            File(output, "glow-api${android.os.Build.VERSION.SDK_INT}-${width}-font${fontScale}.png").outputStream().use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+            bitmap.recycle()
+        }
     }
 
     companion object {
