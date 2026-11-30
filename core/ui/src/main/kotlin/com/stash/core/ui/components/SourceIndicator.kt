@@ -35,8 +35,10 @@ fun SourceIndicator(
     modifier: Modifier = Modifier,
     size: Dp = 6.dp,
     showLabel: Boolean = false,
+    monochrome: Boolean = false,
 ) {
     val extendedColors = StashTheme.extendedColors
+    val neutral = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         // Dots alone say nothing to TalkBack: give them the names the labels would have read.
         modifier = if (showLabel) {
@@ -48,7 +50,7 @@ fun SourceIndicator(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (source == MusicSource.SPOTIFY || source == MusicSource.BOTH) {
-            Box(Modifier.size(size).clip(CircleShape).background(extendedColors.spotifyGreen))
+            Box(Modifier.size(size).clip(CircleShape).background(if (monochrome) neutral else extendedColors.spotifyGreen))
             if (showLabel) {
                 Text(
                     text = "Spotify",
@@ -58,7 +60,7 @@ fun SourceIndicator(
             }
         }
         if (source == MusicSource.YOUTUBE || source == MusicSource.BOTH) {
-            Box(Modifier.size(size).clip(CircleShape).background(extendedColors.youtubeRed))
+            Box(Modifier.size(size).clip(CircleShape).background(if (monochrome) neutral else extendedColors.youtubeRed))
             if (showLabel) {
                 Text(
                     text = "YouTube",
@@ -68,7 +70,7 @@ fun SourceIndicator(
             }
         }
         if (source == MusicSource.LOCAL) {
-            Box(Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+            Box(Modifier.size(size).clip(CircleShape).background(if (monochrome) neutral else MaterialTheme.colorScheme.primary))
             if (showLabel) {
                 Text(
                     text = "Local",
