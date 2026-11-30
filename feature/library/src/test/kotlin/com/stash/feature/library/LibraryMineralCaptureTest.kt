@@ -35,7 +35,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Render the actual LibraryContent with fixture data; no network, no mock layout. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "pt-rBR-w412dp-h960dp-mdpi")
+@Config(sdk = [28, 34], qualifiers = "pt-rBR-w412dp-h960dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LibraryMineralCaptureTest(private val width: Int, private val fontScale: Float) {
     @get:Rule val compose = createComposeRule()
@@ -96,7 +96,7 @@ class LibraryMineralCaptureTest(private val width: Int, private val fontScale: F
             val canvas = Canvas(bitmap)
             canvas.translate(-bounds.left, -bounds.top)
             view.draw(canvas)
-            File(output, "library-${width}-font${fontScale}.png").outputStream().use {
+            File(output, "library-api${android.os.Build.VERSION.SDK_INT}-${width}-font${fontScale}.png").outputStream().use {
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
             }
             bitmap.recycle()
