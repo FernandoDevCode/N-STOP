@@ -556,7 +556,7 @@ class LibraryViewModel @Inject constructor(
         }.let { likedFlow ->
             // Only query and order affect this projection. Navigation and
             // download-source filters must not re-sort a large liked collection.
-            val likedControls = pipelineControls.map { it.searchQuery to it.sortOrder }.distinctUntilChanged()
+            val likedControls = _controls.map { it.searchQuery to it.sortOrder }.distinctUntilChanged()
             combine(likedFlow, likedControls) { tracks, (searchQuery, sortOrder) ->
                 val query = searchQuery.trim().lowercase()
                 val narrowed = if (query.isEmpty()) tracks else tracks.filter { it.matchesQuery(query) }
