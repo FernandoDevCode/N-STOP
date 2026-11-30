@@ -75,4 +75,8 @@
     <string name="sonora_playlist_remove_occurrence_message">Apenas esta ocorrência será removida. Sua biblioteca e seus downloads serão preservados.</string>
     <string name="sonora_playlist_remove_selection_message">Apenas as entradas selecionadas serão removidas da playlist. Sua biblioteca e seus downloads serão preservados.</string>
     <string name="sonora_playlist_remove_occurrence_action">Remover</string>
+    <string name="sonora_library_heading">Sua biblioteca</string>
+    <string name="sonora_library_subtitle">Seu acervo, sua frequência.</string>
+    <string name="sonora_library_shuffle_action">Aleatório</string>
+    <string name="sonora_library_all_sources">Todas</string>
 </resources>

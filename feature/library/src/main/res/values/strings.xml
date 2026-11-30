@@ -75,4 +75,8 @@
     <string name="sonora_playlist_remove_occurrence_message">Only this occurrence will be removed. Your library and downloads will stay unchanged.</string>
     <string name="sonora_playlist_remove_selection_message">Only the selected playlist entries will be removed. Your library and downloads will stay unchanged.</string>
     <string name="sonora_playlist_remove_occurrence_action">Remove</string>
+    <string name="sonora_library_heading">Your library</string>
+    <string name="sonora_library_subtitle">Your collection, your frequency.</string>
+    <string name="sonora_library_shuffle_action">Shuffle</string>
+    <string name="sonora_library_all_sources">All</string>
 </resources>

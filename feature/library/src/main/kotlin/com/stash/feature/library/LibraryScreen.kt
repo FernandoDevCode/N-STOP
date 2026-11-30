@@ -12,6 +12,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Shuffle
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -623,51 +634,80 @@ private fun LibraryContent(
             }
         }
 
-        VisualHeader(VisualActions(onSettings = onOpenSettings))
-        Text("Sua Biblioteca", Modifier.padding(horizontal = VisualDesign.Gutter, vertical = 12.dp), style = VisualDesign.PageTitle)
-        // Compact header: title + Import (+), search, and sort/filter icons —
-        // replaces the old heading row + the six stacked control bars.
+        // A single editorial heading replaces the redundant brand bar.
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
-                            Color.Transparent,
-                        ),
-                    ),
-                )
-                .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            Modifier.fillMaxWidth().padding(start = VisualDesign.Gutter, end = 8.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Shuffle stays in the always-visible header so it's reachable even
-            // once the hero has scrolled away. It shuffles what you're looking
-            // at: the liked list on the Liked tab (issue #402 — it used to
-            // shuffle the whole library there), the whole library elsewhere.
-            val likedTabActive = state.activeTab == LibraryTab.LIKED
-            IconButton(onClick = if (likedTabActive) onShuffleLiked else onShuffleLibrary) {
-                Icon(
-                    Icons.Filled.Shuffle,
-                    contentDescription = if (likedTabActive) stringResource(R.string.nostop_library_shuffle_liked) else stringResource(R.string.nostop_library_shuffle),
-                    tint = MaterialTheme.colorScheme.primary,
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.sonora_library_heading),
+                    style = VisualDesign.HeroTitle,
+                    color = VisualDesign.Ink,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    stringResource(R.string.sonora_library_subtitle),
+                    style = VisualDesign.Caption,
+                    color = VisualDesign.Muted,
                 )
             }
-            IconButton(onClick = { importPicker.launch(arrayOf("audio/*")) }) {
-                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.nostop_library_import_tracks))
+            IconButton(onClick = onOpenSettings) {
+                Icon(Icons.Outlined.Settings, stringResource(R.string.nonstop_library_settings), tint = VisualDesign.Ink)
             }
+            IconButton(onClick = { importPicker.launch(arrayOf("audio/*")) }) {
+                Icon(Icons.Outlined.Add, stringResource(R.string.nostop_library_import_tracks), tint = VisualDesign.Ink)
+            }
+        }
+
+        val chipTabs = listOf(
+            stringResource(R.string.nostop_library_songs) to LibraryTab.TRACKS,
+            stringResource(R.string.nostop_library_liked) to LibraryTab.LIKED,
+            stringResource(R.string.nostop_library_playlists) to LibraryTab.PLAYLISTS,
+            stringResource(R.string.nostop_library_artists) to LibraryTab.ARTISTS,
+            stringResource(R.string.nostop_library_albums) to LibraryTab.ALBUMS,
+        )
+        LibraryUnderlineTabs(
+            labels = chipTabs.map { it.first },
+            selected = chipTabs.first { it.second == state.activeTab }.first,
+            onSelect = { label -> onTabSelected(chipTabs.first { it.first == label }.second) },
+            modifier = Modifier.testTag("library-category-tabs"),
+        )
+
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = VisualDesign.Gutter, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val likedTabActive = state.activeTab == LibraryTab.LIKED
+            Row(
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClickLabel = if (likedTabActive) stringResource(R.string.nostop_library_shuffle_liked) else stringResource(R.string.nostop_library_shuffle),
+                        onClick = if (likedTabActive) onShuffleLiked else onShuffleLibrary)
+                    .padding(end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Outlined.Shuffle, contentDescription = null, tint = VisualDesign.Ink)
+                Text(stringResource(R.string.sonora_library_shuffle_action),
+                    style = VisualDesign.Body, color = VisualDesign.Ink,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Box(Modifier.width(1.dp).height(22.dp).background(VisualDesign.Muted.copy(alpha = .35f)))
             // Closing the search clears it: it used to only hide the field, leaving every tab
             // silently filtered by a query the user could no longer see.
             IconButton(onClick = {
                 if (searchOpen) onSearchQueryChanged("")
                 searchOpen = !searchOpen
             }) {
-                Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.nostop_library_search))
+                Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.nostop_library_search), tint = VisualDesign.Ink)
             }
             IconButton(onClick = { sortFilterOpen = true }) {
-                Icon(Icons.Filled.Tune, contentDescription = stringResource(R.string.nostop_library_sort_filter))
+                Icon(Icons.Outlined.Tune, contentDescription = stringResource(R.string.nostop_library_sort_filter), tint = VisualDesign.Ink)
             }
-            // Sync and Settings remain one tap away after the five-tab NØNStop redesign.
+            // Preserve all existing library tools in the real overflow menu.
             var toolsExpanded by remember { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { toolsExpanded = true }) {
@@ -738,22 +778,6 @@ private fun LibraryContent(
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
         }
-
-        // -- Category chips (pinned): Songs / Playlists / Artists / Albums --
-        val chipTabs = listOf(
-            stringResource(R.string.nostop_library_songs) to LibraryTab.TRACKS,
-            stringResource(R.string.nostop_library_liked) to LibraryTab.LIKED,
-            stringResource(R.string.nostop_library_playlists) to LibraryTab.PLAYLISTS,
-            stringResource(R.string.nostop_library_artists) to LibraryTab.ARTISTS,
-            stringResource(R.string.nostop_library_albums) to LibraryTab.ALBUMS,
-        )
-        VisualFilters(
-            filters = chipTabs.map { it.first },
-            selected = chipTabs.first { it.second == state.activeTab }.first,
-            onSelect = { label -> onTabSelected(chipTabs.first { it.first == label }.second) },
-        )
-
-        Spacer(modifier = Modifier.height(4.dp))
 
         // -- Sort & filter sheet (toggled by the header ⇅) --
         if (sortFilterOpen) {
@@ -907,6 +931,53 @@ private fun LibraryContent(
     }
 }
 
+/** Flat, scrollable tabs: no pill backgrounds and no clipped categories on narrow phones. */
+@Composable
+internal fun LibraryUnderlineTabs(
+    labels: List<String>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val ink = VisualDesign.Ink
+    val muted = VisualDesign.Muted
+    Row(
+        modifier.fillMaxWidth().selectableGroup().horizontalScroll(rememberScrollState())
+            .padding(horizontal = VisualDesign.Gutter),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 20.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        labels.forEach { label ->
+            val active = label == selected
+            Column(
+                Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
+                    .selectable(selected = active, role = Role.Tab, onClick = { onSelect(label) })
+                    .padding(top = 10.dp, bottom = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    label,
+                    style = if (compact) VisualDesign.Caption else VisualDesign.Body,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (active) ink else muted,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.height(5.dp))
+                Box(Modifier.width(if (compact) 32.dp else 44.dp).height(6.dp),
+                    contentAlignment = Alignment.Center) {
+                    if (active) {
+                        // Two cheap static layers create a soft edge, without blur or animation.
+                        Box(Modifier.fillMaxSize().background(ink.copy(alpha = .12f), CircleShape))
+                        Box(Modifier.fillMaxWidth().height(2.dp).background(ink, CircleShape))
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ── Recently downloaded rail ─────────────────────────────────────────────────
 
 @Composable
@@ -967,7 +1038,7 @@ private fun LikedTab(
 ) {
     // Sift chips: "All" plus only the origins that actually have likes.
     val sift = buildList {
-        add("All" to LikedFilter.ALL)
+        add(stringResource(R.string.sonora_library_all_sources) to LikedFilter.ALL)
         if (LikedFilter.STASH in sources) add("Sonora" to LikedFilter.STASH)
         if (LikedFilter.SPOTIFY in sources) add("Spotify" to LikedFilter.SPOTIFY)
         if (LikedFilter.YOUTUBE in sources) add("YouTube" to LikedFilter.YOUTUBE)
@@ -1000,11 +1071,17 @@ private fun LikedTab(
                 // Only offer the sift when there's more than one origin to pick between.
                 if (sift.size > 2) {
                     item {
-                        com.stash.core.ui.components.CrispChipRow(
-                            chips = sift.map { it.first },
-                            selected = sift.firstOrNull { it.second == filter }?.first ?: "All",
-                            onSelect = { label -> onSelectSource(sift.first { it.first == label }.second) },
-                                        )
+                        Column(Modifier.padding(bottom = 12.dp)) {
+                            LibraryUnderlineTabs(
+                                labels = sift.map { it.first },
+                                selected = sift.firstOrNull { it.second == filter }?.first ?: sift.first().first,
+                                onSelect = { label -> onSelectSource(sift.first { it.first == label }.second) },
+                                compact = true,
+                                modifier = Modifier.testTag("library-liked-origins"),
+                            )
+                            HorizontalDivider(Modifier.padding(horizontal = VisualDesign.Gutter),
+                                color = VisualDesign.Muted.copy(alpha = .25f))
+                        }
                     }
                 }
                 if (tracks.isEmpty()) {
@@ -1028,6 +1105,7 @@ private fun LikedTab(
                         selectionActive = selection.isActive,
                         selected = selection.isSelected(track.id),
                         onMoreClick = { selectedTrack = track },
+                        libraryAppearance = true,
                     )
                 }
             }
@@ -1711,6 +1789,7 @@ private fun TracksTab(
                         selectionActive = selection.isActive,
                         selected = selection.isSelected(track.id),
                         onMoreClick = { selectedTrack = track },
+                        libraryAppearance = true,
                     )
                 }
             }
