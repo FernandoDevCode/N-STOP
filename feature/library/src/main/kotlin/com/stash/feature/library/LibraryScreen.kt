@@ -127,6 +127,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.runtime.key
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -973,7 +977,8 @@ internal fun LibraryContent(
     }
 }
 
-/** Four equal primary destinations, with room to wrap enlarged accessibility text. */
+/** Equal primary destinations when they fit; horizontal scrolling for enlarged text. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun LibraryUnderlineTabs(
     labels: List<String>,
@@ -981,29 +986,49 @@ internal fun LibraryUnderlineTabs(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp).selectableGroup(),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        labels.forEach { label ->
-            val active = label == selected
-            val color by animateColorAsState(
-                if (active) VisualDesign.Ink else VisualDesign.Muted,
-                tween(MineralLight.TransitionMs), label = "library-tab-ink",
-            )
-            Column(
-                Modifier.weight(1f).heightIn(min = 48.dp)
-                    .selectable(selected = active, role = Role.Tab, onClick = { onSelect(label) }),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Bottom,
-            ) {
-                Text(label, style = VisualDesign.Body.copy(fontSize = 14.sp, lineHeight = 18.sp),
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                    color = color, textAlign = TextAlign.Center, maxLines = 2)
-                MineralGlow(
-                    width = (label.length * 5).coerceIn(28, 44).dp,
-                    height = 2.25.dp, active = active, haloSpace = 8.dp,
+    val textStyle = VisualDesign.Body.copy(fontSize = 14.sp, lineHeight = 18.sp)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        val tabWidth = with(density) {
+            labels.maxOfOrNull { label ->
+                measurer.measure(
+                    label, textStyle.copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = 1, softWrap = false,
+                ).size.width
+            }?.toDp() ?: 48.dp
+        }.plus(12.dp).coerceAtLeast(48.dp)
+        val scrollable = tabWidth * labels.size > maxWidth
+        Row(
+            Modifier.fillMaxWidth().selectableGroup()
+                .then(if (scrollable) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            labels.forEach { label ->
+                val active = label == selected
+                val color by animateColorAsState(
+                    if (active) VisualDesign.Ink else VisualDesign.Muted,
+                    tween(MineralLight.TransitionMs), label = "library-tab-ink",
                 )
+                val requester = remember { BringIntoViewRequester() }
+                LaunchedEffect(active, scrollable) {
+                    if (active && scrollable) requester.bringIntoView()
+                }
+                Column(
+                    (if (scrollable) Modifier.width(tabWidth) else Modifier.weight(1f))
+                        .heightIn(min = 48.dp).bringIntoViewRequester(requester)
+                        .selectable(selected = active, role = Role.Tab, onClick = { onSelect(label) }),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Bottom,
+                ) {
+                    Text(label, style = textStyle,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        color = color, textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+                    MineralGlow(
+                        width = (label.length * 5).coerceIn(28, 44).dp,
+                        height = 2.25.dp, active = active, haloSpace = 8.dp,
+                    )
+                }
             }
         }
     }
