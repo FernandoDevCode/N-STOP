@@ -79,4 +79,5 @@
     <string name="sonora_library_subtitle">Your collection, your frequency.</string>
     <string name="sonora_library_shuffle_action">Shuffle</string>
     <string name="sonora_library_all_sources">All</string>
+    <string name="sonora_library_downloads">Downloaded music</string>
 </resources>

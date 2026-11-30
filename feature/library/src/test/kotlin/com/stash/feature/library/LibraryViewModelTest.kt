@@ -139,6 +139,7 @@ class LibraryViewModelTest {
         val tracks = listOf(track(1L), track(2L), track(3L))
 
         val messages = collectMessages(vm)
+        vm.openDownloads()
         vm.deleteSelected(tracks, alsoBlacklist = false)
         runCurrent()
 
@@ -153,6 +154,7 @@ class LibraryViewModelTest {
         val tracks = listOf(track(1L), track(2L))
 
         val messages = collectMessages(vm)
+        vm.openDownloads()
         vm.deleteSelected(tracks, alsoBlacklist = true)
         runCurrent()
 

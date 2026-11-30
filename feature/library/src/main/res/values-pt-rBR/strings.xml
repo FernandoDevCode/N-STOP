@@ -79,4 +79,5 @@
     <string name="sonora_library_subtitle">Seu acervo, sua frequência.</string>
     <string name="sonora_library_shuffle_action">Aleatório</string>
     <string name="sonora_library_all_sources">Todas</string>
+    <string name="sonora_library_downloads">Músicas baixadas</string>
 </resources>
