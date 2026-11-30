@@ -1039,8 +1039,7 @@ internal fun LibraryOriginSelector(
                         .padding(start = 4.dp, end = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (active) MineralGlow(width = 4.5.dp, height = 4.5.dp, haloSpace = 7.dp)
-                    else Spacer(Modifier.width(5.dp))
+                    MineralGlow(width = 4.5.dp, height = 4.5.dp, active = active, haloSpace = 6.dp)
                     Text(label, style = VisualDesign.Body.copy(fontSize = 12.sp, lineHeight = 16.sp),
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (active) VisualDesign.Ink else VisualDesign.Muted)
