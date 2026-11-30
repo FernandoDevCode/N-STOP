@@ -187,6 +187,7 @@ internal fun Modifier.miniPlayerFriction(
     val rail = MiniPlayerRail(size.width, size.height, radius)
     val path = Path().also(rail::writePath)
     val segment = Path()
+    val liquid = Path()
     val cardClip = Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), CornerRadius(radius))) }
     // The inset centreline and straight cap keep the right ending inside the rounded card.
     val railStroke = Stroke(rail.strokeWidth, cap = StrokeCap.Butt)
@@ -221,7 +222,7 @@ internal fun Modifier.miniPlayerFriction(
         if (state.motion && distance > 1f) {
             val start = (distance - 16.dp.toPx()).coerceAtLeast(0f)
             if (distance - start > 1f) {
-                val liquid = Path()
+                liquid.reset()
                 fun edge(step: Int, side: Float): Offset {
                     val t = step / 12f
                     val fractionAt = ((start + (distance - start) * t) / rail.length).coerceIn(0f, 1f)
