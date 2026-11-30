@@ -130,7 +130,7 @@ private fun LibrarySourceGlyph(source: MusicSource, tint: Color) {
                     val y = h * (.34f + index * .14f)
                     val curve = Path().apply {
                         moveTo(inset, y)
-                        quadraticTo(w * .50f, y - h * .11f, w - inset, y + h * .055f)
+                        quadraticBezierTo(w * .50f, y - h * .11f, w - inset, y + h * .055f)
                     }
                     drawPath(curve, tint, style = Stroke(stroke, cap = StrokeCap.Round))
                 }
