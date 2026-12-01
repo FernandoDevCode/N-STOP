@@ -5,7 +5,7 @@
 ## Contrato
 
 - Marca visível: Sonora. `Stash` e `NØNSTOP` são históricos/internos, não publicidade ou nomes de UI.
-- Catálogos da Busca: YouTube Music para Top/Artistas/Álbuns/Músicas; YouTube WEB somente no chip YouTube. MusicBrainz complementa edições nos perfis sem distribuir áudio. Spotify fica fora da Busca, preservado somente para fotos de artistas e sincronização pessoal fora dessa tela.
+- Contrato proposto no PR #127: Spotify para catálogo musical Top/Artistas/Álbuns/Músicas; ranking Top somente quando observado na resposta do provedor. YouTube WEB continua no chip independente. O áudio de faixas Spotify é identificado separadamente: YT Music primeiro, WEB somente após validação de equivalência por metadados. MusicBrainz complementa edições sem distribuir áudio. Sem motor de reprodução Spotify. Não chamar o áudio de original Spotify nem alegar master idêntico.
 - A reprodução/baixa atual usa os mecanismos YouTube disponíveis. Não prometer FLAC nem chamar Qobuz, JioSaavn ou servidores do Stash para esse fluxo.
 - Credenciais, backups e arquivos anteriores continuam intactos; chaves de banco, pacote `com.stash`, URIs legadas e avisos obrigatórios GPL preservados por compatibilidade.
 - Recursos da infraestrutura antiga sem substituto Sonora (partilha de links, sync web) permanecem **desativados**, nunca apontados para um serviço fingindo ser o Sonora.
@@ -21,4 +21,4 @@
 - Sem FLAC/Hi-Res novo ao excluir Qobuz; arquivos FLAC já baixados continuam reproduzíveis.
 - Compartilhamento remoto por links requer infraestrutura Sonora própria; compartilhar informações por Android permanece.
 - Sincronização web via serviço original não é permitida; a integração Sonora precisará de backend separado e aprovado.
-- A Busca tem duas fontes efetivas, sem painel de fontes, regidas pelo plano oficial. Não declarar reprodução de edições MusicBrainz verificada até realizar testes em aparelho com uma conta YTM real.
+- A Busca tem duas fontes de catálogo, sem painel de fontes. A mudança Spotify-first no PR #127 ainda requer validação real do ranking, equivalência, CI e aparelho. O catálogo YTM é insumo de resolução e navegação, não substituição silenciosa da consulta Spotify. Não declarar reprodução de edições MusicBrainz verificada até realizar testes em aparelho com uma conta YTM real.
