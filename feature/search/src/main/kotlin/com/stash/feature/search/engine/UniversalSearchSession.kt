@@ -214,6 +214,7 @@ class UniversalSearchSession internal constructor(
         jobs[source]?.cancel()
         update(source, SourceSearchState.Loading(query, isRetry = isRetry))
         jobs[source] = scope.launch {
+            val startedAt = SystemClock.elapsedRealtime()
             val status = try {
                 val search = providers.getValue(source)
                 val items = withTimeoutOrNull(if (source == CatalogSource.YOUTUBE) webTimeoutMs else timeoutMs) {
@@ -230,6 +231,7 @@ class UniversalSearchSession internal constructor(
                     else -> SourceSearchState.Data(query, items)
                 }
             } catch (error: CancellationException) {
+                Log.i("SonoraFlight", "search source=$source outcome=cancelled elapsedMs=${SystemClock.elapsedRealtime() - startedAt}")
                 throw error
             } catch (error: Exception) {
                 if (source == CatalogSource.YOUTUBE) {
@@ -243,6 +245,13 @@ class UniversalSearchSession internal constructor(
                 failure(query, error)
             }
             ensureActive()
+            val summary = when (status) {
+                is SourceSearchState.Data -> "success count=${status.results.size}"
+                is SourceSearchState.Empty -> "empty"
+                is SourceSearchState.Error -> "error retry=${status.canRetry}"
+                else -> "unknown"
+            }
+            Log.i("SonoraFlight", "search source=$source outcome=$summary elapsedMs=${SystemClock.elapsedRealtime() - startedAt}")
             update(source, status)
         }
     }
