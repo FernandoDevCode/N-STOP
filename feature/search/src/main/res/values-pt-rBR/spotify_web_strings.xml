@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sonora_spotify_player_title">Spotify · Web Player</string>
+    <string name="sonora_spotify_notification_channel">Reprodução Spotify</string>
+    <string name="sonora_spotify_notification_text">Reprodução web experimental · toque para voltar</string>
+    <string name="sonora_spotify_stop">Parar</string>
+    <string name="sonora_spotify_close">Fechar</string>
+    <string name="sonora_spotify_login">Entrar</string>
+    <string name="sonora_spotify_incident">Registrar incidente</string>
+    <string name="sonora_spotify_web_unavailable">A reprodução web do Spotify não está disponível neste dispositivo. Selecione outra fonte de busca.</string>
+    <string name="sonora_spotify_native_busy">Não foi possível pausar o player atual. O Spotify não foi aberto.</string>
+    <string name="sonora_spotify_permission_title">Conteúdo protegido do Spotify</string>
+    <string name="sonora_spotify_permission_message">Permitir que open.spotify.com reproduza áudio protegido? A permissão é utilizada pelo player web oficial.</string>
+    <string name="sonora_spotify_allow">Permitir</string>
+    <string name="sonora_spotify_deny">Negar</string>
+    <string name="sonora_spotify_report_interruption">Interrupção na reprodução</string>
+    <string name="sonora_spotify_report_ad">Anúncio</string>
+    <string name="sonora_spotify_report_wrong_track">Música incorreta</string>
+    <string name="sonora_spotify_report_search">Problema na busca</string>
+    <string name="sonora_spotify_report_performance">Lentidão ou travamento</string>
+    <string name="sonora_spotify_report_other">Outro problema</string>
+    <string name="sonora_spotify_report_saved">Incidente salvo no dispositivo. Exporte em Diagnósticos.</string>
+    <string name="sonora_spotify_report_failed">Não foi possível salvar o incidente. Verifique o armazenamento de Diagnósticos.</string>
+</resources>
