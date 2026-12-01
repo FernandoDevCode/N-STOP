@@ -25,6 +25,9 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.Spinner
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -293,12 +296,30 @@ class SpotifyWebPlaybackActivity : ComponentActivity() {
             getString(R.string.sonora_spotify_report_performance),
             getString(R.string.sonora_spotify_report_other),
         )
+        val input = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val inset = (16 * resources.displayMetrics.density).toInt()
+            setPadding(inset, inset, inset, inset)
+        }
+        val selector = Spinner(this).apply {
+            adapter = ArrayAdapter(this@SpotifyWebPlaybackActivity, android.R.layout.simple_spinner_dropdown_item, labels)
+        }
+        val note = EditText(this).apply {
+            setHint(R.string.sonora_spotify_report_note)
+            maxLines = 3
+            filters = arrayOf(android.text.InputFilter.LengthFilter(500))
+        }
+        input.addView(selector)
+        input.addView(note)
         AlertDialog.Builder(this)
             .setTitle(R.string.sonora_spotify_incident)
-            .setItems(labels) { _, index ->
+            .setView(input)
+            .setPositiveButton(R.string.sonora_spotify_report_confirm) { _, _ ->
+                val kind = kinds[selector.selectedItemPosition.coerceIn(0, kinds.lastIndex)]
+                val description = note.text.toString()
                 lifecycleScope.launch {
                     val saved = withContext(Dispatchers.IO) {
-                        runCatching { diagnostics.recordIncident(kinds[index], timestamp) }.isSuccess
+                        runCatching { diagnostics.recordIncident(kind, timestamp, description) }.isSuccess
                     }
                     Toast.makeText(this@SpotifyWebPlaybackActivity,
                         if (saved) R.string.sonora_spotify_report_saved else R.string.sonora_spotify_report_failed,
