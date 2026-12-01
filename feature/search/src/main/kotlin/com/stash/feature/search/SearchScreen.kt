@@ -128,6 +128,7 @@ import com.stash.feature.search.engine.canPlayFromSearch
 import com.stash.feature.search.spotify.SpotifyWebPlaybackActivity
 import java.text.NumberFormat
 import java.util.Locale
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.collectLatest
 
 @Composable
@@ -167,6 +168,17 @@ fun SearchScreen(
     }
 
     val activeSession = session
+    LaunchedEffect(activeSession, lifecycle) {
+        val current = activeSession ?: return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                current.onScreenVisible()
+                awaitCancellation()
+            } finally {
+                current.onScreenHidden()
+            }
+        }
+    }
     if (activeSession == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(Modifier.size(24.dp))
