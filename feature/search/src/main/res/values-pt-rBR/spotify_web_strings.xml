@@ -21,4 +21,6 @@
     <string name="sonora_spotify_report_other">Outro problema</string>
     <string name="sonora_spotify_report_saved">Incidente salvo no dispositivo. Exporte em Diagnósticos.</string>
     <string name="sonora_spotify_report_failed">Não foi possível salvar o incidente. Verifique o armazenamento de Diagnósticos.</string>
+    <string name="sonora_spotify_report_note">Descrição opcional (não inclua credenciais)</string>
+    <string name="sonora_spotify_report_confirm">Salvar incidente</string>
 </resources>
