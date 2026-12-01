@@ -38,4 +38,7 @@ data class TrackItem(
      * artists.
      */
     val albumArtist: String? = null,
+    /** Spotify catalog identity, independent of the verified YouTube audio id. */
+    val spotifyId: String? = null,
+    val explicit: Boolean? = null,
 )
