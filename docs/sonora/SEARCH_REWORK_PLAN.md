@@ -1,6 +1,42 @@
 # Sonora — especificação vigente e contrato do rework da Busca
 
-## Decisão de produto — 2026-11-22 (substitui a busca Spotify-first)
+## Decisão de produto — 2026-12-01 (Spotify como catálogo, YouTube como áudio)
+
+Substitui as decisões de fontes e equivalência anteriores. O experimento de reprodução Spotify do PR #126 não deve ser integrado como motor de áudio. Aproveitar seletivamente somente a pesquisa de metadados e o diagnóstico local, após auditoria dos arquivos contra a base canônica.
+
+### Experiência e identidade
+
+- A pesquisa musical de Top, Artistas, Álbuns e Músicas usa o catálogo real do Spotify, respeitando ordenação por categoria e, quando disponível, o ranking Top do provedor. Não usar popularidade do YouTube para ordenar o catálogo Spotify. Não prometer paridade 1:1 do Top, paginação ou disponibilidade antes de medir.
+- O chip YouTube mantém busca independente por vídeos e reprodução pelo ID exato. Na busca musical, resultados YTM não substituem silenciosamente uma falha do Spotify. Se houver modo de contingência, identificar explicitamente sua fonte.
+- Identidade Spotify (ID/URI, título completo, créditos, álbum/edição, capa, duração, explicitude quando conhecida) permanece a autoridade visual e da biblioteca. Identidade de áudio (provedor real, videoId, evidência e versão da regra de matching) é independente. Não rotular áudio YouTube como Spotify original nem confundir edição equivalente com identidade de master comprovada.
+- Manter Media3, Player Sonora, fila, mini-player, animações, controles, dados locais, curtidas e playlists. Não introduzir motor Spotify, DRM, mod, Web Player visível ou servidor intermediário.
+- Aplicar o mesmo resolvedor de equivalência a resultados Spotify na Busca, faixas importadas, curtidas, playlists, álbuns, pré-carregamento e ações de obtenção de áudio autorizadas. Respeitar disponibilidade e permissões das fontes. Sync Spotify → Sonora permanece unidirecional; não alterar o catálogo original ou sincronizar curtidas locais de volta.
+
+### Resolução de áudio
+
+1. Reutilizar vínculo já validado e ainda disponível para a identidade/edição exata; reutilizar arquivos existentes sem apagá-los. Não considerar vínculos históricos automaticamente verificados; revalidar sob demanda, sem varredura destrutiva da biblioteca.
+2. YouTube Music: procurar faixa no lançamento correspondente e validar artista, álbum/edição e duração; buscar também na categoria músicas/Art Tracks. Reunir e deduplicar por videoId. Priorizar áudio de álbum oficial, não clipes.
+3. Só quando não houver candidato aprovado em YTM, ampliar para YouTube convencional: Topic/Provided to YouTube, áudio oficial de artista/gravadora, uploads de áudio com evidência suficiente. Não aceitar clipe só porque título ou duração é semelhante.
+4. Antes de pontuar, exigir identidade compatível: título e todos os créditos relevantes, versão (live/remix/remaster/edit/acústica/etc.), explicitude quando conhecida, duração e tipo de conteúdo. Duração inicial proposta: diferença até 3 s para faixas com metadados confiáveis; exceções de arredondamento/edição precisam de evidência adicional, não redução automática da exigência. Duração ausente precisa ser consultada antes de autoaceitar. Rejeitar incompatibilidades de versão, cover, sped/slowed, instrumental, karaokê, remix, vídeo com introdução/diálogo ou versão censurada divergente. Quando a faixa alvo é live/remix/etc., procurar exatamente essa versão.
+5. ISRC concordante quando disponível em ambos os lados é evidência forte, não prova de master idêntico. Metadados de álbum, ano, posição e origem musical corroboram. Popularidade nunca deve compensar conflito de identidade; fuzzy serve para recuperar candidatos, não para confirmar sozinho. Preferir resultado único com evidência suficiente; múltiplos IDs comprovadamente equivalentes podem ser ordenados pela fonte musical oficial.
+6. Ambiguidade/ausência real: manter a música com os dados Spotify, marcar não resolvida, permitir revisão/correção manual explícita. Não escolher o "menos errado". Persistir vínculo aprovado, origem e motivo; não confundir indisponibilidade com ausência nem remover curtida/ocorrência.
+7. A resolução ocorre sob demanda e prefetch limitado; coalescer chamadas, cancelar consultas superadas, respeitar backoff e rede. O ranking de busca não depende de aguardar a resolução de todos os itens. Reutilizar caches existentes, sem guardar tokens ou URLs assinadas no diagnóstico. Preservar identidade do vínculo na fila e restauração de processo.
+
+### Auditoria e implementação
+
+- A base canônica possui `CatalogIdentity` e `AudioIdentity` separados; `exactPlaybackVideoId` aceita somente identidade YouTube direta. Estender o caminho Spotify validado sem fingir que seu ID é videoId ou perder o URI original. Revisar `SearchViewModel`, `PlayerRepositoryImpl.playExactSearchResult`, persistência e restauração.
+- A base possui `TrackMatcher` (canonicalização perde qualificadores entre parênteses/colchetes; tolerância fuzzy de 10s), `MatchScorer` (popularidade ponderada, limite de 15s e duração desconhecida passa, limiar autoaceite 0.60) e `AlbumMatchExecutor` (busca por álbum). Auditar usos ativos em streaming e download; fortalecer apenas a confirmação de identidade para Spotify, sem mudar globalmente a canonicalização de dedup/blocklist/sync. Reaproveitar provedores, não criar segundo pipeline divergente.
+- Auditar a PoC de catálogo no PR #126 (WebView isolada, parser e JS de metadados); não incorporar a Activity de reprodução/serviço ou observer de mídia. Medir custo de inicialização e memória; a PoC de pesquisa não demonstra que uma WebView fora de tela funciona na integração final. Validar Top, categorias, paginação e navegação nativa álbum/artista; não inventar equivalência de discografias.
+- Atualizar contratos de identidade e gate junto com implementação, mantendo compatibilidade com os dados existentes e testes.
+
+### Critérios de aceite (pendentes)
+
+- Benchmark de busca com consultas naturais, artista, título ambíguo, títulos japoneses/acentos, erros de digitação, álbuns e faixas raras; comparar Top e top 10 com Spotify no mesmo mercado/sessão, medir latência fria/quente e memória.
+- Benchmark de matching com pelo menos 100 faixas rotuladas manualmente (incluindo remaster, deluxe, live, clean/explicit, versões longas, raridades sem equivalente e clipes mais populares que o áudio). Meta inicial proposta: nenhum falso positivo no conjunto difícil e medir cobertura separadamente, sem alegar 100% no catálogo. A faixa Shekhinah – I Love Music (Spotify Singles) deve permanecer não resolvida se não houver evidência de gravação equivalente.
+- Validar mesma identidade visual e mesmo vínculo de áudio em busca, importação, curtidas, playlist, fila, restauração, reprodução offline autorizada, correção manual e falha de rede. Testar duplicatas de playlist, concorrência, cancelamento, caches e regressões.
+- Gate de identidade, testes modulares, compilação APK e teste físico antes de considerar integrado. Este commit é apenas especificação proposta; não altera runtime nem aprova release.
+
+## Decisão histórica — 2026-11-22 (superada pela decisão de 2026-12-01)
 
 - **Busca principal:** YouTube Music alimenta exclusivamente Top, Artistas, Álbuns e Músicas. YouTube WEB alimenta exclusivamente o chip YouTube. As consultas são independentes e não usam Spotify, tampouco fallback cruzado entre chips.
 - **Spotify:** fora da Busca e de seu enriquecimento de capas. Mantém-se apenas a infraestrutura independente de fotografias de perfis de artistas e os recursos existentes de sincronização pessoal, que não são parte desta Busca. A sessão B de pesquisa deixa de ser oferecida para conexão.
