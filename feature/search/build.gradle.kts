@@ -37,6 +37,8 @@ dependencies {
     implementation(project(":data:download"))
     implementation(project(":data:spotify"))
     implementation(libs.activity.compose)
+    implementation("androidx.webkit:webkit:1.12.1")
+    implementation(libs.core.ktx)
     implementation(project(":data:ytmusic"))
     implementation(libs.compose.material.icons.extended)
     implementation(libs.coil.compose)
