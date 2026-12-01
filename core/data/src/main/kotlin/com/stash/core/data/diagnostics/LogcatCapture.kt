@@ -26,6 +26,7 @@ open class LogcatCapture @Inject constructor(
     // Overridable in tests for a small rotation cap.
     internal open val maxBytes: Long = 512L * 1024
 
+    private val flight = FlightEventStore(File(context.filesDir, "sonora-flight"))
     private val dir: File get() = File(context.cacheDir, "diagnostics")
     private val active: File get() = File(dir, ACTIVE)
     private val rotated: File get() = File(dir, ROTATED)
@@ -76,6 +77,7 @@ open class LogcatCapture @Inject constructor(
     @Synchronized
     internal fun append(line: String) {
         if (FRAME_SPAM.containsMatchIn(line)) return
+        if (line.contains("SonoraFlight")) runCatching { flight.appendLogcat(line) }
         runCatching {
             if (bytesWritten >= maxBytes) rotate()
             val out = writer ?: openWriter().also { writer = it }
@@ -106,6 +108,10 @@ open class LogcatCapture @Inject constructor(
 
     /** The capture files that exist right now, oldest first — the bundle zips them whole. */
     fun logFiles(): List<File> = listOf(rotated, active).filter { it.exists() }
+
+    internal fun flightFiles(): List<File> = runCatching { flight.files() }.getOrDefault(emptyList())
+
+    internal fun recentFlightEvents(): String = runCatching { flight.recent() }.getOrDefault("")
 
     /** Return the last [maxLines] lines across the rotated + active files. */
     fun recentLogs(maxLines: Int = 1500): String = runCatching {
