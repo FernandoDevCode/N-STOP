@@ -1,6 +1,9 @@
 package com.stash.feature.search.engine
 
 import android.util.Log
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
+import com.stash.feature.search.spotify.SpotifyWebCatalog
 import android.os.SystemClock
 import androidx.annotation.MainThread
 import com.stash.data.ytmusic.SearchUnavailableException
@@ -11,7 +14,6 @@ import com.stash.data.ytmusic.YouTubeWebSearchClient
 import com.stash.feature.search.SearchSourcePreferences
 import com.stash.feature.search.contract.CatalogIdentity
 import com.stash.feature.search.contract.CatalogSource
-import com.stash.feature.search.contract.DefaultSearchSources
 import com.stash.feature.search.contract.RecentSearchItem
 import com.stash.feature.search.contract.RecentSearchKind
 import com.stash.feature.search.contract.SearchResultAction
@@ -44,6 +46,7 @@ class UniversalSearchSessionFactory @Inject internal constructor(
     http: OkHttpClient,
     private val preferences: SearchSourcePreferences,
     private val history: UniversalSearchHistory,
+    @ApplicationContext private val context: Context,
 ) {
     private val youtube = YouTubeWebSearchClient(http)
     private val providers: Map<CatalogSource, CatalogSearch> = mapOf(
@@ -62,10 +65,16 @@ class UniversalSearchSessionFactory @Inject internal constructor(
         onNavigate: (UniversalSearchResult) -> Unit,
         onOpenRecent: (RecentSearchItem) -> Unit,
         onPlay: (UniversalSearchResult, String?) -> Unit,
-    ): UniversalSearchSession = UniversalSearchSession(
-        scope, providers, preferences.read(), preferences::save, history,
-        onNavigate, onOpenRecent, play = onPlay, webTimeoutMs = 30_000,
-    )
+    ): UniversalSearchSession {
+        val catalog = SpotifyWebCatalog(context)
+        scope.coroutineContext[Job]?.invokeOnCompletion { catalog.close() }
+        return UniversalSearchSession(
+            scope, providers + (CatalogSource.SPOTIFY to { query: String -> catalog.search(query) }),
+            preferences.read().copy(spotifyPrimary = true), preferences::save, history,
+            onNavigate, onOpenRecent, play = onPlay, webTimeoutMs = 30_000,
+            timeoutMs = 45_000, releaseCatalog = catalog::close,
+        )
+    }
 }
 
 internal typealias CatalogSearch = suspend (String) -> List<UniversalSearchResult>
@@ -85,6 +94,7 @@ class UniversalSearchSession internal constructor(
     private val artwork: suspend (UniversalSearchResult) -> String? = { null },
     private val play: (UniversalSearchResult, String?) -> Unit = { _, _ -> },
     private val webTimeoutMs: Long = timeoutMs,
+    private val releaseCatalog: () -> Unit = {},
 ) : UniversalSearchActions {
     private val mutableState = MutableStateFlow(
         UniversalSearchEngine.aggregate("", initialSelection.normalizedVisibleFilters(), emptyMap()),
@@ -105,7 +115,7 @@ class UniversalSearchSession internal constructor(
                 if (error !is IOException) throw error
                 Log.w("UniversalSearch", "Could not read recent searches", error)
             }.collect { recent ->
-                mutableState.value = state.value.copy(recentSearches = recent.filter { it.resultIdentity?.source != CatalogSource.SPOTIFY })
+                mutableState.value = state.value.copy(recentSearches = recent.filter { it.resultIdentity?.source != CatalogSource.SPOTIFY || (state.value.selection.spotifyPrimary && it.browseIdentity != null) })
             }
         }
     }
@@ -121,6 +131,7 @@ class UniversalSearchSession internal constructor(
         jobs.clear()
         resetArtworkWork()
         publish(query, current.selection, emptyMap())
+        if (!eligible(query)) releaseCatalog()
         if (eligible(query)) {
             pendingQuery = scope.launch {
                 delay(debounceMs)
@@ -143,8 +154,7 @@ class UniversalSearchSession internal constructor(
 
     private fun startQuery() {
         // Independent requests; neither provider can inject into the other's chip.
-        start(CatalogSource.YOUTUBE_MUSIC)
-        start(CatalogSource.YOUTUBE)
+        state.value.selection.activeCatalogs.forEach { start(it) }
     }
 
     override fun onClearQuery() = onQueryChanged("")
@@ -155,7 +165,7 @@ class UniversalSearchSession internal constructor(
     override fun onRestoreDefaultSources() = Unit
     override fun onRetrySource(source: CatalogSource) {
         val failure = state.value.sourceStates[source] as? SourceSearchState.Error ?: return
-        if (source in DefaultSearchSources && failure.canRetry) start(source, isRetry = true)
+        if (source in state.value.selection.activeCatalogs && failure.canRetry) start(source, isRetry = true)
     }
     override fun onLoadMore(query: String, type: SearchResultType) = Unit
 
