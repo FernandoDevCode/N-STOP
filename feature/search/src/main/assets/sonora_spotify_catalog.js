@@ -80,7 +80,7 @@
   }
 
   async function search(term, kind, job) {
-    if (Date.now() < embargo) return {kind, error:"rate_limit_gate"};
+    if (Date.now() < embargo) return {kind, error:"rate_limit_gate", retryAfterMs:embargo-Date.now()};
     const template = templates.get(kinds[kind][0]);
     if (!template) return {kind, error:"template_unavailable"};
     const c = new AbortController();
@@ -97,7 +97,7 @@
           const delay = value == null ? 3000 : /^\d+$/.test(value) ? Number(value)*1000 : Date.parse(value)-Date.now();
           embargo = Math.max(embargo, Date.now() + (Number.isFinite(delay) ? Math.max(0,delay) : 3000));
         }
-        return {kind,status:r.status,error:"http"};
+        return {kind,status:r.status,error:"http",retryAfterMs:Math.max(0,embargo-Date.now())};
       }
       return {kind,status:r.status,rows:rows(await r.json(),kind)};
     } catch (_) {
