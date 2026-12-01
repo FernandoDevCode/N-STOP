@@ -1,6 +1,16 @@
 # Sonora — especificação vigente e contrato do rework da Busca
 
-## Decisão de produto — 2026-11-22 (substitui a busca Spotify-first)
+## Decisão de produto — 2026-11-30 (Spotify experimental)
+
+- Três fontes explícitas e mutuamente exclusivas: Spotify (padrão inicial), YouTube Music e YouTube WEB. A última escolha é persistida; a busca executa somente a fonte escolhida. Não existe fallback silencioso entre catálogos.
+- A busca Spotify usa o contexto WebView da PoC Android, com perfil separado da conta pessoal de sync, retorno de metadados e IDs exatos. A UI nativa mantém categorias e ordenação por tipo; uma curtida local/importada pode elevar apenas uma faixa de identidade exata e intenção textual exata já devolvida pelo catálogo. Não injeta equivalentes de áudio.
+- O destino experimental de Spotify é uma Activity interna com a página oficial do Spotify e controles web, não Media3. Não prometer reprodução nativa, integração à fila/mini-player, navegação nativa de artista/álbum Spotify ou streaming integral até a homologação correspondente. O toque preserva o ID e não usa um videoId YouTube. O modo web não oferece download.
+- Mantêm-se as rotas nativas do YouTube Music, YouTube WEB, arquivos locais e o sync de curtidas/playlists. As rotas de biblioteca existentes não foram migradas ao motor Spotify neste PR. O segundo plano usa um serviço de mídia condicionado a sinais observados do navegador; requer validação em aparelho real.
+- Diagnóstico local: eventos estruturados, sete dias (até 20 MiB), incidentes manuais separados (até 20 MiB), exportação pelo fluxo existente. Anúncios são reportados pelo usuário, sem inferência de ausência ou bloqueio. Nenhum token/cookie/URL de stream ou captura de áudio deve entrar nos novos eventos.
+- Status: código experimental proposto no PR #126. Não declarar integração canônica, aprovação em dispositivo ou disponibilidade em release antes das evidências correspondentes.
+
+
+## Decisão de produto histórica — 2026-11-22 (superada para a Busca pelo contrato experimental acima)
 
 - **Busca principal:** YouTube Music alimenta exclusivamente Top, Artistas, Álbuns e Músicas. YouTube WEB alimenta exclusivamente o chip YouTube. As consultas são independentes e não usam Spotify, tampouco fallback cruzado entre chips.
 - **Spotify:** fora da Busca e de seu enriquecimento de capas. Mantém-se apenas a infraestrutura independente de fotografias de perfis de artistas e os recursos existentes de sincronização pessoal, que não são parte desta Busca. A sessão B de pesquisa deixa de ser oferecida para conexão.
