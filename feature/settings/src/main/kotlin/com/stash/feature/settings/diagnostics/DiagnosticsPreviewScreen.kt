@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -72,6 +73,8 @@ fun DiagnosticsPreviewScreen(
     val copiedMessage = stringResource(R.string.sonora_diagnostics_copied)
 
     var showIncidentPicker by remember { mutableStateOf(false) }
+    var incidentAtMs by remember { mutableStateOf(0L) }
+    var incidentNote by remember { mutableStateOf("") }
     var showClearConfirmation by remember { mutableStateOf(false) }
 
     if (showIncidentPicker) {
@@ -81,6 +84,13 @@ fun DiagnosticsPreviewScreen(
             text = {
                 Column {
                     Text(stringResource(R.string.sonora_incident_description))
+                    OutlinedTextField(
+                        value = incidentNote,
+                        onValueChange = { incidentNote = it.take(500) },
+                        label = { Text(stringResource(R.string.sonora_incident_note)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 3,
+                    )
                     IncidentKind.entries.forEach { kind ->
                         val label = when (kind) {
                             IncidentKind.PLAYBACK_INTERRUPTION -> R.string.sonora_incident_interruption
@@ -92,7 +102,7 @@ fun DiagnosticsPreviewScreen(
                         }
                         TextButton(onClick = {
                             showIncidentPicker = false
-                            viewModel.recordIncident(kind)
+                            viewModel.recordIncident(kind, incidentAtMs, incidentNote)
                         }, modifier = Modifier.fillMaxWidth()) {
                             Text(stringResource(label))
                         }
@@ -243,7 +253,11 @@ fun DiagnosticsPreviewScreen(
                 }
 
                 TextButton(
-                    onClick = { showIncidentPicker = true },
+                    onClick = {
+                        incidentAtMs = System.currentTimeMillis()
+                        incidentNote = ""
+                        showIncidentPicker = true
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(stringResource(R.string.sonora_incident_record)) }
 
