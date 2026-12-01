@@ -104,7 +104,7 @@ class SearchViewModel @Inject constructor(
             val spotifyId = result.identity.catalogId.takeIf { result.identity.source == CatalogSource.SPOTIFY }
             val videoId = if (spotifyId != null) {
                 val target = RecordingTarget(result.title, result.subtitle.orEmpty(), result.release?.title,
-                    result.durationMs, result.isExplicit.takeIf { result.explicitKnown }, result.release?.year)
+                    result.durationMs, result.isExplicit.takeIf { result.explicitKnown }, result.release?.year, result.identity.catalogUri)
                 recordingResolver?.resolve(target)?.videoId
             } else result.exactPlaybackVideoId()
             currentCoroutineContext().ensureActive()
