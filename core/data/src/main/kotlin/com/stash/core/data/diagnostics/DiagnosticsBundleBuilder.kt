@@ -99,6 +99,9 @@ class DiagnosticsBundleBuilder @Inject constructor(
                 add(section(c.title) { "== ${c.title} ==\n" + c.section() })
             }
             add("== Saved user-reported incidents ==\nCount: ${incidentStore.files().size} (snapshots included in ZIP)")
+            add(section("Recent flight events") {
+                "== Recent flight events (capture time in epoch ms) ==\n" + logcatCapture.recentFlightEvents()
+            })
             add(section("Recent crash reports") { crashReportsSection() })
             add(section("Process exit reasons") { exitReasonsSection() })
             add(
@@ -331,6 +334,9 @@ class DiagnosticsBundleBuilder @Inject constructor(
             out.entry("report.txt", text)
             incidentStore.files().forEach { f ->
                 runCatching { out.entry("incidents/${f.name}", DiagnosticsRedactor.redact(f.readText())) }
+            }
+            logcatCapture.flightFiles().forEach { f ->
+                runCatching { out.entry("flight/${f.name}", f.readText()) }
             }
             logcatCapture.logFiles().forEach { f ->
                 runCatching { out.entry("logs/${f.name}", DiagnosticsRedactor.redact(f.readText())) }
