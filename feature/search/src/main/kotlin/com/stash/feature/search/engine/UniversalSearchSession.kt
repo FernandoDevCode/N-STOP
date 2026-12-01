@@ -87,7 +87,8 @@ class UniversalSearchSessionFactory @Inject internal constructor(
         }
         return UniversalSearchSession(
             scope, providers + (CatalogSource.SPOTIFY to spotifySearch),
-            SearchSourceSelection(exclusiveSource = CatalogSource.SPOTIFY), preferences::save, history,
+            SearchSourceSelection(exclusiveSource = preferences.readExclusive()),
+            { selection -> selection.exclusiveSource?.let(preferences::saveExclusive) }, history,
             onNavigate, onOpenRecent, play = onPlay, webTimeoutMs = 30_000,
             releaseSpotify = spotify::close,
         )
@@ -188,6 +189,7 @@ class UniversalSearchSession internal constructor(
         resetArtworkWork()
         if (current.selection.exclusiveSource == CatalogSource.SPOTIFY) releaseSpotify()
         val selection = SearchSourceSelection(exclusiveSource = source).normalizedVisibleFilters()
+        saveSelection(selection)
         queryEnteredAtMs = SystemClock.elapsedRealtime()
         firstResultsMeasured = false
         publish(current.query, selection, emptyMap())
