@@ -121,7 +121,7 @@ class SearchViewModel @Inject constructor(
                     thumbnailUrl = artworkUrl,
                     album = result.release?.title,
                     spotifyId = spotifyId,
-                    explicit = result.isExplicit.takeIf { result.explicitKnown },
+                    explicit = result.isExplicit.takeIf { spotifyId != null && result.explicitKnown },
                 ),
             )
             Log.d("SonoraPerf", "search_play_routing_ms=${android.os.SystemClock.elapsedRealtime() - startedMs}")
