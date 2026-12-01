@@ -2663,7 +2663,11 @@ class PlayerRepositoryImpl @Inject constructor(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            controllerDeferred?.let { updateState(it) }
+            controllerDeferred?.let { controller ->
+                val trackId = controller.currentMediaItem?.mediaMetadata?.extras?.getLong(EXTRA_TRACK_ID, 0L)
+                Log.i("SonoraFlight", "media3 state=$playbackState trackId=$trackId positionMs=${controller.currentPosition} bufferedMs=${controller.bufferedPosition} playWhenReady=${controller.playWhenReady}")
+                updateState(controller)
+            }
         }
 
         /**
@@ -2693,6 +2697,7 @@ class PlayerRepositoryImpl @Inject constructor(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            Log.i("SonoraFlight", "media3 isPlaying=$isPlaying")
             if (isPlaying) {
                 cascadeGuard.onPlaybackStarted()
             }
