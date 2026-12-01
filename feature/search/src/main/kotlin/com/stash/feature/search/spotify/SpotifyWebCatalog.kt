@@ -225,8 +225,8 @@ internal class SpotifyWebCatalog(private val context: Context) {
         web = null
         ready = false
         loadingSince = 0L
-        previous?.stopLoading()
-        previous?.destroy()
+        runCatching { previous?.stopLoading() }
+        runCatching { previous?.destroy() }
     }
 
     /** May be called from a cancelled coroutine or a back-stack disposal callback. */
