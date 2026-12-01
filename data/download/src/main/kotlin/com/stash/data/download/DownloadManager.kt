@@ -134,6 +134,7 @@ class DownloadManager @Inject constructor(
     private val losslessHealthGate: LosslessSourceHealthGate,
     /** Checks each fetched temp file before the commit ([acceptBeforeCommit]). */
     private val localFileOps: LocalFileOps,
+    private val recordingResolver: com.stash.data.ytmusic.RecordingResolver? = null,
 ) {
     /**
      * Test/build seam for the debug-build lossy-fallback carve-out below.
@@ -279,6 +280,31 @@ class DownloadManager @Inject constructor(
             val pickedUrl = YouTubeVideoId.watchUrl(pickedId)
             if (pickedUrl == null) Log.w(TAG, "track ${track.id}: picked id isn't a YouTube video id; leaving it unmatched")
             return downloadFromYouTube(track, ResolveResult(url = pickedUrl))
+        }
+
+        // Spotify catalog tracks must use the same identity gate as streaming.
+        // Never let a pre-resolved URL or the old fuzzy scorer override the edition.
+        if (track.spotifyUri?.matches(Regex("spotify:track:[A-Za-z0-9]{22}")) == true &&
+            recordingResolver != null) {
+            if (losslessPrefs.enabledNow() && !losslessPrefs.youtubeFallbackEnabledNow() &&
+                !forceYoutubeFallbackOnDebugBuilds) return TrackDownloadResult.Deferred
+            val current = trackDao.getById(track.id) ?: return TrackDownloadResult.Unmatched()
+            if (current.spotifyUri != track.spotifyUri || current.matchFlagged || current.matchDismissed) {
+                return TrackDownloadResult.Unmatched()
+            }
+            val candidate = try {
+                recordingResolver.resolve(com.stash.data.ytmusic.RecordingTarget(
+                    current.title, current.artist, current.album, current.durationMs, current.explicit,
+                ))
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                return TrackDownloadResult.Failed("Recording lookup failed; retry later")
+            } ?: return TrackDownloadResult.Unmatched()
+            if (trackDao.persistVerifiedSpotifyTrack(current.copy(youtubeId = candidate.videoId)) != track.id) {
+                return TrackDownloadResult.Unmatched()
+            }
+            return downloadFromYouTube(track, ResolveResult(YouTubeVideoId.watchUrl(candidate.videoId)))
         }
 
         // Step 0: Lossless source attempt. Made only when the Lossless
