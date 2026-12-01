@@ -240,6 +240,7 @@ internal fun UniversalSearchContent(
     var detailsKey by remember(state.query, exclusive) { mutableStateOf<String?>(null) }
     var detailsArtwork by remember(state.query, exclusive) { mutableStateOf<String?>(null) }
     val ranked = state.orderedResults
+    val recent = state.recentSearches.filter { exclusive == null || it.kind == RecentSearchKind.QUERY || it.resultIdentity?.source == exclusive }
     val music = remember(ranked) { ranked.filter { it.category?.musicType != null } }
     val grouped = remember(music) { music.groupBy { checkNotNull(it.category) } }
     val featured = music.firstOrNull()
@@ -313,7 +314,7 @@ internal fun UniversalSearchContent(
                     contentPadding = PaddingValues(top = 8.dp, bottom = bottomChromePadding(12.dp)),
                 ) {
                     if (!active) {
-                        if (state.recentSearches.isEmpty()) {
+                        if (recent.isEmpty()) {
                             item("prompt") { SearchMessage(R.string.universal_search_prompt) }
                         } else {
                             item("recentHeader") {
@@ -323,7 +324,7 @@ internal fun UniversalSearchContent(
                                     onAction = actions::onRecentCleared,
                                 )
                             }
-                            items(state.recentSearches, key = { "recent:${it.id}" }) { item ->
+                            items(recent, key = { "recent:${it.id}" }) { item ->
                                 RecentSearchRow(item, actions, artistPhotos)
                             }
                         }
