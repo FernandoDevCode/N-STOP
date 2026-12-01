@@ -329,6 +329,27 @@ interface TrackDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertAll(tracks: List<TrackEntity>): List<Long>
 
+    /** Bind a verified audio ID without merging different Spotify editions or replacing user data.
+     * Existing conflicting mappings require review; never REPLACE a playlist parent.
+     */
+    @Transaction
+    suspend fun persistVerifiedSpotifyTrack(incoming: TrackEntity): Long? {
+        val uri = incoming.spotifyUri ?: return null
+        val video = incoming.youtubeId ?: return null
+        val current = findBySpotifyUri(uri)
+        val owner = findByYoutubeId(video)
+        if (current == null) {
+            if (owner != null) return null
+            return insert(incoming.copy(id = 0L))
+        }
+        if (owner != null && owner.id != current.id) return null
+        if (current.matchFlagged || current.matchDismissed) return null
+        if (current.youtubeId == video) return current.id
+        if (current.youtubeId != null || current.matchPickedAt != null || current.isDownloaded) return null
+        if (updateYoutubeIdIfUnclaimed(current.id, video) != 1) return null
+        return current.id
+    }
+
     // ── Update / Delete ─────────────────────────────────────────────────
 
     /**
