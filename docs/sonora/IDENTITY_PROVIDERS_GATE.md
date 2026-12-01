@@ -5,8 +5,8 @@
 ## Contrato
 
 - Marca visível: Sonora. `Stash` e `NØNSTOP` são históricos/internos, não publicidade ou nomes de UI.
-- Catálogos da Busca: YouTube Music para Top/Artistas/Álbuns/Músicas; YouTube WEB somente no chip YouTube. MusicBrainz complementa edições nos perfis sem distribuir áudio. Spotify fica fora da Busca, preservado somente para fotos de artistas e sincronização pessoal fora dessa tela.
-- A reprodução/baixa atual usa os mecanismos YouTube disponíveis. Não prometer FLAC nem chamar Qobuz, JioSaavn ou servidores do Stash para esse fluxo.
+- Catálogos da Busca experimental: Spotify, YouTube Music e YouTube WEB são seleções exclusivas, sem fallback cruzado, conforme o contrato de 2026-11-30. MusicBrainz complementa edições nos perfis sem distribuir áudio. Fotos e sincronização Spotify existentes permanecem independentes.
+- O resolvedor Media3 e os downloads continuam restritos aos mecanismos YouTube/arquivos existentes. O player web oficial Spotify é um destino experimental separado, sem extração, download ou falsa identidade Media3. Não prometer FLAC nem chamar Qobuz, JioSaavn ou servidores do Stash para esse fluxo.
 - Credenciais, backups e arquivos anteriores continuam intactos; chaves de banco, pacote `com.stash`, URIs legadas e avisos obrigatórios GPL preservados por compatibilidade.
 - Recursos da infraestrutura antiga sem substituto Sonora (partilha de links, sync web) permanecem **desativados**, nunca apontados para um serviço fingindo ser o Sonora.
 
@@ -21,4 +21,4 @@
 - Sem FLAC/Hi-Res novo ao excluir Qobuz; arquivos FLAC já baixados continuam reproduzíveis.
 - Compartilhamento remoto por links requer infraestrutura Sonora própria; compartilhar informações por Android permanece.
 - Sincronização web via serviço original não é permitida; a integração Sonora precisará de backend separado e aprovado.
-- A Busca tem duas fontes efetivas, sem painel de fontes, regidas pelo plano oficial. Não declarar reprodução de edições MusicBrainz verificada até realizar testes em aparelho com uma conta YTM real.
+- A Busca experimental tem três fontes efetivas e exclusivas, regidas pelo plano oficial; o novo caminho precisa de homologação em dispositivo. Não declarar reprodução de edições MusicBrainz verificada até realizar testes em aparelho com uma conta YTM real.
