@@ -31,12 +31,14 @@ val DefaultSearchSources: Set<CatalogSource> = setOf(
 data class SearchSourceSelection(
     val enabled: Set<CatalogSource> = DefaultSearchSources,
     val isPinned: Boolean = false,
+    // Non-null only in the explicit three-source interface; legacy fixtures/preferences stay compatible.
+    val exclusiveSource: CatalogSource? = null,
 ) {
-    // Search sources are fixed: Music in YTM, videos in YouTube WEB.
-    // Normalize all old Spotify/pinned choices without touching stored catalog identities.
-    fun normalizedVisibleFilters(): SearchSourceSelection = copy(enabled = DefaultSearchSources, isPinned = false)
+    fun normalizedVisibleFilters(): SearchSourceSelection = if (exclusiveSource != null) {
+        copy(enabled = setOf(exclusiveSource), isPinned = false)
+    } else copy(enabled = DefaultSearchSources, isPinned = false)
 
-    val activeCatalogs: Set<CatalogSource> get() = DefaultSearchSources
+    val activeCatalogs: Set<CatalogSource> get() = if (exclusiveSource == null) DefaultSearchSources else setOf(exclusiveSource)
 
     companion object {
         val Default = SearchSourceSelection()

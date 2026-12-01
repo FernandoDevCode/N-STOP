@@ -783,6 +783,18 @@ interface TrackDao {
 
     // ── Single-item lookups ─────────────────────────────────────────────
 
+    /** Exact local/imported like evidence for returned Spotify catalog identities only. */
+    @Query("""
+        SELECT DISTINCT t.spotify_uri FROM tracks t
+        WHERE t.spotify_uri IS NOT NULL AND t.spotify_uri IN (:uris)
+        AND (t.stash_liked_at IS NOT NULL OR EXISTS (
+            SELECT 1 FROM playlist_tracks pt JOIN playlists p ON p.id = pt.playlist_id
+            WHERE pt.track_id = t.id AND pt.removed_at IS NULL AND p.is_active = 1
+                AND p.type = 'LIKED_SONGS' AND p.source = 'SPOTIFY'
+        ))
+    """)
+    suspend fun likedSpotifyUris(uris: List<String>): List<String>
+
     /** Find a track by its Spotify URI, or null if not found. */
     @Query("SELECT * FROM tracks WHERE spotify_uri = :spotifyUri LIMIT 1")
     suspend fun findBySpotifyUri(spotifyUri: String): TrackEntity?

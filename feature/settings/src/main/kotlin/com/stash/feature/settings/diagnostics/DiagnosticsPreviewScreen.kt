@@ -16,16 +16,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -41,6 +46,7 @@ import com.stash.feature.settings.components.SonoraSettingsCard as GlassCard
 import com.stash.feature.settings.components.SettingsPageHeader
 import com.stash.feature.settings.components.SettingsPageSurface
 import com.stash.feature.settings.R
+import com.stash.core.data.diagnostics.IncidentKind
 import androidx.compose.ui.res.stringResource
 
 /**
@@ -65,6 +71,70 @@ fun DiagnosticsPreviewScreen(
     val shareChooserTitle = stringResource(R.string.sonora_diagnostics_share_chooser)
     val unavailableShareApp = stringResource(R.string.sonora_diagnostics_no_share_app)
     val copiedMessage = stringResource(R.string.sonora_diagnostics_copied)
+
+    var showIncidentPicker by remember { mutableStateOf(false) }
+    var incidentAtMs by remember { mutableStateOf(0L) }
+    var incidentNote by remember { mutableStateOf("") }
+    var showClearConfirmation by remember { mutableStateOf(false) }
+
+    if (showIncidentPicker) {
+        AlertDialog(
+            onDismissRequest = { showIncidentPicker = false },
+            title = { Text(stringResource(R.string.sonora_incident_record)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.sonora_incident_description))
+                    OutlinedTextField(
+                        value = incidentNote,
+                        onValueChange = { incidentNote = it.take(500) },
+                        label = { Text(stringResource(R.string.sonora_incident_note)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 3,
+                    )
+                    IncidentKind.entries.forEach { kind ->
+                        val label = when (kind) {
+                            IncidentKind.PLAYBACK_INTERRUPTION -> R.string.sonora_incident_interruption
+                            IncidentKind.ADVERTISEMENT -> R.string.sonora_incident_ad
+                            IncidentKind.WRONG_TRACK -> R.string.sonora_incident_wrong_track
+                            IncidentKind.SEARCH -> R.string.sonora_incident_search
+                            IncidentKind.PERFORMANCE -> R.string.sonora_incident_performance
+                            IncidentKind.OTHER -> R.string.sonora_incident_other
+                        }
+                        TextButton(onClick = {
+                            showIncidentPicker = false
+                            viewModel.recordIncident(kind, incidentAtMs, incidentNote)
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(label))
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showIncidentPicker = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            },
+        )
+    }
+    if (showClearConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirmation = false },
+            title = { Text(stringResource(R.string.sonora_incident_clear)) },
+            text = { Text(stringResource(R.string.sonora_incident_clear_confirmation)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearConfirmation = false
+                    viewModel.clearIncidents()
+                }) { Text(stringResource(android.R.string.ok)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirmation = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            },
+        )
+    }
 
     SettingsPageSurface {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -181,6 +251,20 @@ fun DiagnosticsPreviewScreen(
                         Text(stringResource(R.string.sonora_diagnostics_copy))
                     }
                 }
+
+                TextButton(
+                    onClick = {
+                        incidentAtMs = System.currentTimeMillis()
+                        incidentNote = ""
+                        showIncidentPicker = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(R.string.sonora_incident_record)) }
+
+                TextButton(
+                    onClick = { showClearConfirmation = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(R.string.sonora_incident_clear)) }
 
                 // Home's "Report an issue" lands here first, so the report can
                 // travel with the bug instead of being asked for afterwards.

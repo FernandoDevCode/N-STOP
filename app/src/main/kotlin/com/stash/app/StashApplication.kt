@@ -1,5 +1,7 @@
 package com.stash.app
 
+import com.stash.core.data.diagnostics.SonoraFlight
+
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -310,6 +312,7 @@ class StashApplication : Application(), Configuration.Provider {
                 private var foregroundWarmup: Job? = null
 
                 override fun onStart(owner: LifecycleOwner) {
+                    SonoraFlight.record("app state=foreground")
                     // PARKED 2026-07-01: kennyy + squid are out of the lossless
                     // chain (hosts down for us — see
                     // LosslessSourceRegistry.PARKED_SOURCE_IDS), so their
@@ -342,6 +345,7 @@ class StashApplication : Application(), Configuration.Provider {
                 }
 
                 override fun onStop(owner: LifecycleOwner) {
+                    SonoraFlight.record("app state=background")
                     foregroundWarmup?.cancel()
                     foregroundWarmup = null
                     // squidCookieAutoRefresher.stop()

@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.stash.feature.search.contract.CatalogSource
@@ -30,6 +31,22 @@ class SearchSourcePreferences @Inject constructor(@ApplicationContext context: C
     private val writes = Mutex()
     private val pinnedKey = booleanPreferencesKey("pinned")
     private val sourcesKey = stringSetPreferencesKey("sources")
+    private val activeSourceKey = stringPreferencesKey("sonora_active_catalog")
+
+    /** Independent of old pinned/mixed-filter preferences. Spotify is the fresh-install default. */
+    internal suspend fun readExclusive(): CatalogSource = writes.withLock {
+        val name = try { store.data.first()[activeSourceKey] } catch (_: IOException) { null }
+        CatalogSource.entries.firstOrNull { it.name == name } ?: CatalogSource.SPOTIFY
+    }
+
+    internal fun saveExclusive(source: CatalogSource) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            writes.withLock {
+                try { store.edit { it[activeSourceKey] = source.name } }
+                catch (_: IOException) { Log.w("UniversalSearch", "Could not save active source") }
+            }
+        }
+    }
 
     internal suspend fun read(): SearchSourceSelection = writes.withLock {
         val prefs = try {

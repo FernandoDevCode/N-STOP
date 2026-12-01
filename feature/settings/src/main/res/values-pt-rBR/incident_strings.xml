@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sonora_incident_record">Registrar incidente</string>
+    <string name="sonora_incident_description">Escolha o que aconteceu. O horário e um registro de diagnóstico são salvos neste dispositivo.</string>
+    <string name="sonora_incident_interruption">Interrupção na reprodução</string>
+    <string name="sonora_incident_ad">Anúncio</string>
+    <string name="sonora_incident_wrong_track">Música incorreta</string>
+    <string name="sonora_incident_search">Problema na busca</string>
+    <string name="sonora_incident_performance">Lentidão ou travamento</string>
+    <string name="sonora_incident_other">Outro problema</string>
+    <string name="sonora_incident_clear">Limpar incidentes salvos</string>
+    <string name="sonora_incident_clear_confirmation">Excluir todos os registros de incidentes? Os demais logs e sua biblioteca musical não serão afetados.</string>
+    <string name="sonora_incident_note">Descrição opcional (não inclua credenciais)</string>
+</resources>

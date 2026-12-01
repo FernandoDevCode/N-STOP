@@ -3,6 +3,7 @@ package com.stash.feature.settings.diagnostics
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.stash.core.data.diagnostics.DiagnosticsBundleBuilder
+import com.stash.core.data.diagnostics.IncidentKind
 import com.stash.core.data.diagnostics.DiagnosticsBundleBuilder.DiagnosticsBundle
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -37,10 +38,20 @@ class DiagnosticsPreviewViewModel @Inject constructor(
 
     init { rebuild() }
 
-    fun rebuild() {
+    fun recordIncident(kind: IncidentKind, atMs: Long, note: String?) {
+        refresh { builder.recordIncident(kind, atMs, note) }
+    }
+
+    fun clearIncidents() = refresh { builder.clearIncidents() }
+
+    fun rebuild() = refresh()
+
+    private fun refresh(action: suspend () -> Unit = {}) {
         _state.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { builder.build() } }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { action(); builder.build() }
+            }
             result.onSuccess { b -> _state.update { State(loading = false, text = b.text, bundle = b) } }
                 .onFailure { e -> _state.update { State(loading = false, error = e.message ?: "Failed to build diagnostics") } }
         }

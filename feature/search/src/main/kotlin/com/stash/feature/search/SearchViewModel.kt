@@ -19,6 +19,7 @@ import com.stash.feature.search.engine.UniversalSearchSession
 import com.stash.feature.search.engine.UniversalSearchSessionFactory
 import com.stash.feature.search.engine.exactPlaybackVideoId
 import com.stash.feature.search.engine.searchTextKey
+import com.stash.feature.search.spotify.SpotifyWebConfig
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -75,6 +76,12 @@ class SearchViewModel @Inject constructor(
     }
 
     private fun play(result: UniversalSearchResult, artworkUrl: String?) {
+        if (result.identity.source == CatalogSource.SPOTIFY) {
+            if (result.type == SearchResultType.TRACK && SpotifyWebConfig.isSpotifyId(result.identity.catalogId)) {
+                navigation.tryEmit(SearchNavigation.Spotify(result.type, result.identity.catalogId))
+            } else playbackErrors.tryEmit(R.string.universal_search_play_unavailable)
+            return
+        }
         runResultAction(result, R.string.universal_search_play_failed) {
             val startedMs = android.os.SystemClock.elapsedRealtime()
             val videoId = result.exactPlaybackVideoId()
@@ -143,12 +150,14 @@ class SearchViewModel @Inject constructor(
 }
 
 internal sealed interface SearchNavigation {
+    data class Spotify(val type: SearchResultType, val id: String) : SearchNavigation
     data class Artist(val id: String, val name: String, val artworkUrl: String?) : SearchNavigation
     data class Album(val album: AlbumSummary) : SearchNavigation
 }
 
 internal fun RecentSearchItem.destination(): SearchNavigation? =
-    (browseIdentity ?: resultIdentity)?.let { searchDestination(it, resultType, label, subtitle, artworkUrl) }
+    (if (resultIdentity?.source == CatalogSource.SPOTIFY) resultIdentity else browseIdentity ?: resultIdentity)
+        ?.let { searchDestination(it, resultType, label, subtitle, artworkUrl) }
 
 internal fun searchDestination(
     identity: CatalogIdentity,
@@ -157,6 +166,10 @@ internal fun searchDestination(
     subtitle: String?,
     artworkUrl: String?,
 ): SearchNavigation? {
+    if (identity.source == CatalogSource.SPOTIFY) {
+        return type?.takeIf { SpotifyWebConfig.page(it, identity.catalogId) != null }
+            ?.let { SearchNavigation.Spotify(it, identity.catalogId) }
+    }
     if (identity.source != CatalogSource.YOUTUBE_MUSIC) return null
     return when (type) {
         SearchResultType.ARTIST -> SearchNavigation.Artist(identity.catalogId, title, artworkUrl)

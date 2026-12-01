@@ -179,6 +179,58 @@ class UniversalSearchSessionEngineTest {
         assertEquals(SourceSearchState.Data("echoes", listOf(hit)), session.state.value.sourceStates[YOUTUBE_MUSIC])
     }
 
+    @Test
+    fun `exclusive sources never run another catalog or substitute a result`() = runTest {
+        val calls = mutableListOf<CatalogSource>()
+        val selected = mutableListOf<CatalogSource>()
+        var released = 0
+        val history = mock<UniversalSearchHistory>()
+        whenever(history.recent).thenReturn(flowOf(emptyList()))
+        val session = UniversalSearchSession(
+            backgroundScope, CatalogSource.entries.associateWith { source ->
+                { _: String ->
+                    calls += source
+                    listOf(result(source, source.name))
+                }
+            },
+            SearchSourceSelection(exclusiveSource = SPOTIFY),
+            { it.exclusiveSource?.let(selected::add) }, history, {}, {},
+            releaseSpotify = { released++ },
+        )
+        query(session, "echoes")
+        assertEquals(listOf(SPOTIFY), calls)
+        assertEquals(SPOTIFY, session.state.value.orderedResults.single().identity.source)
+        session.onSourceToggled(YOUTUBE_MUSIC)
+        runCurrent()
+        assertEquals(listOf(SPOTIFY, YOUTUBE_MUSIC), calls)
+        assertEquals(YOUTUBE_MUSIC, session.state.value.orderedResults.single().identity.source)
+        assertEquals(SourceSearchState.Idle, session.state.value.sourceStates[SPOTIFY])
+        session.onSourceToggled(YOUTUBE)
+        runCurrent()
+        assertEquals(listOf(SPOTIFY, YOUTUBE_MUSIC, YOUTUBE), calls)
+        assertEquals(listOf(YOUTUBE_MUSIC, YOUTUBE), selected)
+        assertEquals(YOUTUBE, session.state.value.orderedResults.single().identity.source)
+        assertEquals(1, released)
+    }
+
+    @Test
+    fun `exclusive Spotify failure remains failure without fallback`() = runTest {
+        var otherCalls = 0
+        val history = mock<UniversalSearchHistory>()
+        whenever(history.recent).thenReturn(flowOf(emptyList()))
+        val session = UniversalSearchSession(
+            backgroundScope,
+            mapOf(SPOTIFY to { _: String -> throw IOException("offline") },
+                YOUTUBE_MUSIC to { _: String -> otherCalls++; emptyList() },
+                YOUTUBE to { _: String -> otherCalls++; emptyList() }),
+            SearchSourceSelection(exclusiveSource = SPOTIFY), {}, history, {}, {},
+        )
+        query(session, "echoes")
+        assertEquals(0, otherCalls)
+        assertTrue(session.state.value.orderedResults.isEmpty())
+        assertTrue(session.state.value.sourceStates[SPOTIFY] is SourceSearchState.Error)
+    }
+
     private fun TestScope.query(session: UniversalSearchSession, query: String) {
         session.onQueryChanged(query)
         advanceTimeBy(300)

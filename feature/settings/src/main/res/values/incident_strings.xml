@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sonora_incident_record">Record incident</string>
+    <string name="sonora_incident_description">Choose what happened. The time and a diagnostics snapshot are saved on this device.</string>
+    <string name="sonora_incident_interruption">Playback interruption</string>
+    <string name="sonora_incident_ad">Advertisement</string>
+    <string name="sonora_incident_wrong_track">Wrong track</string>
+    <string name="sonora_incident_search">Search problem</string>
+    <string name="sonora_incident_performance">Slowness or freeze</string>
+    <string name="sonora_incident_other">Other problem</string>
+    <string name="sonora_incident_clear">Clear saved incidents</string>
+    <string name="sonora_incident_clear_confirmation">Delete all saved incident snapshots? Other diagnostic logs and your music library are not affected.</string>
+    <string name="sonora_incident_note">Optional description (do not include credentials)</string>
+</resources>

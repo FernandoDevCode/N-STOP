@@ -125,8 +125,10 @@ import com.stash.feature.search.contract.UniversalSearchActions
 import com.stash.feature.search.contract.UniversalSearchResult
 import com.stash.feature.search.contract.UniversalSearchUiState
 import com.stash.feature.search.engine.canPlayFromSearch
+import com.stash.feature.search.spotify.SpotifyWebPlaybackActivity
 import java.text.NumberFormat
 import java.util.Locale
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.collectLatest
 
 @Composable
@@ -159,12 +161,24 @@ fun SearchScreen(
                 when (destination) {
                     is SearchNavigation.Artist -> currentArtist(destination.id, destination.name, destination.artworkUrl)
                     is SearchNavigation.Album -> currentAlbum(destination.album)
+                    is SearchNavigation.Spotify -> SpotifyWebPlaybackActivity.open(context, destination.type, destination.id)
                 }
             }
         }
     }
 
     val activeSession = session
+    LaunchedEffect(activeSession, lifecycle) {
+        val current = activeSession ?: return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                current.onScreenVisible()
+                awaitCancellation()
+            } finally {
+                current.onScreenHidden()
+            }
+        }
+    }
     if (activeSession == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(Modifier.size(24.dp))
@@ -230,12 +244,15 @@ internal fun UniversalSearchContent(
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val active = state.query.isNotBlank()
-    var selectedCategory by rememberSaveable { mutableStateOf(SearchCategory.TOP) }
+    val exclusive = state.selection.exclusiveSource
+    var selectedCategory by rememberSaveable(exclusive?.name) { mutableStateOf(SearchCategory.TOP) }
     var listQuery by rememberSaveable { mutableStateOf(state.query) }
-    val category = if (active && listQuery == state.query) selectedCategory else SearchCategory.TOP
-    var detailsKey by remember(state.query) { mutableStateOf<String?>(null) }
-    var detailsArtwork by remember(state.query) { mutableStateOf<String?>(null) }
+    val category = if (exclusive == CatalogSource.YOUTUBE) SearchCategory.YOUTUBE
+        else if (active && listQuery == state.query) selectedCategory else SearchCategory.TOP
+    var detailsKey by remember(state.query, exclusive) { mutableStateOf<String?>(null) }
+    var detailsArtwork by remember(state.query, exclusive) { mutableStateOf<String?>(null) }
     val ranked = state.orderedResults
+    val recent = state.recentSearches.filter { exclusive == null || it.kind == RecentSearchKind.QUERY || it.resultIdentity?.source == exclusive }
     val music = remember(ranked) { ranked.filter { it.category?.musicType != null } }
     val grouped = remember(music) { music.groupBy { checkNotNull(it.category) } }
     val featured = music.firstOrNull()
@@ -285,12 +302,10 @@ internal fun UniversalSearchContent(
             }
         }
     }
-    LaunchedEffect(state.query) {
+    LaunchedEffect(state.query, exclusive) {
         if (!active || listQuery != state.query) selectedCategory = SearchCategory.TOP
-        if (listQuery != state.query) {
-            listQuery = state.query
-            list.scrollToItem(0)
-        }
+        if (listQuery != state.query) listQuery = state.query
+        list.scrollToItem(0)
     }
 
     // The window paints the neutral backdrop behind the system bars; Search owns its IME insets.
@@ -298,14 +313,20 @@ internal fun UniversalSearchContent(
         Box(Modifier.fillMaxSize().padding(insets), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
                 SearchHeader(state, actions, autoFocus)
-                if (active) SearchCategories(category, ::selectCategory)
+                if (exclusive != null) SearchProviderTabs(exclusive) { source ->
+                    if (source != exclusive) {
+                        selectedCategory = SearchCategory.TOP
+                        actions.onSourceToggled(source)
+                    }
+                }
+                if (active && exclusive != CatalogSource.YOUTUBE) SearchCategories(category, ::selectCategory, exclusive == null)
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().testTag("searchList"),
                     state = list,
                     contentPadding = PaddingValues(top = 8.dp, bottom = bottomChromePadding(12.dp)),
                 ) {
                     if (!active) {
-                        if (state.recentSearches.isEmpty()) {
+                        if (recent.isEmpty()) {
                             item("prompt") { SearchMessage(R.string.universal_search_prompt) }
                         } else {
                             item("recentHeader") {
@@ -315,13 +336,13 @@ internal fun UniversalSearchContent(
                                     onAction = actions::onRecentCleared,
                                 )
                             }
-                            items(state.recentSearches, key = { "recent:${it.id}" }) { item ->
+                            items(recent, key = { "recent:${it.id}" }) { item ->
                                 RecentSearchRow(item, actions, artistPhotos)
                             }
                         }
                         return@LazyColumn
                     }
-                    val sources = if (category == SearchCategory.YOUTUBE)
+                    val sources = exclusive?.let { listOf(it) } ?: if (category == SearchCategory.YOUTUBE)
                         listOf(CatalogSource.YOUTUBE) else listOf(CatalogSource.YOUTUBE_MUSIC)
 
                     val statuses = sources.map { state.sourceStates[it] ?: SourceSearchState.Idle }
@@ -503,7 +524,7 @@ private fun SearchHeader(
 }
 
 @Composable
-private fun SearchCategories(selected: SearchCategory, onSelect: (SearchCategory) -> Unit) {
+private fun SearchCategories(selected: SearchCategory, onSelect: (SearchCategory) -> Unit, includeYouTube: Boolean = true) {
     val ink = VisualDesign.Ink
     val base = searchWindowBackground()
     val idleFill = searchSurface(.074f)
@@ -513,7 +534,7 @@ private fun SearchCategories(selected: SearchCategory, onSelect: (SearchCategory
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        for (item in SearchCategory.entries) {
+        for (item in SearchCategory.entries.filter { includeYouTube || it != SearchCategory.YOUTUBE }) {
             val active = item == selected
             val bringIntoView = remember { BringIntoViewRequester() }
             LaunchedEffect(active) {
@@ -532,6 +553,34 @@ private fun SearchCategories(selected: SearchCategory, onSelect: (SearchCategory
                     stringResource(item.label),
                     Modifier.clip(RoundedCornerShape(50)).background(if (active) ink else idleFill).padding(horizontal = 15.dp, vertical = 8.dp),
                     color = if (active) base else ink,
+                    style = VisualDesign.Body.copy(fontWeight = FontWeight.SemiBold),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchProviderTabs(selected: CatalogSource, onSelect: (CatalogSource) -> Unit) {
+    val ink = VisualDesign.Ink
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup()
+            .padding(horizontal = VisualDesign.Gutter).testTag("searchProviders"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (source in listOf(CatalogSource.SPOTIFY, CatalogSource.YOUTUBE_MUSIC, CatalogSource.YOUTUBE)) {
+            val active = selected == source
+            Box(
+                Modifier.clip(RoundedCornerShape(50)).selectable(active, role = Role.Tab, onClick = { onSelect(source) })
+                    .testTag("searchProvider${source.name}").heightIn(min = 48.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(source.nameRes),
+                    Modifier.clip(RoundedCornerShape(50)).background(if (active) ink else searchSurface(.074f))
+                        .padding(horizontal = 15.dp, vertical = 8.dp),
+                    color = if (active) searchWindowBackground() else ink,
                     style = VisualDesign.Body.copy(fontWeight = FontWeight.SemiBold),
                 )
             }

@@ -36,6 +36,8 @@ class DiagnosticsBundleBuilderTest {
     private val logcatCapture: LogcatCapture = mockk {
         every { recentLogs(any()) } returns "log line one"
         every { logFiles() } returns emptyList()
+        every { flightFiles() } returns emptyList()
+        every { recentFlightEvents() } returns ""
     }
     private val syncHistoryDao: SyncHistoryDao = mockk { every { getRecentSyncs(any()) } returns flowOf(emptyList()) }
     private val downloadQueueDao: DownloadQueueDao = mockk {
@@ -58,7 +60,10 @@ class DiagnosticsBundleBuilderTest {
     }
 
     // `answers`, not `returns`: the rule creates the folder after this field initialises.
-    private val context: Context = mockk(relaxed = true) { every { cacheDir } answers { tmp.root } }
+    private val context: Context = mockk(relaxed = true) {
+        every { cacheDir } answers { tmp.root }
+        every { filesDir } answers { tmp.root }
+    }
 
     private fun builder(contributors: Set<DiagnosticsContributor> = emptySet()) = DiagnosticsBundleBuilder(
         context, syncHistoryDao, downloadQueueDao, trackBlocklistDao,
@@ -117,6 +122,29 @@ class DiagnosticsBundleBuilderTest {
             assertTrue(logs.contains("plain line"))
             val crashText = zip.getInputStream(zip.getEntry("crashes/crash-1.txt")).bufferedReader().readText()
             assertFalse(crashText.contains("alice@example.com"))
+        }
+    }
+
+    @Test fun `incident export includes saved category time and flight context`() = runTest {
+        val flight = tmp.newFile("flight-2026-11-30.txt").apply {
+            writeText("1796054400000 spotify web state=activity_background")
+        }
+        every { logcatCapture.flightFiles() } returns listOf(flight)
+        every { logcatCapture.recentFlightEvents() } returns flight.readText()
+        val builder = builder()
+        builder.recordIncident(IncidentKind.ADVERTISEMENT, 1796054400000L, "Audio interruption")
+        ZipFile(builder.build().file).use { zip ->
+            val incident = zip.entries().asSequence().single { it.name.startsWith("incidents/") }
+            val report = zip.getInputStream(incident).bufferedReader().readText()
+            assertTrue(report.contains("ADVERTISEMENT"))
+            assertTrue(report.contains("1796054400000"))
+            assertTrue(report.contains("Audio interruption"))
+            assertTrue(report.contains("activity_background"))
+            assertTrue(zip.getEntry("flight/${flight.name}") != null)
+        }
+        builder.clearIncidents()
+        ZipFile(builder.build().file).use { zip ->
+            assertFalse(zip.entries().asSequence().any { it.name.startsWith("incidents/") })
         }
     }
 

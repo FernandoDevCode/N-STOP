@@ -64,6 +64,16 @@ class DiagnosticsBundleBuilder @Inject constructor(
     private val contributors: Set<@JvmSuppressWildcards DiagnosticsContributor>,
 ) {
 
+    private val incidentStore = IncidentSnapshotStore(File(context.filesDir, "sonora-incidents"))
+
+    /** Persist a bounded, allowlisted context snapshot rather than raw logs or account state. Call on IO. */
+    suspend fun recordIncident(kind: IncidentKind, atMs: Long, note: String? = null) {
+        val contextEvents = logcatCapture.recentFlightEvents()
+        incidentStore.record(kind, atMs, "Recent structured events:\n$contextEvents", note)
+    }
+
+    fun clearIncidents() = incidentStore.clear()
+
     /** A built bundle: the redacted report text, the on-disk zip, a shareable URI and its MIME type. */
     data class DiagnosticsBundle(
         val text: String,
@@ -89,6 +99,10 @@ class DiagnosticsBundleBuilder @Inject constructor(
             contributors.sortedBy { it.title }.forEach { c ->
                 add(section(c.title) { "== ${c.title} ==\n" + c.section() })
             }
+            add("== Saved user-reported incidents ==\nCount: ${incidentStore.files().size} (snapshots included in ZIP)")
+            add(section("Recent flight events") {
+                "== Recent flight events (original event time in epoch ms) ==\n" + logcatCapture.recentFlightEvents()
+            })
             add(section("Recent crash reports") { crashReportsSection() })
             add(section("Process exit reasons") { exitReasonsSection() })
             add(
@@ -319,6 +333,12 @@ class DiagnosticsBundleBuilder @Inject constructor(
         val zip = File(dir, "stash-diagnostics-${System.currentTimeMillis()}.zip")
         ZipOutputStream(BufferedOutputStream(FileOutputStream(zip))).use { out ->
             out.entry("report.txt", text)
+            incidentStore.files().forEach { f ->
+                runCatching { out.entry("incidents/${f.name}", DiagnosticsRedactor.redact(f.readText())) }
+            }
+            logcatCapture.flightFiles().forEach { f ->
+                runCatching { out.entry("flight/${f.name}", f.readText()) }
+            }
             logcatCapture.logFiles().forEach { f ->
                 runCatching { out.entry("logs/${f.name}", DiagnosticsRedactor.redact(f.readText())) }
             }
