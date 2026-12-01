@@ -362,12 +362,14 @@ internal fun UniversalSearchContent(
                         )
                     }
 
-                    if (category == SearchCategory.TOP && featured != null) {
-                        item("featuredHeading") {
-                            SearchSectionHeading(R.string.universal_search_best_match)
+                    if (category == SearchCategory.TOP) {
+                        if (featured != null) {
+                            item("featuredHeading") {
+                                SearchSectionHeading(R.string.universal_search_best_match)
+                            }
+                            item(featured.stableKey, contentType = "featured") { row(featured, true) }
+                            item("detailsHint") { SearchMessage(R.string.universal_search_details_hint, compact = true) }
                         }
-                        item(featured.stableKey, contentType = "featured") { row(featured, true) }
-                        item("detailsHint") { SearchMessage(R.string.universal_search_details_hint, compact = true) }
                         for ((section, preview) in topSections) {
                             item("section:${section.name}") {
                                 SearchSectionHeading(section.label, R.string.universal_search_see_all) {
