@@ -54,8 +54,8 @@ internal object SpotifyWebCatalogParser {
                     artworkUrl = art,
                     durationMs = duration,
                     providerRank = rank,
-                    // Top prefers the first track, while per-type lists retain provider order.
-                    rankingScore = 1.0 / (rank + 1.0) * if (type == SearchResultType.TRACK) 1.0 else 0.9,
+                    // Keep provider order within categories. Reserve a small score band for exact local likes.
+                    rankingScore = 0.9 / (rank + 1.0) * if (type == SearchResultType.TRACK) 1.0 else 0.95,
                     supportedActions = if (type == SearchResultType.TRACK) setOf(SearchResultAction.PLAY)
                         else setOf(SearchResultAction.NAVIGATE),
                     release = album?.let { SearchReleaseMetadata(it) },
