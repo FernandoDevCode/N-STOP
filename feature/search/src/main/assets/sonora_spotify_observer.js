@@ -31,10 +31,12 @@
     });
   }
   const originalPlay = HTMLMediaElement.prototype.play;
-  HTMLMediaElement.prototype.play = function(...args) {
-    try { attach(this); } catch (_) {}
-    return Reflect.apply(originalPlay,this,args);
-  };
+  try {
+    HTMLMediaElement.prototype.play = function(...args) {
+      try { attach(this); } catch (_) {}
+      return Reflect.apply(originalPlay,this,args);
+    };
+  } catch (_) { /* Document listeners remain available if the prototype is locked. */ }
   document.addEventListener("play",e => { try { attach(e.target); } catch (_) {} },true);
   window.addEventListener("online",() => send("online"));
   window.addEventListener("offline",() => send("offline"));
