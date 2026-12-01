@@ -107,7 +107,7 @@ class YouTubeStreamResolver @Inject constructor(
                 val matched = try {
                     withTimeoutOrNull(20_000L) {
                         recordingResolver.resolve(RecordingTarget(track.title, track.artist, track.album,
-                            track.durationMs, track.explicit))
+                            track.durationMs, track.explicit, spotifyUri = track.spotifyUri))
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
