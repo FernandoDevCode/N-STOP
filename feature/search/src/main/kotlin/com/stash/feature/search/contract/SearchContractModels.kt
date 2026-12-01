@@ -38,7 +38,7 @@ data class SearchSourceSelection(
         copy(enabled = setOf(exclusiveSource), isPinned = false)
     } else copy(enabled = DefaultSearchSources, isPinned = false)
 
-    val activeCatalogs: Set<CatalogSource> get() = exclusiveSource?.let(::setOf) ?: DefaultSearchSources
+    val activeCatalogs: Set<CatalogSource> get() = if (exclusiveSource == null) DefaultSearchSources else setOf(exclusiveSource)
 
     companion object {
         val Default = SearchSourceSelection()
