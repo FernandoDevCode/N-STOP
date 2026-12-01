@@ -62,8 +62,8 @@ class RecordingResolver @Inject constructor(
     }
 
     private fun readLink(key: String, target: RecordingTarget): RecordingCandidate? = runCatching {
-        val data = JSONObject(links.getString(key, null) ?: return null)
-        if (data.optLong("expires") <= System.currentTimeMillis()) return null
+        val data = JSONObject(links.getString(key, null) ?: return@runCatching null)
+        if (data.optLong("expires") <= System.currentTimeMillis()) return@runCatching null
         val candidate = RecordingCandidate(data.getString("id"), data.getString("title"), data.getString("artist"),
             data.optString("album").takeUnless { data.isNull("album") }, data.optLong("duration").takeIf { it > 0 },
             data.opt("explicit") as? Boolean, RecordingEvidence.valueOf(data.getString("evidence")))
