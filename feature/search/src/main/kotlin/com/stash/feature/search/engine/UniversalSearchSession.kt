@@ -1,5 +1,7 @@
 package com.stash.feature.search.engine
 
+import com.stash.core.data.diagnostics.SonoraFlight
+
 import android.util.Log
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -276,7 +278,7 @@ class UniversalSearchSession internal constructor(
                     else -> SourceSearchState.Data(query, items)
                 }
             } catch (error: CancellationException) {
-                Log.i("SonoraFlight", "search source=$source outcome=cancelled elapsedMs=${SystemClock.elapsedRealtime() - startedAt}")
+                SonoraFlight.record("search source=$source outcome=cancelled elapsedMs=${SystemClock.elapsedRealtime() - startedAt}")
                 throw error
             } catch (error: Exception) {
                 if (source == CatalogSource.YOUTUBE) {
@@ -296,7 +298,7 @@ class UniversalSearchSession internal constructor(
                 is SourceSearchState.Error -> "error retry=${status.canRetry}"
                 else -> "unknown"
             }
-            Log.i("SonoraFlight", "search source=$source outcome=$summary elapsedMs=${SystemClock.elapsedRealtime() - startedAt}")
+            SonoraFlight.record("search source=$source outcome=$summary elapsedMs=${SystemClock.elapsedRealtime() - startedAt}")
             update(source, status)
         }
     }
