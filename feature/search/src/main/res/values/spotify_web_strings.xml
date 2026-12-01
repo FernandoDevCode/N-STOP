@@ -21,4 +21,6 @@
     <string name="sonora_spotify_report_other">Other problem</string>
     <string name="sonora_spotify_report_saved">Incident saved locally. Export it in Diagnostics.</string>
     <string name="sonora_spotify_report_failed">Could not save the incident. Check Diagnostics storage.</string>
+    <string name="sonora_spotify_report_note">Optional description (do not include credentials)</string>
+    <string name="sonora_spotify_report_confirm">Save incident</string>
 </resources>
