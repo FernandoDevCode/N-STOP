@@ -4,6 +4,7 @@ import android.util.Log
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import com.stash.feature.search.spotify.SpotifyWebCatalog
+import com.stash.core.data.db.dao.TrackDao
 import android.os.SystemClock
 import androidx.annotation.MainThread
 import com.stash.data.ytmusic.SearchUnavailableException
@@ -48,6 +49,7 @@ class UniversalSearchSessionFactory @Inject internal constructor(
     private val preferences: SearchSourcePreferences,
     private val history: UniversalSearchHistory,
     @ApplicationContext private val context: Context,
+    private val trackDao: TrackDao,
 ) {
     private val youtube = YouTubeWebSearchClient(http)
     private val providers: Map<CatalogSource, CatalogSearch> = mapOf(
@@ -69,8 +71,20 @@ class UniversalSearchSessionFactory @Inject internal constructor(
     ): UniversalSearchSession {
         val spotify = SpotifyWebCatalog(context)
         scope.coroutineContext[Job]?.invokeOnCompletion { spotify.close() }
+        val spotifySearch: CatalogSearch = { query ->
+            val results = spotify.search(query)
+            val uris = results.filter { it.type == SearchResultType.TRACK }.mapNotNull { it.identity.catalogUri }
+            val liked = if (uris.isEmpty()) emptySet() else try {
+                trackDao.likedSpotifyUris(uris).toSet()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptySet()
+            }
+            prioritizeExactSpotifyLikes(query, results, liked)
+        }
         return UniversalSearchSession(
-            scope, providers + (CatalogSource.SPOTIFY to spotify::search),
+            scope, providers + (CatalogSource.SPOTIFY to spotifySearch),
             SearchSourceSelection(exclusiveSource = CatalogSource.SPOTIFY), preferences::save, history,
             onNavigate, onOpenRecent, play = onPlay, webTimeoutMs = 30_000,
             releaseSpotify = spotify::close,
@@ -134,6 +148,7 @@ class UniversalSearchSession internal constructor(
         jobs.clear()
         resetArtworkWork()
         publish(query, current.selection, emptyMap())
+        if (!eligible(query) && current.selection.exclusiveSource == CatalogSource.SPOTIFY) releaseSpotify()
         if (eligible(query)) {
             pendingQuery = scope.launch {
                 delay(debounceMs)
@@ -218,7 +233,10 @@ class UniversalSearchSession internal constructor(
         writeHistory { record(item) }
         when (item.kind) {
             RecentSearchKind.QUERY -> onQueryChanged(item.label)
-            RecentSearchKind.RESULT -> openRecent(item)
+            RecentSearchKind.RESULT -> {
+                if (item.resultIdentity?.source == CatalogSource.SPOTIFY) releaseSpotify()
+                openRecent(item)
+            }
         }
     }
 
