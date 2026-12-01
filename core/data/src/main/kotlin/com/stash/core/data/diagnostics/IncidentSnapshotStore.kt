@@ -20,6 +20,8 @@ internal class IncidentSnapshotStore(
 ) {
     @Synchronized
     fun record(kind: IncidentKind, atMs: Long, report: String) {
+        // A killed process may have left an unpublished temporary file.
+        directory.listFiles().orEmpty().filter { it.name.startsWith("pending-") && it.name.endsWith(".tmp") }.forEach { it.delete() }
         val payload = DiagnosticsRedactor.redact(
             "User-reported incident: ${kind.name}\nTimestamp (epoch ms): $atMs\n\n$report",
         ).toByteArray(Charsets.UTF_8)
@@ -45,7 +47,9 @@ internal class IncidentSnapshotStore(
 
     @Synchronized
     fun clear() {
-        if (files().any { !it.delete() }) throw IOException("Could not delete all incident snapshots")
+        var failed = false
+        files().forEach { if (!it.delete()) failed = true }
+        if (failed) throw IOException("Could not delete all incident snapshots")
     }
 
     private companion object {
