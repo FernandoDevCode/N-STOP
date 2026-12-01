@@ -13,6 +13,7 @@ data class RecordingTarget(
     val durationMs: Long?,
     val explicit: Boolean? = null,
     val year: String? = null,
+    val spotifyUri: String? = null,
 )
 
 enum class RecordingEvidence { ALBUM_TRACK, MUSIC_TRACK, WEB_TOPIC, WEB_OFFICIAL_AUDIO }
