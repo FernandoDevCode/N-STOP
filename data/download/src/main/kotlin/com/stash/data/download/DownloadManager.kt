@@ -294,7 +294,7 @@ class DownloadManager @Inject constructor(
             }
             val candidate = try {
                 recordingResolver.resolve(com.stash.data.ytmusic.RecordingTarget(
-                    current.title, current.artist, current.album, current.durationMs, current.explicit,
+                    current.title, current.artist, current.album, current.durationMs, current.explicit, spotifyUri = current.spotifyUri,
                 ))
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
