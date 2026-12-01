@@ -1,5 +1,7 @@
 package com.stash.feature.search.spotify
 
+import com.stash.core.data.diagnostics.SonoraFlight
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -27,7 +29,7 @@ internal class SpotifyPlaybackForegroundService : Service() {
     private val watchdog = object : Runnable {
         override fun run() {
             if (SystemClock.elapsedRealtime() - lastSignal > WATCHDOG_MS) {
-                Log.i("SonoraFlight", "spotify service state=watchdog")
+                SonoraFlight.record("spotify service state=watchdog")
                 stopSelf()
             } else handler.postDelayed(this, 15_000)
         }
@@ -69,7 +71,7 @@ internal class SpotifyPlaybackForegroundService : Service() {
         } else startForeground(NOTIFICATION_ID, notification)
         running = true
         lastSignal = SystemClock.elapsedRealtime()
-        Log.i("SonoraFlight", "spotify service state=started")
+        SonoraFlight.record("spotify service state=started")
         handler.removeCallbacks(watchdog)
         handler.postDelayed(watchdog, 15_000)
         return START_NOT_STICKY
@@ -86,7 +88,7 @@ internal class SpotifyPlaybackForegroundService : Service() {
         starting = false
         handler.removeCallbacks(watchdog)
         stopForeground(STOP_FOREGROUND_REMOVE)
-        Log.i("SonoraFlight", "spotify service state=stopped")
+        SonoraFlight.record("spotify service state=stopped")
         super.onDestroy()
     }
 
@@ -111,7 +113,7 @@ internal class SpotifyPlaybackForegroundService : Service() {
                     Intent(context, SpotifyPlaybackForegroundService::class.java).setAction(ACTION_START).putExtras(route))
             } catch (_: Exception) {
                 starting = false
-                Log.i("SonoraFlight", "spotify service state=start_failed")
+                SonoraFlight.record("spotify service state=start_failed")
             }
         }
 
