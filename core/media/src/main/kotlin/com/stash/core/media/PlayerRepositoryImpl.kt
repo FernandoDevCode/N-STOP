@@ -2227,7 +2227,14 @@ class PlayerRepositoryImpl @Inject constructor(
         }
         try {
             checkStreamingAccess()?.let { return it }
-            val trackId = musicRepository.ensureExactTrackPersisted(
+            val spotifyId = item.spotifyId
+            val trackId = if (spotifyId != null) {
+                if (!spotifyId.matches(Regex("[A-Za-z0-9]{22}"))) return StreamRoutingResult.NotAvailable
+                musicRepository.ensureVerifiedSpotifyTrack(
+                    item.toSearchTrack().copy(source = com.stash.core.model.MusicSource.SPOTIFY,
+                        spotifyUri = "spotify:track:$spotifyId", explicit = item.explicit),
+                ) ?: return StreamRoutingResult.NotAvailable
+            } else musicRepository.ensureExactTrackPersisted(
                 SharedTrack(
                     title = item.title,
                     artist = item.artist,
@@ -2237,7 +2244,8 @@ class PlayerRepositoryImpl @Inject constructor(
                     artUrl = item.thumbnailUrl,
                 ),
             )
-            val track = trackDao.getById(trackId)?.takeIf { it.youtubeId == request.videoId }
+            val track = trackDao.getById(trackId)?.takeIf { it.youtubeId == request.videoId &&
+                (spotifyId == null || it.spotifyUri == "spotify:track:$spotifyId") }
                 ?: return StreamRoutingResult.NotAvailable
             caller.ensureActive()
             streamUrlCache.invalidate(trackId)
