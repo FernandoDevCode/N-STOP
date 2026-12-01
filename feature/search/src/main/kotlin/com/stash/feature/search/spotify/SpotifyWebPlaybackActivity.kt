@@ -1,5 +1,7 @@
 package com.stash.feature.search.spotify
 
+import com.stash.core.data.diagnostics.SonoraFlight
+
 import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -84,7 +86,7 @@ class SpotifyWebPlaybackActivity : ComponentActivity() {
                 "cellular=${caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)}"
             if (value != last) {
                 last = value
-                Log.i("SonoraFlight", "spotify network $value")
+                SonoraFlight.record("spotify network $value")
             }
         }
         override fun onLost(network: Network) {
@@ -153,12 +155,12 @@ class SpotifyWebPlaybackActivity : ComponentActivity() {
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
                 val scope = resourceScope(request) ?: return
-                Log.i("SonoraFlight", "spotify web http=${errorResponse.statusCode} scope=$scope")
+                SonoraFlight.record("spotify web http=${errorResponse.statusCode} scope=$scope")
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 val scope = resourceScope(request) ?: return
-                Log.i("SonoraFlight", "spotify web network=${error.errorCode} scope=$scope")
+                SonoraFlight.record("spotify web network=${error.errorCode} scope=$scope")
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -266,7 +268,7 @@ class SpotifyWebPlaybackActivity : ComponentActivity() {
         val position = data.optLong("positionMs", -1)
         val duration = data.optLong("durationMs", -1)
         if (position !in -1L..86_400_000L || duration !in -1L..86_400_000L) return
-        Log.i("SonoraFlight", "spotify web media=$signal positionMs=$position durationMs=$duration")
+        SonoraFlight.record("spotify web media=$signal positionMs=$position durationMs=$duration")
         when (signal) {
             "playing", "progress" -> {
                 handler.removeCallbacks(stopAfterPause)
@@ -355,10 +357,10 @@ class SpotifyWebPlaybackActivity : ComponentActivity() {
     private fun logRoute(intent: Intent) {
         val id = intent.getStringExtra(EXTRA_ID) ?: return
         val type = intent.getStringExtra(EXTRA_TYPE) ?: return
-        if (route(intent) != null) Log.i("SonoraFlight", "spotify requested type=$type id=$id")
+        if (route(intent) != null) SonoraFlight.record("spotify requested type=$type id=$id")
     }
 
-    private fun event(value: String) { Log.i("SonoraFlight", "spotify web state=$value") }
+    private fun event(value: String) { SonoraFlight.record("spotify web state=$value") }
 
     companion object {
         private const val EXTRA_TYPE = "sonora_spotify_type"
