@@ -1,5 +1,7 @@
 package com.stash.feature.search.spotify
 
+import com.stash.core.data.diagnostics.SonoraFlight
+
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
@@ -105,7 +107,7 @@ internal class SpotifyWebCatalog(private val context: Context) {
 
                 override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
                     if (view === web && request.isForMainFrame) {
-                        Log.i("SonoraFlight", "spotify catalog http=${errorResponse.statusCode}")
+                        SonoraFlight.record("spotify catalog http=${errorResponse.statusCode}")
                         pending?.let { fail(it, "http") }
                         ready = false
                     }
@@ -113,7 +115,7 @@ internal class SpotifyWebCatalog(private val context: Context) {
 
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                     if (view === web && request.isForMainFrame) {
-                        Log.i("SonoraFlight", "spotify catalog network=${error.errorCode}")
+                        SonoraFlight.record("spotify catalog network=${error.errorCode}")
                         pending?.let { fail(it, "network") }
                         ready = false
                     }
@@ -168,7 +170,7 @@ internal class SpotifyWebCatalog(private val context: Context) {
             }
             if (groups != null) for (i in 0 until groups.length()) {
                 val status = groups.getJSONObject(i).optInt("status")
-                if (status in 100..599 && status != 200) Log.i("SonoraFlight", "spotify catalog http=$status")
+                if (status in 100..599 && status != 200) SonoraFlight.record("spotify catalog http=$status")
             }
             if (unauthorized && !request.refreshed) {
                 request.refreshed = true
@@ -186,7 +188,7 @@ internal class SpotifyWebCatalog(private val context: Context) {
     private fun fail(request: Pending, reason: String) {
         if (pending !== request) return
         pending = null
-        Log.i("SonoraFlight", "spotify catalog failure=$reason")
+        SonoraFlight.record("spotify catalog failure=$reason")
         if (request.continuation.isActive) request.continuation.resumeWithException(IOException("Spotify search $reason"))
     }
 
