@@ -19,12 +19,17 @@ internal class IncidentSnapshotStore(
     private val maxBytes: Long = 20L * 1024 * 1024,
 ) {
     @Synchronized
-    fun record(kind: IncidentKind, atMs: Long, report: String) {
+    fun record(kind: IncidentKind, atMs: Long, report: String, note: String? = null) {
         // A killed process may have left an unpublished temporary file.
         directory.listFiles().orEmpty().filter { it.name.startsWith("pending-") && it.name.endsWith(".tmp") }.forEach { it.delete() }
-        val payload = DiagnosticsRedactor.redact(
-            "User-reported incident: ${kind.name}\nTimestamp (epoch ms): $atMs\n\n$report",
-        ).toByteArray(Charsets.UTF_8)
+        val description = note?.trim()?.take(500)?.takeIf { it.isNotBlank() }
+        val payload = DiagnosticsRedactor.redact(buildString {
+            appendLine("User-reported incident: ${kind.name}")
+            appendLine("Timestamp (epoch ms): $atMs")
+            if (description != null) appendLine("User note: $description")
+            appendLine()
+            append(report)
+        }).toByteArray(Charsets.UTF_8)
         if (payload.size.toLong() + files().sumOf { it.length() } > maxBytes) {
             throw IOException("Incident storage limit reached")
         }
