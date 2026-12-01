@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sonora_spotify_player_title">Spotify · Web Player</string>
+    <string name="sonora_spotify_notification_channel">Spotify playback</string>
+    <string name="sonora_spotify_notification_text">Experimental web playback · tap to return</string>
+    <string name="sonora_spotify_stop">Stop</string>
+    <string name="sonora_spotify_close">Close</string>
+    <string name="sonora_spotify_login">Sign in</string>
+    <string name="sonora_spotify_incident">Report incident</string>
+    <string name="sonora_spotify_web_unavailable">Spotify web playback is unavailable on this device. Try another search source.</string>
+    <string name="sonora_spotify_native_busy">Could not pause the current player. Spotify was not opened.</string>
+    <string name="sonora_spotify_permission_title">Spotify protected content</string>
+    <string name="sonora_spotify_permission_message">Allow open.spotify.com to play protected audio? The permission is used by the official web player.</string>
+    <string name="sonora_spotify_allow">Allow</string>
+    <string name="sonora_spotify_deny">Deny</string>
+    <string name="sonora_spotify_report_interruption">Playback interruption</string>
+    <string name="sonora_spotify_report_ad">Advertisement</string>
+    <string name="sonora_spotify_report_wrong_track">Wrong track</string>
+    <string name="sonora_spotify_report_search">Search problem</string>
+    <string name="sonora_spotify_report_performance">Slowness or freeze</string>
+    <string name="sonora_spotify_report_other">Other problem</string>
+    <string name="sonora_spotify_report_saved">Incident saved locally. Export it in Diagnostics.</string>
+    <string name="sonora_spotify_report_failed">Could not save the incident. Check Diagnostics storage.</string>
+</resources>
