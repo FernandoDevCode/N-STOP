@@ -177,6 +177,26 @@ class UniversalSearchSession internal constructor(
         state.value.selection.activeCatalogs.forEach { start(it) }
     }
 
+    /** A Search entry may remain on the back stack after its screen is hidden. */
+    internal fun onScreenHidden() {
+        if (state.value.selection.exclusiveSource != CatalogSource.SPOTIFY) return
+        pendingQuery?.cancel()
+        pendingQuery = null
+        jobs.remove(CatalogSource.SPOTIFY)?.cancel()
+        releaseSpotify()
+        if (state.value.sourceStates[CatalogSource.SPOTIFY] is SourceSearchState.Loading) {
+            update(CatalogSource.SPOTIFY, SourceSearchState.Idle)
+        }
+    }
+
+    internal fun onScreenVisible() {
+        val current = state.value
+        if (current.selection.exclusiveSource == CatalogSource.SPOTIFY && eligible(current.query) &&
+            current.sourceStates[CatalogSource.SPOTIFY] == SourceSearchState.Idle && pendingQuery == null) {
+            start(CatalogSource.SPOTIFY)
+        }
+    }
+
     override fun onClearQuery() = onQueryChanged("")
 
     override fun onSourceToggled(source: CatalogSource) {
