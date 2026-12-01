@@ -1,5 +1,7 @@
 package com.stash.core.media
 
+import com.stash.core.data.diagnostics.SonoraFlight
+
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
@@ -2665,7 +2667,7 @@ class PlayerRepositoryImpl @Inject constructor(
         override fun onPlaybackStateChanged(playbackState: Int) {
             controllerDeferred?.let { controller ->
                 val trackId = controller.currentMediaItem?.mediaMetadata?.extras?.getLong(EXTRA_TRACK_ID, 0L)
-                Log.i("SonoraFlight", "media3 state=$playbackState trackId=$trackId positionMs=${controller.currentPosition} bufferedMs=${controller.bufferedPosition} playWhenReady=${controller.playWhenReady}")
+                SonoraFlight.record("media3 state=$playbackState trackId=$trackId positionMs=${controller.currentPosition} bufferedMs=${controller.bufferedPosition} playWhenReady=${controller.playWhenReady}")
                 updateState(controller)
             }
         }
@@ -2697,7 +2699,7 @@ class PlayerRepositoryImpl @Inject constructor(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            Log.i("SonoraFlight", "media3 isPlaying=$isPlaying")
+            SonoraFlight.record("media3 isPlaying=$isPlaying")
             if (isPlaying) {
                 cascadeGuard.onPlaybackStarted()
             }
