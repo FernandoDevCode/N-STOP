@@ -2427,7 +2427,13 @@ class PlayerRepositoryImpl @Inject constructor(
             track.albumArtPath ?: currentArt
         }
 
-        return streamingMediaItem(track, stream, displayArtUrl)
+        val resolvedTrack = if (track.spotifyUri != null && track.youtubeId == null &&
+            stream.origin == YouTubeStreamResolver.ORIGIN && track.id > 0) {
+            // The verified resolver can safely fill a missing binding in Room.
+            trackDao.getById(track.id)?.takeIf { it.spotifyUri == track.spotifyUri } ?: track
+        } else track
+        return streamingMediaItem(resolvedTrack, stream, displayArtUrl,
+            exactYouTube = resolvedTrack.spotifyUri != null && resolvedTrack.youtubeId != null)
     }
 
     private fun streamingMediaItem(
