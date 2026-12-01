@@ -6,7 +6,8 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
+import android.os.SystemClock
+import android.view.View
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -33,6 +34,8 @@ internal class SpotifyWebCatalog(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private var web: WebView? = null
     private var ready = false
+    private var loadingSince = 0L
+    private var retryAt = 0L
     private var serial = 0
     private var pending: Pending? = null
 
@@ -47,6 +50,7 @@ internal class SpotifyWebCatalog(private val context: Context) {
     suspend fun search(query: String): List<UniversalSearchResult> = withContext(Dispatchers.Main.immediate) {
         if (query.isBlank()) return@withContext emptyList()
         if (query.length > 200) throw IOException("Spotify query too long")
+        if (SystemClock.elapsedRealtime() < retryAt) throw IOException("Spotify search rate limited")
         if (!SpotifyWebConfig.supported()) throw IOException("Spotify isolated WebView unavailable")
         suspendCancellableCoroutine { continuation ->
             pending?.let { previous ->
@@ -65,9 +69,11 @@ internal class SpotifyWebCatalog(private val context: Context) {
                     load(request)
                 } else if (ready) {
                     dispatch(request)
-                } else {
+                } else if (loadingSince == 0L || SystemClock.elapsedRealtime() - loadingSince > 15_000L) {
                     load(request)
                 }
+                // During cold startup retain the in-flight page load; the latest query
+                // is dispatched when the page is ready instead of recreating a WebView per keystroke.
             } catch (_: Exception) {
                 fail(request, "bootstrap")
                 disposeWeb()
@@ -86,6 +92,12 @@ internal class SpotifyWebCatalog(private val context: Context) {
                 useWideViewPort = true
                 loadWithOverviewMode = true
             }
+            val metrics = context.resources.displayMetrics
+            val width = metrics.widthPixels.coerceAtLeast(1)
+            val height = metrics.heightPixels.coerceAtLeast(1)
+            view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+            view.layout(0, 0, width, height)
             WebViewCompat.addWebMessageListener(view, "SonoraCatalogSink", setOf(SpotifyWebConfig.ORIGIN)) {
                     sender, message, origin, mainFrame, _ ->
                 if (sender === web && mainFrame && SpotifyWebConfig.isPlayerOrigin(origin)) {
@@ -102,6 +114,7 @@ internal class SpotifyWebCatalog(private val context: Context) {
                 override fun onPageFinished(view: WebView, url: String) {
                     if (view !== web || !SpotifyWebConfig.isPlayerOrigin(Uri.parse(url))) return
                     ready = true
+                    loadingSince = 0L
                     pending?.let(::dispatch)
                 }
 
@@ -110,6 +123,7 @@ internal class SpotifyWebCatalog(private val context: Context) {
                         SonoraFlight.record("spotify catalog http=${errorResponse.statusCode}")
                         pending?.let { fail(it, "http") }
                         ready = false
+                        loadingSince = 0L
                     }
                 }
 
@@ -118,6 +132,7 @@ internal class SpotifyWebCatalog(private val context: Context) {
                         SonoraFlight.record("spotify catalog network=${error.errorCode}")
                         pending?.let { fail(it, "network") }
                         ready = false
+                        loadingSince = 0L
                     }
                 }
 
@@ -126,6 +141,7 @@ internal class SpotifyWebCatalog(private val context: Context) {
                         pending?.let { fail(it, "renderer") }
                         web = null
                         ready = false
+                        loadingSince = 0L
                     }
                     view.destroy()
                     return true
@@ -140,6 +156,7 @@ internal class SpotifyWebCatalog(private val context: Context) {
 
     private fun load(request: Pending) {
         ready = false
+        loadingSince = SystemClock.elapsedRealtime()
         request.dispatched = false
         web?.loadUrl(
             "${SpotifyWebConfig.ORIGIN}/search/${Uri.encode(request.term)}/tracks",
@@ -169,10 +186,13 @@ internal class SpotifyWebCatalog(private val context: Context) {
                 groups.getJSONObject(it).optInt("status") == 401
             }
             if (groups != null) for (i in 0 until groups.length()) {
-                val status = groups.getJSONObject(i).optInt("status")
+                val group = groups.getJSONObject(i)
+                val status = group.optInt("status")
+                val retryMs = group.optLong("retryAfterMs", 0).coerceIn(0L, 7L * 24 * 60 * 60 * 1000)
+                if (retryMs > 0) retryAt = maxOf(retryAt, SystemClock.elapsedRealtime() + retryMs)
                 if (status in 100..599 && status != 200) SonoraFlight.record("spotify catalog http=$status")
             }
-            if (unauthorized && !request.refreshed) {
+            if (unauthorized && !request.refreshed && SystemClock.elapsedRealtime() >= retryAt) {
                 request.refreshed = true
                 load(request)
                 return
@@ -197,8 +217,6 @@ internal class SpotifyWebCatalog(private val context: Context) {
         pending = null
         if (ready) {
             web?.evaluateJavascript("window.SonoraCatalog?.cancel(${request.token})", null)
-        } else {
-            disposeWeb()
         }
     }
 
@@ -206,6 +224,7 @@ internal class SpotifyWebCatalog(private val context: Context) {
         val previous = web
         web = null
         ready = false
+        loadingSince = 0L
         previous?.stopLoading()
         previous?.destroy()
     }
