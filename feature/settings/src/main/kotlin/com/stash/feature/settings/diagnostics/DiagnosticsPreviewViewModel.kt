@@ -38,9 +38,8 @@ class DiagnosticsPreviewViewModel @Inject constructor(
 
     init { rebuild() }
 
-    fun recordIncident(kind: IncidentKind) {
-        val atMs = System.currentTimeMillis()
-        refresh { builder.recordIncident(kind, atMs) }
+    fun recordIncident(kind: IncidentKind, atMs: Long, note: String?) {
+        refresh { builder.recordIncident(kind, atMs, note) }
     }
 
     fun clearIncidents() = refresh { builder.clearIncidents() }
