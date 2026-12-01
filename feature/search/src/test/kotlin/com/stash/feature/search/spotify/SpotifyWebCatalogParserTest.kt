@@ -1,0 +1,52 @@
+package com.stash.feature.search.spotify
+
+import com.stash.feature.search.contract.CatalogSource
+import com.stash.feature.search.contract.SearchSourceSelection
+import com.stash.feature.search.contract.SourceSearchState
+import com.stash.feature.search.engine.UniversalSearchEngine
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class SpotifyWebCatalogParserTest {
+    private val fixture = """
+        {"results":[
+          {"kind":"track","rows":[
+            {"id":"AAAAAAAAAAAAAAAAAAAAAA","uri":"spotify:track:AAAAAAAAAAAAAAAAAAAAAA","title":"Chop Suey!","artists":["System Of A Down"],"album":"Toxicity","durationMs":210000,"explicit":false},
+            {"id":"BBBBBBBBBBBBBBBBBBBBBB","uri":"spotify:track:BBBBBBBBBBBBBBBBBBBBBB","title":"Chop Suey","artists":["Other Artist"],"album":"Single","durationMs":210000}]},
+          {"kind":"artist","rows":[]},
+          {"kind":"album","rows":[{"id":"CCCCCCCCCCCCCCCCCCCCCC","uri":"spotify:album:CCCCCCCCCCCCCCCCCCCCCC","title":"Chop Suey","artists":["First To Eleven"],"album":"Chop Suey","releaseType":"single","releaseYear":2026}]},
+          {"kind":"top","rows":[{"uri":"spotify:track:AAAAAAAAAAAAAAAAAAAAAA","position":0},{"uri":"spotify:album:CCCCCCCCCCCCCCCCCCCCCC","position":1}]}
+        ]}
+    """.trimIndent()
+
+    @Test fun `mixed Top rank beats local textual ranking without changing category ranks`() {
+        val results = SpotifyWebCatalogParser.parse(JSONObject(fixture))
+        val state = UniversalSearchEngine.aggregate("chop suey",
+            SearchSourceSelection.Default.copy(spotifyPrimary = true),
+            mapOf(CatalogSource.SPOTIFY to SourceSearchState.Data("chop suey", results)))
+        assertEquals("Chop Suey!", state.orderedResults.first().title)
+        assertEquals(0, state.orderedResults.first().topRank)
+        assertEquals(0, results.single { it.identity.catalogId.startsWith("C") }.providerRank)
+        assertEquals(1, results.single { it.identity.catalogId.startsWith("B") }.providerRank)
+        assertTrue(results.single { it.identity.catalogId.startsWith("A") }.explicitKnown)
+        assertFalse(results.single { it.identity.catalogId.startsWith("B") }.explicitKnown)
+    }
+
+    @Test fun `missing Top cannot manufacture a best match`() {
+        val raw = JSONObject(fixture)
+        raw.getJSONArray("results").getJSONObject(3).put("error", "template_unavailable")
+        assertTrue(SpotifyWebCatalogParser.parse(raw).all { it.topRank == null })
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `reject forged Spotify URI`() {
+        val raw = JSONObject(fixture)
+        raw.getJSONArray("results").getJSONObject(0).getJSONArray("rows").getJSONObject(0)
+            .put("uri", "spotify:track:BBBBBBBBBBBBBBBBBBBBBB")
+        SpotifyWebCatalogParser.parse(raw)
+    }
+}
