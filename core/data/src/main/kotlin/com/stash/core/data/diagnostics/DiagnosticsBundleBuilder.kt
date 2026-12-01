@@ -66,9 +66,10 @@ class DiagnosticsBundleBuilder @Inject constructor(
 
     private val incidentStore = IncidentSnapshotStore(File(context.filesDir, "sonora-incidents"))
 
-    /** Record a user-reported event using the same redacted snapshot as the export. Call on IO. */
-    suspend fun recordIncident(kind: IncidentKind, atMs: Long) {
-        incidentStore.record(kind, atMs, buildText())
+    /** Persist a bounded, allowlisted context snapshot rather than raw logs or account state. Call on IO. */
+    suspend fun recordIncident(kind: IncidentKind, atMs: Long, note: String? = null) {
+        val contextEvents = logcatCapture.recentFlightEvents()
+        incidentStore.record(kind, atMs, "Recent structured events:\n$contextEvents", note)
     }
 
     fun clearIncidents() = incidentStore.clear()
@@ -100,7 +101,7 @@ class DiagnosticsBundleBuilder @Inject constructor(
             }
             add("== Saved user-reported incidents ==\nCount: ${incidentStore.files().size} (snapshots included in ZIP)")
             add(section("Recent flight events") {
-                "== Recent flight events (capture time in epoch ms) ==\n" + logcatCapture.recentFlightEvents()
+                "== Recent flight events (original event time in epoch ms) ==\n" + logcatCapture.recentFlightEvents()
             })
             add(section("Recent crash reports") { crashReportsSection() })
             add(section("Process exit reasons") { exitReasonsSection() })
