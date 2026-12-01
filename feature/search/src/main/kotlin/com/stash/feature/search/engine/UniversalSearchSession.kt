@@ -1,6 +1,9 @@
 package com.stash.feature.search.engine
 
 import android.util.Log
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
+import com.stash.feature.search.spotify.SpotifyWebCatalog
 import android.os.SystemClock
 import androidx.annotation.MainThread
 import com.stash.data.ytmusic.SearchUnavailableException
@@ -44,6 +47,7 @@ class UniversalSearchSessionFactory @Inject internal constructor(
     http: OkHttpClient,
     private val preferences: SearchSourcePreferences,
     private val history: UniversalSearchHistory,
+    @ApplicationContext private val context: Context,
 ) {
     private val youtube = YouTubeWebSearchClient(http)
     private val providers: Map<CatalogSource, CatalogSearch> = mapOf(
@@ -62,10 +66,16 @@ class UniversalSearchSessionFactory @Inject internal constructor(
         onNavigate: (UniversalSearchResult) -> Unit,
         onOpenRecent: (RecentSearchItem) -> Unit,
         onPlay: (UniversalSearchResult, String?) -> Unit,
-    ): UniversalSearchSession = UniversalSearchSession(
-        scope, providers, preferences.read(), preferences::save, history,
-        onNavigate, onOpenRecent, play = onPlay, webTimeoutMs = 30_000,
-    )
+    ): UniversalSearchSession {
+        val spotify = SpotifyWebCatalog(context)
+        scope.coroutineContext[Job]?.invokeOnCompletion { spotify.close() }
+        return UniversalSearchSession(
+            scope, providers + (CatalogSource.SPOTIFY to spotify::search),
+            SearchSourceSelection(exclusiveSource = CatalogSource.SPOTIFY), preferences::save, history,
+            onNavigate, onOpenRecent, play = onPlay, webTimeoutMs = 30_000,
+            releaseSpotify = spotify::close,
+        )
+    }
 }
 
 internal typealias CatalogSearch = suspend (String) -> List<UniversalSearchResult>
@@ -85,6 +95,7 @@ class UniversalSearchSession internal constructor(
     private val artwork: suspend (UniversalSearchResult) -> String? = { null },
     private val play: (UniversalSearchResult, String?) -> Unit = { _, _ -> },
     private val webTimeoutMs: Long = timeoutMs,
+    private val releaseSpotify: () -> Unit = {},
 ) : UniversalSearchActions {
     private val mutableState = MutableStateFlow(
         UniversalSearchEngine.aggregate("", initialSelection.normalizedVisibleFilters(), emptyMap()),
@@ -105,7 +116,9 @@ class UniversalSearchSession internal constructor(
                 if (error !is IOException) throw error
                 Log.w("UniversalSearch", "Could not read recent searches", error)
             }.collect { recent ->
-                mutableState.value = state.value.copy(recentSearches = recent.filter { it.resultIdentity?.source != CatalogSource.SPOTIFY })
+                mutableState.value = state.value.copy(recentSearches = recent.filter {
+                    state.value.selection.exclusiveSource != null || it.resultIdentity?.source != CatalogSource.SPOTIFY
+                })
             }
         }
     }
@@ -142,20 +155,32 @@ class UniversalSearchSession internal constructor(
     }
 
     private fun startQuery() {
-        // Independent requests; neither provider can inject into the other's chip.
-        start(CatalogSource.YOUTUBE_MUSIC)
-        start(CatalogSource.YOUTUBE)
+        // Exclusive source: only the selected provider executes. Old tests retain the legacy dual mode.
+        state.value.selection.activeCatalogs.forEach { start(it) }
     }
 
     override fun onClearQuery() = onQueryChanged("")
 
-    // Sources are fixed in the UI. Retain the actions interface for old callers.
-    override fun onSourceToggled(source: CatalogSource) = Unit
+    override fun onSourceToggled(source: CatalogSource) {
+        val current = state.value
+        if (current.selection.exclusiveSource == null || current.selection.exclusiveSource == source) return
+        pendingQuery?.cancel()
+        pendingQuery = null
+        jobs.values.forEach { it.cancel() }
+        jobs.clear()
+        resetArtworkWork()
+        if (current.selection.exclusiveSource == CatalogSource.SPOTIFY) releaseSpotify()
+        val selection = SearchSourceSelection(exclusiveSource = source).normalizedVisibleFilters()
+        queryEnteredAtMs = SystemClock.elapsedRealtime()
+        firstResultsMeasured = false
+        publish(current.query, selection, emptyMap())
+        if (eligible(current.query)) startQuery()
+    }
     override fun onPinToggled() = Unit
     override fun onRestoreDefaultSources() = Unit
     override fun onRetrySource(source: CatalogSource) {
         val failure = state.value.sourceStates[source] as? SourceSearchState.Error ?: return
-        if (source in DefaultSearchSources && failure.canRetry) start(source, isRetry = true)
+        if (source in state.value.selection.activeCatalogs && failure.canRetry) start(source, isRetry = true)
     }
     override fun onLoadMore(query: String, type: SearchResultType) = Unit
 
@@ -170,11 +195,13 @@ class UniversalSearchSession internal constructor(
             current.artworkOverrides[result.stableKey] == it
         } ?: result.artworkUrl
         if (action == SearchResultAction.PLAY && result.canPlayFromSearch()) {
+            if (result.identity.source == CatalogSource.SPOTIFY) releaseSpotify()
             play(result, artworkUrl)
         } else if (action == SearchResultAction.NAVIGATE) {
             val routeArtwork = if (result.type == SearchResultType.ALBUM) artworkUrl else result.artworkUrl
             val target = result.copy(artworkUrl = routeArtwork)
-            if (result.identity.source != CatalogSource.SPOTIFY) recordNavigation(target)
+            if (result.identity.source == CatalogSource.SPOTIFY) releaseSpotify()
+            if (result.identity.source != CatalogSource.SPOTIFY || current.selection.exclusiveSource != null) recordNavigation(target)
             navigate(target)
         }
     }
@@ -217,7 +244,7 @@ class UniversalSearchSession internal constructor(
             val startedAt = SystemClock.elapsedRealtime()
             val status = try {
                 val search = providers.getValue(source)
-                val items = withTimeoutOrNull(if (source == CatalogSource.YOUTUBE) webTimeoutMs else timeoutMs) {
+                val items = withTimeoutOrNull(if (source == CatalogSource.YOUTUBE || source == CatalogSource.SPOTIFY) webTimeoutMs else timeoutMs) {
                     search(query.trim()).distinctBy(UniversalSearchResult::stableKey)
                 }
                 when {
