@@ -246,7 +246,7 @@ class UniversalSearchSession internal constructor(
             }
             ensureActive()
             val summary = when (status) {
-                is SourceSearchState.Data -> "success count=${status.results.size}"
+                is SourceSearchState.Data -> "success count=${status.items.size}"
                 is SourceSearchState.Empty -> "empty"
                 is SourceSearchState.Error -> "error retry=${status.canRetry}"
                 else -> "unknown"
