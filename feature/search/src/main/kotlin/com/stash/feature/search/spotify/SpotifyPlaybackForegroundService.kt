@@ -15,7 +15,6 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
-import android.util.Log
 import androidx.core.content.ContextCompat
 import com.stash.feature.search.R
 
@@ -43,11 +42,14 @@ internal class SpotifyPlaybackForegroundService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (intent?.action != ACTION_START) {
+        if (intent == null || intent.action != ACTION_START) {
             stopSelf()
             return START_NOT_STICKY
         }
-        val manager = getSystemService(NotificationManager::class.java)
+        val manager = getSystemService(NotificationManager::class.java) ?: run {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         manager.createNotificationChannel(NotificationChannel(
             CHANNEL, getString(R.string.sonora_spotify_notification_channel), NotificationManager.IMPORTANCE_LOW,
         ))
