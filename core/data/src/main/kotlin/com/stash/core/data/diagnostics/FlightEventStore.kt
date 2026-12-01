@@ -17,12 +17,18 @@ internal class FlightEventStore(
 ) {
     @Synchronized
     fun appendLogcat(line: String) {
-        val body = LINE.matchEntire(line)?.groupValues?.get(1) ?: return
+        val match = LINE.matchEntire(line) ?: return
+        val atMs = match.groupValues[1].toLongOrNull() ?: return
+        val body = match.groupValues[2]
         if (!EVENT.matches(body)) return
         val now = clock()
-        val date = Instant.ofEpochMilli(now).atZone(ZoneOffset.UTC).toLocalDate()
-        prune(date)
-        val payload = "$now $body\n"
+        // Drop expired/future entries rather than re-date replayed logcat lines.
+        if (atMs < now - 7L * 24 * 60 * 60 * 1000 || atMs > now + 60_000) return
+        val today = Instant.ofEpochMilli(now).atZone(ZoneOffset.UTC).toLocalDate()
+        val date = Instant.ofEpochMilli(atMs).atZone(ZoneOffset.UTC).toLocalDate()
+        prune(today)
+        if (date < today.minusDays(6)) return
+        val payload = "$atMs $body\n"
         if (!directory.isDirectory && !directory.mkdirs()) return
         val target = File(directory, "flight-$date.txt")
         val bytes = payload.toByteArray(Charsets.UTF_8)
@@ -72,9 +78,9 @@ internal class FlightEventStore(
 
     private companion object {
         val FILE = Regex("""flight-\d{4}-\d{2}-\d{2}\.txt""")
-        val LINE = Regex("""^\S+ \S+\s+\d+\s+\d+ [VDIWEF] SonoraFlight\s*: (.*)$""")
+        val LINE = Regex("""^\S+ \S+\s+\d+\s+\d+ [VDIWEF] SonoraFlight\s*: atMs=([0-9]{1,19}) (.*)$""")
         val EVENT = Regex(
-            """(?:app state=(?:foreground|background)|media3 isPlaying=(?:true|false)|media3 state=[0-9]+ trackId=(?:null|-?[0-9]+) positionMs=-?[0-9]+ bufferedMs=-?[0-9]+ playWhenReady=(?:true|false)|search source=(?:SPOTIFY|YOUTUBE|YOUTUBE_MUSIC) outcome=(?:cancelled|success count=[0-9]+|empty|error retry=(?:true|false)|unknown) elapsedMs=[0-9]+)"""
+            """(?:app state=(?:foreground|background)|media3 isPlaying=(?:true|false)|media3 state=[0-9]+ trackId=(?:null|-?[0-9]+) positionMs=-?[0-9]+ bufferedMs=-?[0-9]+ playWhenReady=(?:true|false)|search source=(?:SPOTIFY|YOUTUBE|YOUTUBE_MUSIC) outcome=(?:cancelled|success count=[0-9]+|empty|error retry=(?:true|false)|unknown) elapsedMs=[0-9]+|spotify catalog (?:http=[0-9]+|network=-?[0-9]+|failure=(?:bootstrap|http|network|renderer|bridge|response))|spotify web state=(?:screen_off|screen_on|network_lost|native_takeover|page_started|page_finished|renderer_gone|permission_requested|permission_cancelled|permission_allowed|permission_denied|activity_foreground|activity_background|activity_closed)|spotify web (?:http=[0-9]+|network=-?[0-9]+) scope=(?:main|media)|spotify web media=(?:playing|pause|waiting|stalled|ended|error|seeking|seeked|progress|online|offline|hidden|visible) positionMs=-?[0-9]+ durationMs=-?[0-9]+|spotify service state=(?:watchdog|started|stopped|start_failed)|spotify network validated=(?:true|false) wifi=(?:true|false) cellular=(?:true|false)|spotify requested type=(?:TRACK|ARTIST|ALBUM) id=[A-Za-z0-9]{22})"""
         )
     }
 }
