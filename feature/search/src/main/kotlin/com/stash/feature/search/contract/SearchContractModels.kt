@@ -93,6 +93,8 @@ data class UniversalSearchResult(
     // Independent rank from Spotify's mixed-type Top response; null when not observed.
     val topRank: Int? = null,
     val explicitKnown: Boolean = true,
+    // Top-only hits must not change the provider's separate category order.
+    val inCategory: Boolean = true,
 ) {
     val stableKey: String = "${identity.source.name}:${type.name}:${identity.catalogId}"
 
@@ -109,6 +111,10 @@ data class UniversalSearchResult(
         }
         require(versionLabel == null || versionLabel.isNotBlank()) {
             "versionLabel must be null or non-blank"
+        }
+        require(topRank == null || topRank >= 0) { "topRank must be non-negative" }
+        require(inCategory || (identity.source == CatalogSource.SPOTIFY && topRank != null)) {
+            "Only ranked Spotify Top hits may exist outside categories"
         }
         require(providerRank >= 0) { "providerRank must be non-negative" }
         require(rankingScore.isFinite() && rankingScore in 0.0..1.0) {
