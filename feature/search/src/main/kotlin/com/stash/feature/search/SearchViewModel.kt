@@ -10,6 +10,10 @@ import com.stash.core.media.StreamRoutingResult
 import com.stash.core.model.TrackItem
 import com.stash.core.model.YouTubeVideoId
 import com.stash.data.ytmusic.model.AlbumSummary
+import com.stash.data.ytmusic.RecordingResolver
+import com.stash.data.ytmusic.RecordingTarget
+import com.stash.data.ytmusic.YTMusicApiClient
+import com.stash.feature.search.engine.spotifySearchTarget
 import com.stash.feature.search.contract.CatalogIdentity
 import com.stash.feature.search.contract.CatalogSource
 import com.stash.feature.search.contract.RecentSearchItem
@@ -40,6 +44,8 @@ class SearchViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     artistPhotos: SelectedArtistPhotoRepository,
     private val player: PlayerRepository,
+    private val recordingResolver: RecordingResolver? = null,
+    private val music: YTMusicApiClient? = null,
 ) : ViewModel() {
     internal val selectedArtistPhotos = artistPhotos.photos
     private val openedSession = MutableStateFlow<UniversalSearchSession?>(null)
@@ -68,6 +74,24 @@ class SearchViewModel @Inject constructor(
     }
 
     private fun openResult(result: UniversalSearchResult) {
+        if (result.identity.source == CatalogSource.SPOTIFY) {
+            runResultAction(result, R.string.universal_search_play_unavailable) {
+                val query = listOfNotNull(result.title, result.subtitle).joinToString(" ")
+                val candidate = music?.searchCatalog(query)?.let { spotifySearchTarget(result, it) }
+                val identity = candidate?.let { CatalogIdentity(CatalogSource.YOUTUBE_MUSIC, it.id) }
+                val destination = identity?.let {
+                    searchDestination(it, result.type, result.title, result.subtitle, result.artworkUrl)
+                }
+                currentCoroutineContext().ensureActive()
+                if (destination == null || identity == null) {
+                    playbackErrors.tryEmit(R.string.universal_search_play_unavailable)
+                    return@runResultAction
+                }
+                openedSession.value?.recordNavigation(result, identity)
+                navigation.tryEmit(destination)
+            }
+            return
+        }
         val start = android.os.SystemClock.elapsedRealtime()
         searchDestination(result.identity, result.type, result.title, result.subtitle, result.artworkUrl)
             ?.let { navigation.tryEmit(it) }
@@ -77,7 +101,12 @@ class SearchViewModel @Inject constructor(
     private fun play(result: UniversalSearchResult, artworkUrl: String?) {
         runResultAction(result, R.string.universal_search_play_failed) {
             val startedMs = android.os.SystemClock.elapsedRealtime()
-            val videoId = result.exactPlaybackVideoId()
+            val spotifyId = result.identity.catalogId.takeIf { result.identity.source == CatalogSource.SPOTIFY }
+            val videoId = if (spotifyId != null) {
+                val target = RecordingTarget(result.title, result.subtitle.orEmpty(), result.release?.title,
+                    result.durationMs, result.isExplicit.takeIf { result.explicitKnown }, result.release?.year, result.identity.catalogUri)
+                recordingResolver?.resolve(target)?.videoId
+            } else result.exactPlaybackVideoId()
             currentCoroutineContext().ensureActive()
             if (videoId == null) {
                 playbackErrors.tryEmit(R.string.universal_search_play_unavailable)
@@ -91,6 +120,8 @@ class SearchViewModel @Inject constructor(
                     durationSeconds = (result.durationMs ?: 0L) / 1000.0,
                     thumbnailUrl = artworkUrl,
                     album = result.release?.title,
+                    spotifyId = spotifyId,
+                    explicit = result.isExplicit.takeIf { spotifyId != null && result.explicitKnown },
                 ),
             )
             Log.d("SonoraPerf", "search_play_routing_ms=${android.os.SystemClock.elapsedRealtime() - startedMs}")

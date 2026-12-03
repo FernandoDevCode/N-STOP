@@ -85,6 +85,31 @@ class MusicSearchRankingTest {
     }
 
     @Test
+    fun `exact song with terminal punctuation beats unrelated same-name singles`() {
+        val single = hit("cover-single", ALBUM, "Chop Suey", 0, listOf("First To Eleven"))
+            .copy(release = SearchReleaseMetadata("Chop Suey", "2026", "Single"))
+        val original = hit("original", TRACK, "Chop Suey!", 4, listOf("System Of A Down"))
+        val other = hit("other-single", ALBUM, "Chop Suey", 1, listOf("FYF"))
+            .copy(release = SearchReleaseMetadata("Chop Suey", "2026", "single"))
+        val cover = hit("cover", TRACK, "Chop Suey! (Cover)", 2, listOf("Other Artist"))
+        val all = listOf(single, other, cover, original)
+        assertEquals("original", ordered("chop suey", all).first().identity.catalogId)
+        assertEquals("original", ordered("chop suey!", all).first().identity.catalogId)
+        assertEquals("cover-single", ordered("chop suey First To Eleven", all).first().identity.catalogId)
+        assertEquals("cover", ordered("chop suey cover", all).first().identity.catalogId)
+    }
+
+    @Test
+    fun `same-name single demotion is limited to competition with an exact song`() {
+        val single = hit("single", ALBUM, "Hello", 0).copy(release = SearchReleaseMetadata("Hello", type = "single"))
+        val unrelated = hit("other", TRACK, "Hello Goodbye", 1)
+        assertEquals("single", ordered("hello", listOf(single, unrelated)).first().identity.catalogId)
+        val album = hit("album", ALBUM, "Hello", 0).copy(release = SearchReleaseMetadata("Hello", type = "album"))
+        val song = hit("song", TRACK, "Hello", 5)
+        assertEquals("album", ordered("hello", listOf(album, song)).first().identity.catalogId)
+    }
+
+    @Test
     fun `a title plus a credited artist beats an ambiguous exact title and lead credit breaks collaboration ties`() {
         val wrong = hit("literal", TRACK, "Flow Kendrick Lamar", 0, listOf("Another Artist"))
         val guest = hit("guest", TRACK, "Flow", 3, listOf("Tems", "Kendrick Lamar"))

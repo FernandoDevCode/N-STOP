@@ -206,6 +206,9 @@ interface MusicRepository {
      */
     suspend fun ensureExactTrackPersisted(track: com.stash.core.model.share.SharedTrack): Long
 
+    /** Exact catalog identity; a conflicting audio owner must not merge two Spotify rows. */
+    suspend fun ensureVerifiedSpotifyTrack(track: Track): Long? = null
+
     /**
      * Delete a track from the database and remove its audio file from disk.
      *

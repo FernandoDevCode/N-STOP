@@ -43,6 +43,14 @@ private fun SearchText.match(field: SearchText): FieldMatch = when {
     else -> FieldMatch.NONE
 }
 
+// Terminal expressive punctuation is routinely omitted in song queries.
+// Keep internal punctuation, edition words and artist symbols significant.
+private fun SearchText.exactSongTitle(field: SearchText): Boolean {
+    val queryTitle = key.trimEnd('!', '?', '！', '？')
+    val songTitle = field.key.trimEnd('!', '?', '！', '？')
+    return queryTitle.isNotBlank() && queryTitle == songTitle
+}
+
 private fun SearchText.startsAt(field: SearchText, offset: Int): Boolean =
     offset + words.size <= field.words.size &&
         (0 until words.lastIndex).all { words[it] == field.words[offset + it] } &&
@@ -70,10 +78,15 @@ private enum class Evidence {
 internal fun rankMusicSearch(query: String, results: List<UniversalSearchResult>): List<UniversalSearchResult> {
     val input = SearchText(query)
     val creditedIds = results.flatMapTo(hashSetOf()) { it.artistIds }
+    val hasExactSong = results.any { it.type == SearchResultType.TRACK && input.exactSongTitle(SearchText(it.title)) }
     return results.map { result ->
         val title = SearchText(result.title)
         val credits = result.artistNames.ifEmpty { listOfNotNull(result.subtitle) }.map(::SearchText)
-        val titleMatch = input.match(title)
+        val titleMatch = if (result.type == SearchResultType.TRACK && input.exactSongTitle(title)) {
+            FieldMatch.EXACT
+        } else input.match(title)
+        val incidentalSingle = hasExactSong && result.type == SearchResultType.ALBUM &&
+            result.release?.type.equals("single", ignoreCase = true)
         val corroboratedArtist = result.type == SearchResultType.ARTIST && result.identity.catalogId in creditedIds
         val combined = if (titleMatch >= FieldMatch.EQUIVALENT) -1 else credits.indexOfFirst {
             input.matchesBoth(title, it) || input.matchesBoth(it, title)
@@ -84,6 +97,7 @@ internal fun rankMusicSearch(query: String, results: List<UniversalSearchResult>
             combined == 0 -> Evidence.TITLE_AND_CREDIT
             combined > 0 -> Evidence.TITLE_AND_GUEST_CREDIT
             titleMatch == FieldMatch.EXACT && corroboratedArtist -> Evidence.CORROBORATED_ARTIST
+            titleMatch == FieldMatch.EXACT && incidentalSingle -> Evidence.EQUIVALENT_NAME
             titleMatch == FieldMatch.EXACT -> Evidence.EXACT_NAME
             titleMatch == FieldMatch.EQUIVALENT -> Evidence.EQUIVALENT_NAME
             titleMatch >= FieldMatch.WORD_PREFIX && corroboratedArtist -> Evidence.CORROBORATED_ARTIST_PREFIX

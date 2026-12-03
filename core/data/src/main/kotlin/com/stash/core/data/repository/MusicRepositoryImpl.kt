@@ -560,6 +560,16 @@ class MusicRepositoryImpl @Inject constructor(
             winner?.id ?: throw e
         }
 
+    override suspend fun ensureVerifiedSpotifyTrack(track: Track): Long? {
+        val uri = track.spotifyUri ?: return null
+        if (!uri.matches(Regex("spotify:track:[A-Za-z0-9]{22}"))) return null
+        if (track.youtubeId?.let(com.stash.core.model.YouTubeVideoId::isValid) != true) return null
+        val (title, artist) = blocklistGuard.canonicalWordsForSave(track.title, track.artist)
+        return trackDao.persistVerifiedSpotifyTrack(
+            track.toEntity().copy(id = 0L, canonicalTitle = title, canonicalArtist = artist, isStreamable = true),
+        )
+    }
+
     override suspend fun ensureExactTrackPersisted(track: com.stash.core.model.share.SharedTrack): Long {
         // Blank ids from a peer become null, so no row gets youtube_id = "" or "spotify:track:".
         val incoming = track.toTrack().let { t ->

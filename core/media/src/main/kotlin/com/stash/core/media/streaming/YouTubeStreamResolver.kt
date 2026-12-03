@@ -6,6 +6,9 @@ import com.stash.core.data.db.entity.TrackEntity
 import com.stash.core.model.YouTubeVideoId
 import com.stash.data.download.preview.PreviewUrlExtractor
 import com.stash.data.ytmusic.YTMusicApiClient
+import com.stash.data.ytmusic.RecordingResolver
+import com.stash.data.ytmusic.RecordingTarget
+import com.stash.core.data.db.dao.TrackDao
 import com.stash.data.ytmusic.model.SearchResultSection
 import com.stash.data.ytmusic.model.TopResultItem
 import javax.inject.Inject
@@ -81,6 +84,8 @@ class YouTubeStreamResolver @Inject constructor(
     private val urlExtractor: PreviewUrlExtractor,
     private val ytMusicApiClient: YTMusicApiClient,
     private val qualityPolicy: StreamQualityPolicy,
+    private val recordingResolver: RecordingResolver? = null,
+    private val trackDao: TrackDao? = null,
 ) {
     /**
      * @param allowYtDlp when `false`, resolve via the fast InnerTube engine
@@ -93,7 +98,34 @@ class YouTubeStreamResolver @Inject constructor(
         // pure-Spotify case where the original sync never linked to YT.
         // The extractor takes only ids with the YouTube video-id shape, so a
         // stored id without it gets the same metadata search.
-        val videoId = track.youtubeId?.takeIf(YouTubeVideoId::isValid)
+        val isSpotifyTrack = track.spotifyUri?.matches(Regex("spotify:track:[A-Za-z0-9]{22}")) == true
+        val verified = if (isSpotifyTrack && recordingResolver != null) {
+            if (track.matchFlagged || track.matchDismissed) return null
+            if (track.matchPickedAt != null) {
+                track.youtubeId?.takeIf(YouTubeVideoId::isValid) ?: return null
+            } else {
+                val matched = try {
+                    withTimeoutOrNull(20_000L) {
+                        recordingResolver.resolve(RecordingTarget(track.title, track.artist, track.album,
+                            track.durationMs, track.explicit, spotifyUri = track.spotifyUri))
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    null
+                } ?: return null
+                // Never replace a historical or manually chosen binding silently.
+                if (track.youtubeId != null && track.youtubeId != matched.videoId) return null
+                if (track.id > 0 && track.youtubeId == null) {
+                    val dao = trackDao ?: return null
+                    val current = dao.getById(track.id)?.takeIf { it.spotifyUri == track.spotifyUri }
+                        ?: return null
+                    if (dao.persistVerifiedSpotifyTrack(current.copy(youtubeId = matched.videoId)) != track.id) return null
+                }
+                matched.videoId
+            }
+        } else null
+        val videoId = verified ?: track.youtubeId?.takeIf(YouTubeVideoId::isValid)
             ?: searchYouTubeForVideoId(track)
             ?: return null
 

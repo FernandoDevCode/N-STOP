@@ -31,12 +31,13 @@ val DefaultSearchSources: Set<CatalogSource> = setOf(
 data class SearchSourceSelection(
     val enabled: Set<CatalogSource> = DefaultSearchSources,
     val isPinned: Boolean = false,
+    val spotifyPrimary: Boolean = false,
 ) {
     // Search sources are fixed: Music in YTM, videos in YouTube WEB.
     // Normalize all old Spotify/pinned choices without touching stored catalog identities.
-    fun normalizedVisibleFilters(): SearchSourceSelection = copy(enabled = DefaultSearchSources, isPinned = false)
+    fun normalizedVisibleFilters(): SearchSourceSelection = copy(enabled = activeCatalogs, isPinned = false)
 
-    val activeCatalogs: Set<CatalogSource> get() = DefaultSearchSources
+    val activeCatalogs: Set<CatalogSource> get() = if (spotifyPrimary) setOf(CatalogSource.SPOTIFY, CatalogSource.YOUTUBE) else DefaultSearchSources
 
     companion object {
         val Default = SearchSourceSelection()
@@ -89,6 +90,11 @@ data class UniversalSearchResult(
     val release: SearchReleaseMetadata? = null,
     val artistNames: List<String> = emptyList(),
     val artistIds: List<String> = emptyList(),
+    // Independent rank from Spotify's mixed-type Top response; null when not observed.
+    val topRank: Int? = null,
+    val explicitKnown: Boolean = true,
+    // Top-only hits must not change the provider's separate category order.
+    val inCategory: Boolean = true,
 ) {
     val stableKey: String = "${identity.source.name}:${type.name}:${identity.catalogId}"
 
@@ -105,6 +111,10 @@ data class UniversalSearchResult(
         }
         require(versionLabel == null || versionLabel.isNotBlank()) {
             "versionLabel must be null or non-blank"
+        }
+        require(topRank == null || topRank >= 0) { "topRank must be non-negative" }
+        require(inCategory || (identity.source == CatalogSource.SPOTIFY && topRank != null)) {
+            "Only ranked Spotify Top hits may exist outside categories"
         }
         require(providerRank >= 0) { "providerRank must be non-negative" }
         require(rankingScore.isFinite() && rankingScore in 0.0..1.0) {

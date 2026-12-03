@@ -1,0 +1,35 @@
+name: Spotify catalog live smoke
+
+on:
+  pull_request:
+    branches: [nonstop]
+    paths:
+      - 'feature/search/src/main/assets/sonora_spotify_catalog.js'
+      - 'tools/sonora_catalog_live_smoke.cjs'
+      - '.github/workflows/spotify-catalog-live-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  metadata-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated browser test dependency
+        run: npm install --prefix "$RUNNER_TEMP/sonora-catalog-smoke" --no-audit --no-fund playwright@1.56.1
+      - name: Run live catalog metadata smoke
+        env:
+          NODE_PATH: ${{ runner.temp }}/sonora-catalog-smoke/node_modules
+        run: node tools/sonora_catalog_live_smoke.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sonora-catalog-live-smoke
+          path: sonora-catalog-smoke.json
+          if-no-files-found: warn

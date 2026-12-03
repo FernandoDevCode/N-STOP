@@ -237,11 +237,21 @@ internal fun UniversalSearchContent(
     var detailsArtwork by remember(state.query) { mutableStateOf<String?>(null) }
     val ranked = state.orderedResults
     val music = remember(ranked) { ranked.filter { it.category?.musicType != null } }
-    val grouped = remember(music) { music.groupBy { checkNotNull(it.category) } }
-    val featured = music.firstOrNull()
-    val topSections = remember(grouped, featured) {
-        grouped.mapValues { (_, results) ->
-            val remaining = if (results.firstOrNull() == featured) results.drop(1) else results
+    val spotifyPrimary = state.selection.spotifyPrimary
+    val grouped = remember(music, spotifyPrimary) {
+        music.filter { it.inCategory }.groupBy { checkNotNull(it.category) }.mapValues { (_, rows) ->
+            if (spotifyPrimary) rows.sortedBy { it.providerRank } else rows
+        }
+    }
+    // Never invent a cross-type best match when the Spotify Top response is absent.
+    val featured = if (spotifyPrimary) music.firstOrNull { it.topRank == 0 } else music.firstOrNull()
+    val topSections = remember(grouped, featured, music, spotifyPrimary) {
+        val sectionOrder = if (spotifyPrimary) {
+            (music.filter { it.topRank != null }.sortedBy { it.topRank }.mapNotNull { it.category } +
+                grouped.keys).distinct()
+        } else grouped.keys.toList()
+        sectionOrder.associateWith { grouped[it].orEmpty() }.mapValues { (_, results) ->
+            val remaining = results.filterNot { it == featured }
             remaining.take(3)
         }.filter { (section, preview) ->
             preview.isNotEmpty()
@@ -322,7 +332,7 @@ internal fun UniversalSearchContent(
                         return@LazyColumn
                     }
                     val sources = if (category == SearchCategory.YOUTUBE)
-                        listOf(CatalogSource.YOUTUBE) else listOf(CatalogSource.YOUTUBE_MUSIC)
+                        listOf(CatalogSource.YOUTUBE) else listOf(if (spotifyPrimary) CatalogSource.SPOTIFY else CatalogSource.YOUTUBE_MUSIC)
 
                     val statuses = sources.map { state.sourceStates[it] ?: SourceSearchState.Idle }
                     val finished = statuses.isNotEmpty() &&
@@ -356,12 +366,14 @@ internal fun UniversalSearchContent(
                         )
                     }
 
-                    if (category == SearchCategory.TOP && featured != null) {
-                        item("featuredHeading") {
-                            SearchSectionHeading(R.string.universal_search_best_match)
+                    if (category == SearchCategory.TOP) {
+                        if (featured != null) {
+                            item("featuredHeading") {
+                                SearchSectionHeading(R.string.universal_search_best_match)
+                            }
+                            item(featured.stableKey, contentType = "featured") { row(featured, true) }
+                            item("detailsHint") { SearchMessage(R.string.universal_search_details_hint, compact = true) }
                         }
-                        item(featured.stableKey, contentType = "featured") { row(featured, true) }
-                        item("detailsHint") { SearchMessage(R.string.universal_search_details_hint, compact = true) }
                         for ((section, preview) in topSections) {
                             item("section:${section.name}") {
                                 SearchSectionHeading(section.label, R.string.universal_search_see_all) {
