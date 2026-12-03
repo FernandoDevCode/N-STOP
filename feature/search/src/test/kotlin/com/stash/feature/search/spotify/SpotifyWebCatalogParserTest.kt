@@ -42,6 +42,24 @@ class SpotifyWebCatalogParserTest {
         assertTrue(SpotifyWebCatalogParser.parse(raw).all { it.topRank == null })
     }
 
+    @Test fun `Top-only result remains featured without polluting category ranking`() {
+        val raw = JSONObject(fixture)
+        val top = raw.getJSONArray("results").getJSONObject(3).getJSONArray("rows")
+        top.getJSONObject(0).put("uri", "spotify:track:DDDDDDDDDDDDDDDDDDDDDD")
+            .put("id", "DDDDDDDDDDDDDDDDDDDDDD")
+            .put("title", "Top-only recording")
+            .put("artists", org.json.JSONArray(listOf("Artist")))
+            .put("album", "Album")
+            .put("durationMs", 210000)
+        val results = SpotifyWebCatalogParser.parse(raw)
+        val result = results.single { it.topRank == 0 }
+        assertEquals("Top-only recording", result.title)
+        assertFalse(result.inCategory)
+        assertEquals(listOf("Chop Suey!", "Chop Suey"),
+            results.filter { it.inCategory && it.type == com.stash.feature.search.contract.SearchResultType.TRACK }
+                .sortedBy { it.providerRank }.map { it.title })
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun `reject forged Spotify URI`() {
         val raw = JSONObject(fixture)
