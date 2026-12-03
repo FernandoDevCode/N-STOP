@@ -239,14 +239,18 @@ internal fun UniversalSearchContent(
     val music = remember(ranked) { ranked.filter { it.category?.musicType != null } }
     val spotifyPrimary = state.selection.spotifyPrimary
     val grouped = remember(music, spotifyPrimary) {
-        music.groupBy { checkNotNull(it.category) }.mapValues { (_, rows) ->
+        music.filter { it.inCategory }.groupBy { checkNotNull(it.category) }.mapValues { (_, rows) ->
             if (spotifyPrimary) rows.sortedBy { it.providerRank } else rows
         }
     }
     // Never invent a cross-type best match when the Spotify Top response is absent.
     val featured = if (spotifyPrimary) music.firstOrNull { it.topRank == 0 } else music.firstOrNull()
-    val topSections = remember(grouped, featured) {
-        grouped.mapValues { (_, results) ->
+    val topSections = remember(grouped, featured, music, spotifyPrimary) {
+        val sectionOrder = if (spotifyPrimary) {
+            (music.filter { it.topRank != null }.sortedBy { it.topRank }.mapNotNull { it.category } +
+                grouped.keys).distinct()
+        } else grouped.keys.toList()
+        sectionOrder.associateWith { grouped[it].orEmpty() }.mapValues { (_, results) ->
             val remaining = results.filterNot { it == featured }
             remaining.take(3)
         }.filter { (section, preview) ->
