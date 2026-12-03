@@ -100,7 +100,12 @@
         const uri = wrapper.data?.uri ?? wrapper.uri;
         if (typeof uri !== "string") return [];
         const m = /^spotify:(track|artist|album):[A-Za-z0-9]{22}$/.exec(uri);
-        return m ? [{uri,position:index}] : [];
+        if (!m) return [];
+        // Preserve the rank even if the lightweight Top wrapper omits details.
+        // When complete metadata is available, keep the result even if it is
+        // absent from the separately paged category list.
+        try { return [row(node,m[1],index)]; }
+        catch (_) { return [{uri,position:index}]; }
       });
     }
     const items = search?.[kinds[kind][1]]?.items;
