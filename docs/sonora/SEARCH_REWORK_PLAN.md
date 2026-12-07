@@ -12,6 +12,17 @@ Substitui as decisões de fontes e equivalência anteriores. O experimento de re
 - Manter Media3, Player Sonora, fila, mini-player, animações, controles, dados locais, curtidas e playlists. Não introduzir motor Spotify, DRM, mod, Web Player visível ou servidor intermediário.
 - Aplicar o mesmo resolvedor de equivalência a resultados Spotify na Busca, faixas importadas, curtidas, playlists, álbuns, pré-carregamento e ações de obtenção de áudio autorizadas. Respeitar disponibilidade e permissões das fontes. Sync Spotify → Sonora permanece unidirecional; não alterar o catálogo original ou sincronizar curtidas locais de volta.
 
+### Revisão de equivalência após v236 — precisão e cobertura
+
+Substitui a igualdade obrigatória e o limite fixo de 3 s das regras abaixo quando houver conflito. A versão inicial rejeitava gravações válidas devido à pontuação, álbum, duração e ano. Não confundir confiança por metadados com prova de áudio/master idêntico.
+
+- Normalizar delimitadores de versão, diferenças ortográficas latinas e separadores de créditos, preservando diferenças de gravação, informações específicas de apresentação e caracteres de outros alfabetos. Não usar popularidade como evidência de identidade.
+- Título/versão e créditos completos devem ser compatíveis. Contradição explícita de censura, apresentação, edição ou duração incompatível não é compensada pelo score.
+- Áudio YTM de álbum correspondente tem precedência; para gravações sem edição específica, Art Track de outro lançamento ou álbum ausente pode ser aceito com diferença de duração até 1,5 s e demais evidências concordantes. Variação acima de 3 s e até 2% (teto 6 s) exige álbum correspondente e evidência musical YTM; não se aplica a versões sensíveis nem WEB. Ano ausente não é contradição; ano conflitante em edição sensível é.
+- Pontuação inicial heurística, não probabilidade calibrada. Seleção exige evidência suficiente e vantagem sobre concorrentes, com preferência pelo vínculo de álbum. Ambiguidade provoca busca complementar; não registrar falha temporária como ausência definitiva. WEB continua limitado a evidência de áudio e sem inventar álbum ou edição.
+- Cache local versionado por identidade e metadados; revalidar evidência ao ler. Preservar dados, arquivos, vínculos manuais e não fundir identidades Spotify diferentes.
+- Medir precisão = correspondências corretas / aceites automáticos; cobertura = gravações corretamente resolvidas / gravações com equivalente disponível. Relatar separadamente ambiguidades, indisponibilidade real e falha técnica. Fixtures de regressão não são benchmark de catálogo real. Publicação de validação pessoal não equivale à homologação dessas métricas.
+
 ### Resolução de áudio
 
 1. Reutilizar vínculo já validado e ainda disponível para a identidade/edição exata; reutilizar arquivos existentes sem apagá-los. Não considerar vínculos históricos automaticamente verificados; revalidar sob demanda, sem varredura destrutiva da biblioteca.
