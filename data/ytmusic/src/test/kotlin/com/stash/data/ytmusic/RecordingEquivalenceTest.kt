@@ -48,6 +48,31 @@ class RecordingEquivalenceTest {
         assertFalse(RecordingEquivalence.accepts(target.copy(explicit = true), topic))
     }
 
+    @Test fun `live edition formatting from reported Jorge Aragao result`() {
+        val target = RecordingTarget("Logo agora - Ao vivo", "Jorge Aragão", "Ao vivo 2", 177_000L, false)
+        // Metadata fixture based on the distributed YouTube recording, not a live API test.
+        val candidate = RecordingCandidate("jSmv33jTaD8", "Logo agora (Ao vivo)", "Jorge Aragão",
+            "Ao vivo 2", 177_000L, false, RecordingEvidence.MUSIC_TRACK)
+        assertTrue(RecordingEquivalence.accepts(target, candidate))
+        assertTrue(RecordingEquivalence.accepts(target, candidate.copy(title = "Logo agora [Ao vivo]")))
+        assertFalse(RecordingEquivalence.accepts(target, candidate.copy(title = "Logo agora")))
+        assertFalse(RecordingEquivalence.accepts(target, candidate.copy(title = "Logo agora (Ao vivo em São Paulo)")))
+        assertFalse(RecordingEquivalence.accepts(target, candidate.copy(album = "Ao vivo 3")))
+        assertFalse(RecordingEquivalence.accepts(target, candidate.copy(durationMs = 297_000L)))
+    }
+
+    @Test fun `recognized edition delimiter is not a license to remove version information`() {
+        val target = RecordingTarget("Track -  Live", "Artist", "Release", 180_000L)
+        val candidate = RecordingCandidate("ABCDEFGHIJK", "Track (Live)", "Artist", "Release",
+            180_000L, null, RecordingEvidence.MUSIC_TRACK)
+        assertTrue(RecordingEquivalence.accepts(target, candidate))
+        assertFalse(RecordingEquivalence.accepts(target, candidate.copy(title = "Track (Live 2005)")))
+        assertFalse(RecordingEquivalence.accepts(target, candidate.copy(title = "Track (Remix)")))
+        assertFalse(RecordingEquivalence.accepts(target, candidate.copy(title = "Track (Live)", album = "Release (Deluxe)")))
+        assertEquals(RecordingEquivalence.albumKey("Release - Ao vivo"), RecordingEquivalence.albumKey("Release (Ao vivo)"))
+        assertNotEquals(RecordingEquivalence.albumKey("Ao vivo 2"), RecordingEquivalence.albumKey("Ao vivo 3"))
+    }
+
     @Test fun `no equivalent must not replace a Spotify exclusive with a different recording`() {
         val exclusive = RecordingTarget("I Love Music - Spotify Singles", "Shekhinah", "Spotify Singles", 200_000)
         val cover = original.copy(title = "I Love Music", artist = "Shekhinah", album = "Other album", durationMs = 200_000)
