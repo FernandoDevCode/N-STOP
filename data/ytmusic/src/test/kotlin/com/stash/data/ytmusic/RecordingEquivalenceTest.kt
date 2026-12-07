@@ -119,6 +119,14 @@ class RecordingEquivalenceTest {
         assertFalse(RecordingEquivalence.accepts(target, other))
     }
 
+    @Test fun `normalization preserves Japanese voiced consonants`() {
+        val target = RecordingTarget("か", "Artist", "Album", 180_000L)
+        val candidate = RecordingCandidate("ABCDEFGHIJK", "が", "Artist", "Album", 180_000L,
+            null, RecordingEvidence.MUSIC_TRACK)
+        assertFalse(RecordingEquivalence.accepts(target, candidate))
+        assertTrue(RecordingEquivalence.accepts(target, candidate.copy(title = "か")))
+    }
+
     @Test fun `no equivalent must not replace a Spotify exclusive with a different recording`() {
         val exclusive = RecordingTarget("I Love Music - Spotify Singles", "Shekhinah", "Spotify Singles", 200_000)
         val cover = original.copy(title = "I Love Music", artist = "Shekhinah", album = "Other album", durationMs = 200_000)
