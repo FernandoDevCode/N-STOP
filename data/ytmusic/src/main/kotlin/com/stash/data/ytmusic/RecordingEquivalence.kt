@@ -26,6 +26,7 @@ data class RecordingCandidate(
     val durationMs: Long?,
     val explicit: Boolean?,
     val evidence: RecordingEvidence,
+    val year: String? = null,
 )
 
 object RecordingEquivalence {
@@ -41,7 +42,7 @@ object RecordingEquivalence {
     // Normalize only recognized edition delimiters. Keep the qualifier itself,
     // including venue, year and remix names. "Ao vivo" must never become studio.
     private val editionSuffix = Regex(
-        """\s*(?:-\s*([^\n]+)|\(([^()]*)\)|\[([^\[\]]*)\])$""",
+        """(?:\s+-\s+([^-\n]+)|\s*\(([^()]*)\)|\s*\[([^\[\]]*)\])$""",
     )
     private val editionWords = Regex(
         """^(?:ao vivo|live|ac[uú]stic[oa]|acoustic|remaster(?:ed|izad[oa])?|remix|radio edit|single edit|album version|instrumental|clean|explicit|mono|stereo)(?:\b|$)""",
@@ -78,7 +79,7 @@ object RecordingEquivalence {
         .replace(Regex("""\s*(?:,|;|&|\bfeat\.?\s+|\bft\.?\s+)\s*"""), " / ")
         .replace(spaces, " ").trim()
     private val recordingVersion = Regex("""\b(?:live|ao vivo|acustic[oa]|acoustic|remaster(?:ed|izado|izada)?|remix|edit|instrumental|karaoke|cover|sped up|slowed|nightcore|demo|re-recorded|rerecorded|mono|stereo|clean|explicit|version|versao|session|sessions)\b""")
-    private val riskyRelease = Regex("""\b(?:live|ao vivo|acustic[oa]|acoustic|remaster(?:ed|izado|izada)?|remix|edit|instrumental|karaoke|cover|demo|re-recorded|rerecorded|mono|stereo|session|sessions|deluxe|anniversary|expanded|edition|version|versao)\b""")
+    private val riskyRelease = Regex("""\b(?:live|ao vivo|acustic[oa]|acoustic|remaster(?:ed|izado|izada)?|remix|edit|instrumental|karaoke|cover|demo|re-recorded|rerecorded|mono|stereo|session|sessions|deluxe|anniversary|expanded|edition|version|versao|spotify singles|unplugged)\b""")
 
     internal fun assess(target: RecordingTarget, candidate: RecordingCandidate): Assessment {
         fun reject(reason: String) = Assessment(0, reason)
@@ -108,6 +109,8 @@ object RecordingEquivalence {
         // Different live albums, remasters, editions or sessions cannot be
         // inferred identical from a similar duration. Keep the album evidence.
         if (sensitive && !sameAlbum) return reject("edition_album")
+        if (sensitive && target.year != null && candidate.year != null && target.year != candidate.year)
+            return reject("edition_year")
         // WEB metadata alone has no verified album identity or parental badge.
         if (!musical && (target.explicit == true && candidate.explicit != true))
             return reject("web_explicit_unknown")
@@ -139,7 +142,8 @@ object RecordingEquivalence {
         }
         val albumEvidence = if (sameAlbum) 12 else if (musical) 4 else 3
         val advisory = if (target.explicit != null && target.explicit == candidate.explicit) 2 else 0
-        return Assessment(54 + source + duration + albumEvidence + advisory,
+        val yearEvidence = if (target.year != null && target.year == candidate.year) 3 else 0
+        return Assessment(54 + source + duration + albumEvidence + advisory + yearEvidence,
             if (sameAlbum) "same_release" else if (musical) "cross_release" else "web_audio")
     }
 
@@ -163,9 +167,8 @@ object RecordingEquivalence {
     /** Convert only clear audio-labelled uploads or Topic tracks; no generic videos. */
     fun webCandidate(target: RecordingTarget, video: YouTubeWebVideo): RecordingCandidate? {
         val channel = video.channel ?: return null
-        val artist = key(target.artist)
-        val topic = key(channel) == "$artist - topic"
-        val exactArtistChannel = key(channel) == artist
+        val topic = folded(channel) == "${folded(target.artist)} - topic"
+        val exactArtistChannel = folded(channel) == folded(target.artist)
         var title = video.title.trim()
         val labelledAudio = presentation.containsMatchIn(title)
         if (!topic && !(exactArtistChannel && labelledAudio)) return null
