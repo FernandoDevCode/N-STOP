@@ -2215,7 +2215,14 @@ class PlayerRepositoryImpl @Inject constructor(
     private var latestExactSearchRequest: ExactSearchRequest? = null
 
     override suspend fun playExactSearchResult(item: TrackItem): StreamRoutingResult {
-        if (!YouTubeVideoId.isValid(item.videoId)) return StreamRoutingResult.NotAvailable
+        // Only the Spotify route is instrumented here; exact YouTube playback is unchanged.
+        fun unavailable(reason: String): StreamRoutingResult {
+            if (item.spotifyId != null) {
+                Log.d("SpotifyPlaybackDiag", "stage=search_routing outcome=$reason")
+            }
+            return StreamRoutingResult.NotAvailable
+        }
+        if (!YouTubeVideoId.isValid(item.videoId)) return unavailable("invalid_video_id")
         val caller = currentCoroutineContext()
         caller.ensureActive()
         val request = synchronized(exactSearchLock) {
@@ -2229,11 +2236,11 @@ class PlayerRepositoryImpl @Inject constructor(
             checkStreamingAccess()?.let { return it }
             val spotifyId = item.spotifyId
             val trackId = if (spotifyId != null) {
-                if (!spotifyId.matches(Regex("[A-Za-z0-9]{22}"))) return StreamRoutingResult.NotAvailable
+                if (!spotifyId.matches(Regex("[A-Za-z0-9]{22}"))) return unavailable("invalid_spotify_id")
                 musicRepository.ensureVerifiedSpotifyTrack(
                     item.toSearchTrack().copy(source = com.stash.core.model.MusicSource.SPOTIFY,
                         spotifyUri = "spotify:track:$spotifyId", explicit = item.explicit),
-                ) ?: return StreamRoutingResult.NotAvailable
+                ) ?: return unavailable("verified_binding_rejected")
             } else musicRepository.ensureExactTrackPersisted(
                 SharedTrack(
                     title = item.title,
@@ -2246,15 +2253,15 @@ class PlayerRepositoryImpl @Inject constructor(
             )
             val track = trackDao.getById(trackId)?.takeIf { it.youtubeId == request.videoId &&
                 (spotifyId == null || it.spotifyUri == "spotify:track:$spotifyId") }
-                ?: return StreamRoutingResult.NotAvailable
+                ?: return unavailable("persisted_identity_mismatch")
             caller.ensureActive()
             streamUrlCache.invalidate(trackId)
             val stream = streamResolver.resolveYouTubeRefresh(track)
-                ?: return checkStreamingAccess() ?: StreamRoutingResult.NotAvailable
+                ?: return checkStreamingAccess() ?: unavailable("stream_resolution_failed")
             caller.ensureActive()
             val controller = checkNotNull(ensureController()) { "Playback controller unavailable" }
             if (trackDao.getById(trackId)?.youtubeId != request.videoId) {
-                return StreamRoutingResult.NotAvailable
+                return unavailable("identity_changed_after_resolution")
             }
             val result = streamingMediaItem(item.toSearchEntity(trackId), stream, item.thumbnailUrl, exactYouTube = true)
             synchronized(exactSearchLock) {

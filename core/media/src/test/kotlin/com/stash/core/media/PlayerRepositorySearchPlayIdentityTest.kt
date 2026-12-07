@@ -36,6 +36,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowLog
 
 /**
  * A track played from the Search tab used to be queued under a hash of its
@@ -210,6 +211,20 @@ class PlayerRepositorySearchPlayIdentityTest {
         verify(exactly = 1) { controller.setMediaItem(any<MediaItem>()) }
         coVerify(exactly = 1) { musicRepository.ensureExactTrackPersisted(match { it.youtubeId == original.videoId }) }
         assertThat(queued.captured.mediaMetadata.extras?.getString(EXTRA_TRACK_YOUTUBE_ID)).isEqualTo(latest.videoId)
+    }
+
+    @Test
+    fun `Spotify binding rejection is diagnosed without touching playback`() = runTest {
+        val selected = item("ABCDEFGHIJK").copy(spotifyId = "A".repeat(22))
+        every { connectivity.isConnected() } returns true
+        every { connectivity.isCellular() } returns false
+        coEvery { musicRepository.ensureVerifiedSpotifyTrack(any()) } returns null
+
+        assertThat(repo.playExactSearchResult(selected)).isEqualTo(StreamRoutingResult.NotAvailable)
+        assertThat(ShadowLog.getLogsForTag("SpotifyPlaybackDiag").map { it.msg })
+            .contains("stage=search_routing outcome=verified_binding_rejected")
+        coVerify(exactly = 0) { streamResolver.resolveYouTubeRefresh(any()) }
+        verify(exactly = 0) { controller.setMediaItem(any<MediaItem>()) }
     }
 
     private fun allowExact(item: TrackItem, id: Long) {
