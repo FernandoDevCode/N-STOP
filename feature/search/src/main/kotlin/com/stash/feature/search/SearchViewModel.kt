@@ -109,6 +109,7 @@ class SearchViewModel @Inject constructor(
             } else result.exactPlaybackVideoId()
             currentCoroutineContext().ensureActive()
             if (videoId == null) {
+                Log.d("RecordingResolver", "stage=search_selection outcome=no_match")
                 playbackErrors.tryEmit(R.string.universal_search_play_unavailable)
                 return@runResultAction
             }
@@ -126,6 +127,7 @@ class SearchViewModel @Inject constructor(
             )
             Log.d("SonoraPerf", "search_play_routing_ms=${android.os.SystemClock.elapsedRealtime() - startedMs}")
             currentCoroutineContext().ensureActive()
+            Log.d("RecordingResolver", "stage=playback_routing outcome=${outcome.javaClass.simpleName}")
             val error = when (outcome) {
                 StreamRoutingResult.NotAvailable -> R.string.universal_search_play_unavailable
                 StreamRoutingResult.NoConnectivity -> R.string.universal_search_play_offline
