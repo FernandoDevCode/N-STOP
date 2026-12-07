@@ -334,19 +334,26 @@ interface TrackDao {
      */
     @Transaction
     suspend fun persistVerifiedSpotifyTrack(incoming: TrackEntity): Long? {
-        val uri = incoming.spotifyUri ?: return null
-        val video = incoming.youtubeId ?: return null
+        // Diagnostics only: never log a catalog URI, video ID or user metadata.
+        fun reject(reason: String): Long? {
+            android.util.Log.d("SpotifyPlaybackDiag", "stage=persist track=${incoming.id} outcome=$reason")
+            return null
+        }
+        val uri = incoming.spotifyUri ?: return reject("missing_spotify_uri")
+        val video = incoming.youtubeId ?: return reject("missing_video_id")
         val current = findBySpotifyUri(uri)
         val owner = findByYoutubeId(video)
         if (current == null) {
-            if (owner != null) return null
+            if (owner != null) return reject("audio_owned_by_another_row")
             return insert(incoming.copy(id = 0L))
         }
-        if (owner != null && owner.id != current.id) return null
-        if (current.matchFlagged || current.matchDismissed) return null
+        if (owner != null && owner.id != current.id) return reject("audio_owned_by_another_row")
+        if (current.matchFlagged || current.matchDismissed) return reject("match_flagged_or_dismissed")
         if (current.youtubeId == video) return current.id
-        if (current.youtubeId != null || current.matchPickedAt != null || current.isDownloaded) return null
-        if (updateYoutubeIdIfUnclaimed(current.id, video) != 1) return null
+        if (current.youtubeId != null || current.matchPickedAt != null || current.isDownloaded) {
+            return reject("existing_binding_protected")
+        }
+        if (updateYoutubeIdIfUnclaimed(current.id, video) != 1) return reject("conditional_binding_update_rejected")
         return current.id
     }
 

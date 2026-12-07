@@ -36,7 +36,10 @@ class RecordingResolver @Inject constructor(
 
     suspend fun resolve(target: RecordingTarget): RecordingCandidate? {
         if (target.title.isBlank() || target.artist.isBlank() ||
-            (target.durationMs ?: 0) <= 0) return null
+            (target.durationMs ?: 0) <= 0) {
+            Log.d("SpotifyPlaybackDiag", "stage=recording_lookup outcome=missing_target_metadata")
+            return null
+        }
         val cacheKey = persistentKey(target)
         val cached = withContext(Dispatchers.IO) {
             mutex.withLock {
@@ -44,8 +47,14 @@ class RecordingResolver @Inject constructor(
                     ?: cacheKey?.let { readLink(it, target) }
             }
         }
-        if (cached != null) return cached
-        val match = resolveUncached(target) ?: return null
+        if (cached != null) {
+            Log.d("SpotifyPlaybackDiag", "stage=recording_lookup outcome=cache_hit")
+            return cached
+        }
+        val match = resolveUncached(target) ?: run {
+            Log.d("SpotifyPlaybackDiag", "stage=recording_lookup outcome=no_approved_candidate")
+            return null
+        }
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val expires = System.currentTimeMillis() + 24 * 60 * 60_000L

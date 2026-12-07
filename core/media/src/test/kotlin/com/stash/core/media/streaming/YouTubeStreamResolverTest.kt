@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import com.stash.core.data.db.entity.TrackEntity
 import com.stash.data.download.preview.PreviewUrlExtractor
 import com.stash.data.ytmusic.YTMusicApiClient
+import com.stash.data.ytmusic.RecordingResolver
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -216,6 +217,21 @@ class YouTubeStreamResolverTest {
             assertThat(result?.url).isEqualTo("https://raced/9Vz-MkbnSg4")
             coVerify(exactly = 0) { extractor.extractStreamUrl(storedId, any(), any()) }
         }
+    }
+
+    @Test
+    fun `an unapproved Spotify recording never falls through to a different video`() = runTest {
+        val extractor: PreviewUrlExtractor = mockk()
+        val ytMusic: YTMusicApiClient = mockk()
+        val matches: RecordingResolver = mockk()
+        coEvery { matches.resolve(any()) } returns null
+        val resolver = YouTubeStreamResolver(extractor, ytMusic, policy(), recordingResolver = matches)
+        val track = trackWithYoutubeId("ABCDEFGHIJK").copy(spotifyUri = "spotify:track:" + "A".repeat(22))
+
+        assertThat(resolver.resolve(track)).isNull()
+        coVerify(exactly = 1) { matches.resolve(any()) }
+        coVerify(exactly = 0) { extractor.extractStreamUrl(any(), any(), any()) }
+        coVerify(exactly = 0) { ytMusic.searchCanonicalVideoId(any(), any()) }
     }
 
     private fun policy(saveData: Boolean = false): StreamQualityPolicy =

@@ -99,10 +99,17 @@ class YouTubeStreamResolver @Inject constructor(
         // The extractor takes only ids with the YouTube video-id shape, so a
         // stored id without it gets the same metadata search.
         val isSpotifyTrack = track.spotifyUri?.matches(Regex("spotify:track:[A-Za-z0-9]{22}")) == true
+        // Fixed reason codes, local numeric track ID only. No URL, title or credentials.
+        fun unavailable(reason: String): StreamUrl? {
+            if (isSpotifyTrack) {
+                Log.d("SpotifyPlaybackDiag", "stage=stream_resolver track=${track.id} outcome=$reason")
+            }
+            return null
+        }
         val verified = if (isSpotifyTrack && recordingResolver != null) {
-            if (track.matchFlagged || track.matchDismissed) return null
+            if (track.matchFlagged || track.matchDismissed) return unavailable("match_flagged_or_dismissed")
             if (track.matchPickedAt != null) {
-                track.youtubeId?.takeIf(YouTubeVideoId::isValid) ?: return null
+                track.youtubeId?.takeIf(YouTubeVideoId::isValid) ?: return unavailable("manual_binding_invalid")
             } else {
                 val matched = try {
                     withTimeoutOrNull(20_000L) {
@@ -112,22 +119,22 @@ class YouTubeStreamResolver @Inject constructor(
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    null
-                } ?: return null
+                    return unavailable("recording_lookup_exception")
+                } ?: return unavailable("recording_lookup_no_match_or_timeout")
                 // Never replace a historical or manually chosen binding silently.
-                if (track.youtubeId != null && track.youtubeId != matched.videoId) return null
+                if (track.youtubeId != null && track.youtubeId != matched.videoId) return unavailable("historical_binding_conflict")
                 if (track.id > 0 && track.youtubeId == null) {
-                    val dao = trackDao ?: return null
+                    val dao = trackDao ?: return unavailable("track_dao_missing")
                     val current = dao.getById(track.id)?.takeIf { it.spotifyUri == track.spotifyUri }
-                        ?: return null
-                    if (dao.persistVerifiedSpotifyTrack(current.copy(youtubeId = matched.videoId)) != track.id) return null
+                        ?: return unavailable("stored_catalog_identity_mismatch")
+                    if (dao.persistVerifiedSpotifyTrack(current.copy(youtubeId = matched.videoId)) != track.id) return unavailable("binding_persist_rejected")
                 }
                 matched.videoId
             }
         } else null
         val videoId = verified ?: track.youtubeId?.takeIf(YouTubeVideoId::isValid)
             ?: searchYouTubeForVideoId(track)
-            ?: return null
+            ?: return unavailable("no_video_id")
 
         val url = withTimeoutOrNull(YT_RESOLVE_TIMEOUT_MS) {
             // Playback resolution (allowYtDlp=true: tap / prefetch / 403-refresh)
@@ -161,7 +168,7 @@ class YouTubeStreamResolver @Inject constructor(
                     Log.d(TAG, "extraction failed for $videoId: ${t.message}")
                 }
                 .getOrNull()
-        } ?: return null
+        } ?: return unavailable("extraction_failed_or_timeout")
 
         val expiresAtMs = parseExpireMs(url) ?: (System.currentTimeMillis() + DEFAULT_TTL_MS)
 
