@@ -39,7 +39,30 @@ object RecordingEquivalence {
         .lowercase(Locale.ROOT).replace('’', '\'').replace('–', '-').replace('—', '-')
         .trim().replace(spaces, " ")
 
-    private fun titleKey(value: String) = key(value).replace(terminal, "").trim()
+    // Normalize only recognized edition delimiters. Keep the qualifier itself,
+    // including venue, year and remix names. "Ao vivo" must never become studio.
+    private val editionSuffix = Regex(
+        """\s*(?:-\s*([^\n]+)|\(([^()]*)\)|\[([^\[\]]*)\])$""",
+    )
+    private val editionWords = Regex(
+        """^(?:ao vivo|live|ac[uú]stic[oa]|acoustic|remaster(?:ed|izad[oa])?|remix|radio edit|single edit|album version|instrumental|clean|explicit|mono|stereo)(?:\b|$)""",
+    )
+
+    private fun editionKey(value: String): String {
+        val normalized = key(value)
+        val match = editionSuffix.find(normalized) ?: return normalized
+        val suffix = match.groupValues.drop(1).firstOrNull { it.isNotBlank() }?.trim()
+            ?: return normalized
+        if (!editionWords.containsMatchIn(suffix)) return normalized
+        val base = normalized.substring(0, match.range.first).trimEnd()
+        // A leading "Ao vivo" can be the album's actual name; never erase it.
+        if (base.isBlank()) return normalized
+        return "$base - $suffix"
+    }
+
+    private fun titleKey(value: String) = editionKey(value).replace(terminal, "").trim()
+
+    fun albumKey(value: String): String = editionKey(value)
 
     fun accepts(target: RecordingTarget, candidate: RecordingCandidate): Boolean {
         if (!YouTubeVideoId.isValid(candidate.videoId)) return false
@@ -55,7 +78,7 @@ object RecordingEquivalence {
         val album = target.album?.takeIf { it.isNotBlank() }
         return when (candidate.evidence) {
             RecordingEvidence.ALBUM_TRACK, RecordingEvidence.MUSIC_TRACK ->
-                album != null && candidate.album?.let(::key) == key(album)
+                album != null && candidate.album?.let(::albumKey) == albumKey(album)
             RecordingEvidence.WEB_TOPIC, RecordingEvidence.WEB_OFFICIAL_AUDIO ->
                 // The public WEB result has no reliable edition/album field.
                 // Never guess a specific named album edition from WEB alone.
