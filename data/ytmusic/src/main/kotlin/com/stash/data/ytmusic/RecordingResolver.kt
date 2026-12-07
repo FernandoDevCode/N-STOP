@@ -1,6 +1,7 @@
 package com.stash.data.ytmusic
 
 import android.content.Context
+import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.security.MessageDigest
 import org.json.JSONArray
@@ -28,7 +29,7 @@ class RecordingResolver @Inject constructor(
     private val mutex = Mutex()
     private data class Cached(val result: RecordingCandidate, val expires: Long)
     private val cache = LinkedHashMap<RecordingTarget, Cached>(32, .75f, true)
-    private val links = context.getSharedPreferences("sonora_verified_recordings_v1", Context.MODE_PRIVATE)
+    private val links = context.getSharedPreferences("sonora_verified_recordings_v2", Context.MODE_PRIVATE)
 
     suspend fun resolve(target: RecordingTarget): RecordingCandidate? {
         if (target.title.isBlank() || target.artist.isBlank() || target.album.isNullOrBlank() ||
@@ -100,16 +101,16 @@ class RecordingResolver @Inject constructor(
         val songs = music.searchCatalog(listOf(target.artist, target.title, album).joinToString(" "))
         val musicCandidates = songs.mapNotNull { it.candidate() }.toMutableList()
         val albumMatches = (albumResults as? AlbumSearch.Answered)?.albums.orEmpty().filter {
-            RecordingEquivalence.key(it.title) == RecordingEquivalence.key(album) &&
+            RecordingEquivalence.albumKey(it.title) == RecordingEquivalence.albumKey(album) &&
                 RecordingEquivalence.key(it.artist) == RecordingEquivalence.key(target.artist) &&
-                (target.year == null || target.year == it.year)
+                (target.year == null || it.year == null || target.year == it.year)
         }.distinctBy { it.id }
         // Do not guess between editions with the same visible name.
         if (albumMatches.size == 1) {
             val detail = music.getAlbum(albumMatches.single().id)
-            if (RecordingEquivalence.key(detail.title) == RecordingEquivalence.key(album) &&
+            if (RecordingEquivalence.albumKey(detail.title) == RecordingEquivalence.albumKey(album) &&
                 RecordingEquivalence.key(detail.artist) == RecordingEquivalence.key(target.artist) &&
-                (target.year == null || target.year == detail.year)) {
+                (target.year == null || detail.year == null || target.year == detail.year)) {
                 for (track in detail.tracks) {
                     val known = musicCandidates.firstOrNull { it.videoId == track.videoId }
                     musicCandidates += RecordingCandidate(track.videoId, track.title, track.artist, detail.title,
@@ -118,14 +119,21 @@ class RecordingResolver @Inject constructor(
             }
         }
         val compatible = musicCandidates.filter { RecordingEquivalence.accepts(target, it) }
+        Log.d("RecordingResolver", "stage=album_and_music albums=${albumMatches.size} candidates=${musicCandidates.size} compatible=${compatible.size}")
         if (compatible.isNotEmpty()) return RecordingEquivalence.select(target, compatible)
         // A failed album lookup is not evidence of catalog absence.
-        if (albumResults is AlbumSearch.Failed) return null
+        if (albumResults is AlbumSearch.Failed) {
+            Log.d("RecordingResolver", "stage=album_lookup_failed")
+            return null
+        }
         val query = listOf(target.artist, target.title).joinToString(" ")
         val plainSongs = music.searchCatalog(query).mapNotNull { it.candidate() }
         val plainCompatible = plainSongs.filter { RecordingEquivalence.accepts(target, it) }
+        Log.d("RecordingResolver", "stage=plain_music candidates=${plainSongs.size} compatible=${plainCompatible.size}")
         if (plainCompatible.isNotEmpty()) return RecordingEquivalence.select(target, plainCompatible)
         val webResults = web.search(query + " official audio").videos
-        return RecordingEquivalence.select(target, webResults.mapNotNull { RecordingEquivalence.webCandidate(target, it) })
+        val webCandidates = webResults.mapNotNull { RecordingEquivalence.webCandidate(target, it) }
+        Log.d("RecordingResolver", "stage=web candidates=${webCandidates.size} compatible=${webCandidates.count { RecordingEquivalence.accepts(target, it) }}")
+        return RecordingEquivalence.select(target, webCandidates)
     }
 }
