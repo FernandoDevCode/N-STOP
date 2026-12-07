@@ -68,14 +68,16 @@ object RecordingEquivalence {
     internal data class Assessment(val score: Int, val reason: String)
     private const val AUTO_THRESHOLD = 84
     private const val MIN_MARGIN = 5
-    private val marks = Regex("\\p{M}+")
-    private fun folded(value: String): String = Normalizer.normalize(key(value), Normalizer.Form.NFD)
-        .replace(marks, "")
+    private val marks = Regex("(?<=\\p{IsLatin})\\p{M}+")
+    // Latin accent variation only; do not erase kana voicing or other scripts.
+    private fun folded(value: String): String = Normalizer.normalize(
+        Normalizer.normalize(key(value), Normalizer.Form.NFD).replace(marks, ""), Normalizer.Form.NFC,
+    )
     private fun foldedTitle(value: String): String = folded(titleKey(value))
         .replace(Regex("""\s*-\s*(?:ao vivo|live)$"""), " - live")
         .replace(Regex("""\s*-\s*(?:acustico|acustica|acoustic)$"""), " - acoustic")
-    private fun foldedAlbum(value: String): String = folded(albumKey(value))
-    private fun artistKey(value: String): String = folded(value)
+    internal fun foldedAlbum(value: String): String = folded(albumKey(value))
+    internal fun artistKey(value: String): String = folded(value)
         .replace(Regex("""\s*(?:,|;|&|\bfeat\.?\s+|\bft\.?\s+)\s*"""), " / ")
         .replace(spaces, " ").trim()
     private val recordingVersion = Regex("""\b(?:live|ao vivo|acustic[oa]|acoustic|remaster(?:ed|izado|izada)?|remix|edit|instrumental|karaoke|cover|sped up|slowed|nightcore|demo|re-recorded|rerecorded|mono|stereo|clean|explicit|version|versao|session|sessions)\b""")
