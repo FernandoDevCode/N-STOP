@@ -33,7 +33,6 @@ object RecordingEquivalence {
     private val terminal = Regex("[!?！？]+$")
     private val presentation = Regex("\\s*[\\[(](?:official audio|audio oficial|audio)[\\])]\\s*$", RegexOption.IGNORE_CASE)
     private val cleanLabel = Regex("(?:\\(|\\[|\\s-\\s)(clean|explicit|radio edit)(?:\\)|\\]|$)", RegexOption.IGNORE_CASE)
-    private val editionAlbum = Regex("\\b(remaster(?:ed)?|deluxe|anniversary|expanded|live|mono|stereo|edition|version|ao vivo)\\b", RegexOption.IGNORE_CASE)
 
     fun key(value: String): String = Normalizer.normalize(value, Normalizer.Form.NFKC)
         .lowercase(Locale.ROOT).replace('’', '\'').replace('–', '-').replace('—', '-')
@@ -64,34 +63,101 @@ object RecordingEquivalence {
 
     fun albumKey(value: String): String = editionKey(value)
 
-    fun accepts(target: RecordingTarget, candidate: RecordingCandidate): Boolean {
-        if (!YouTubeVideoId.isValid(candidate.videoId)) return false
-        if (target.title.isBlank() || target.artist.isBlank()) return false
-        val originalDuration = target.durationMs ?: return false
-        val actualDuration = candidate.durationMs ?: return false
-        if (originalDuration <= 0 || actualDuration <= 0 || abs(originalDuration - actualDuration) > 3_000) return false
-        if (titleKey(target.title) != titleKey(candidate.title) || key(target.artist) != key(candidate.artist)) return false
-        if (target.explicit != null && candidate.explicit != null && target.explicit != candidate.explicit) return false
-        if (target.explicit == true && candidate.explicit != true) return false
+    // A score is a decision heuristic, not a calibrated probability.
+    internal data class Assessment(val score: Int, val reason: String)
+    private const val AUTO_THRESHOLD = 84
+    private const val MIN_MARGIN = 5
+    private val marks = Regex("\\p{M}+")
+    private fun folded(value: String): String = Normalizer.normalize(key(value), Normalizer.Form.NFD)
+        .replace(marks, "")
+    private fun foldedTitle(value: String): String = folded(titleKey(value))
+        .replace(Regex("""\s*-\s*(?:ao vivo|live)$"""), " - live")
+        .replace(Regex("""\s*-\s*(?:acustico|acustica|acoustic)$"""), " - acoustic")
+    private fun foldedAlbum(value: String): String = folded(albumKey(value))
+    private fun artistKey(value: String): String = folded(value)
+        .replace(Regex("""\s*(?:,|;|&|\bfeat\.?\s+|\bft\.?\s+)\s*"""), " / ")
+        .replace(spaces, " ").trim()
+    private val recordingVersion = Regex("""\b(?:live|ao vivo|acustic[oa]|acoustic|remaster(?:ed|izado|izada)?|remix|edit|instrumental|karaoke|cover|sped up|slowed|nightcore|demo|re-recorded|rerecorded|mono|stereo|clean|explicit|version|versao|session|sessions)\b""")
+    private val riskyRelease = Regex("""\b(?:live|ao vivo|acustic[oa]|acoustic|remaster(?:ed|izado|izada)?|remix|edit|instrumental|karaoke|cover|demo|re-recorded|rerecorded|mono|stereo|session|sessions|deluxe|anniversary|expanded|edition|version|versao)\b""")
+
+    internal fun assess(target: RecordingTarget, candidate: RecordingCandidate): Assessment {
+        fun reject(reason: String) = Assessment(0, reason)
+        if (!YouTubeVideoId.isValid(candidate.videoId)) return reject("invalid_id")
+        if (target.title.isBlank() || target.artist.isBlank()) return reject("missing_identity")
+        val originalDuration = target.durationMs ?: return reject("missing_duration")
+        val actualDuration = candidate.durationMs ?: return reject("missing_duration")
+        if (originalDuration <= 0 || actualDuration <= 0) return reject("missing_duration")
+        val difference = abs(originalDuration - actualDuration)
+        // Exact title (after conservative orthographic normalization), full credits
+        // and version are still required. No fuzzy words or popularity compensation.
+        if (foldedTitle(target.title) != foldedTitle(candidate.title)) return reject("title_or_version")
+        if (artistKey(target.artist) != artistKey(candidate.artist)) return reject("artist")
+        if (target.explicit != null && candidate.explicit != null && target.explicit != candidate.explicit)
+            return reject("explicit_conflict")
         val label = cleanLabel.find(candidate.title)?.groupValues?.get(1)?.lowercase(Locale.ROOT)
-        if (label == "clean" && target.explicit == true || label == "explicit" && target.explicit == false) return false
-        val album = target.album?.takeIf { it.isNotBlank() }
-        return when (candidate.evidence) {
-            RecordingEvidence.ALBUM_TRACK, RecordingEvidence.MUSIC_TRACK ->
-                album != null && candidate.album?.let(::albumKey) == albumKey(album)
-            RecordingEvidence.WEB_TOPIC, RecordingEvidence.WEB_OFFICIAL_AUDIO ->
-                // The public WEB result has no reliable edition/album field.
-                // Never guess a specific named album edition from WEB alone.
-                album != null && !editionAlbum.containsMatchIn(album)
+        if (label == "clean" && target.explicit == true || label == "explicit" && target.explicit == false)
+            return reject("explicit_conflict")
+
+        val album = target.album?.takeIf { it.isNotBlank() }?.let(::foldedAlbum)
+        val otherAlbum = candidate.album?.takeIf { it.isNotBlank() }?.let(::foldedAlbum)
+        val sameAlbum = album != null && album == otherAlbum
+        val sensitive = recordingVersion.containsMatchIn(foldedTitle(target.title)) ||
+            listOfNotNull(album, otherAlbum).any { riskyRelease.containsMatchIn(it) }
+        val musical = candidate.evidence == RecordingEvidence.ALBUM_TRACK ||
+            candidate.evidence == RecordingEvidence.MUSIC_TRACK
+        // Different live albums, remasters, editions or sessions cannot be
+        // inferred identical from a similar duration. Keep the album evidence.
+        if (sensitive && !sameAlbum) return reject("edition_album")
+        // WEB metadata alone has no verified album identity or parental badge.
+        if (!musical && (target.explicit == true && candidate.explicit != true))
+            return reject("web_explicit_unknown")
+        if (target.explicit == true && candidate.explicit == null && !sameAlbum)
+            return reject("explicit_unknown")
+
+        val tight = difference <= 3_000L
+        // Allow a short release-dependent variation only with matching album,
+        // official YTM evidence, and unqualified recordings. Never for WEB/live.
+        val adaptive = (originalDuration / 50).coerceIn(3_000L, 6_000L)
+        if (!tight && !(sameAlbum && musical && !sensitive && difference <= adaptive))
+            return reject("duration")
+        // Cross-release matches are allowed only on YTM Art Tracks with very
+        // close duration and no contradictory edition or explicit evidence.
+        if (musical && !sameAlbum && (difference > 1_500L || target.explicit == true && candidate.explicit != true))
+            return reject("weak_cross_release")
+        if (!musical && difference > 3_000L) return reject("weak_web_duration")
+
+        val source = when (candidate.evidence) {
+            RecordingEvidence.ALBUM_TRACK -> 14
+            RecordingEvidence.MUSIC_TRACK -> 10
+            RecordingEvidence.WEB_TOPIC -> 9
+            RecordingEvidence.WEB_OFFICIAL_AUDIO -> 7
         }
+        val duration = when {
+            difference <= 1_500L -> 20
+            tight -> 16
+            else -> 12
+        }
+        val albumEvidence = if (sameAlbum) 12 else if (musical) 4 else 3
+        val advisory = if (target.explicit != null && target.explicit == candidate.explicit) 2 else 0
+        return Assessment(54 + source + duration + albumEvidence + advisory,
+            if (sameAlbum) "same_release" else if (musical) "cross_release" else "web_audio")
     }
 
-    /** Prefer stronger evidence, but never pick by popularity or arbitrarily break ambiguity. */
+    fun accepts(target: RecordingTarget, candidate: RecordingCandidate): Boolean =
+        assess(target, candidate).score >= AUTO_THRESHOLD
+
+    /** Require a lead over competing identities, not a lead in view counts. */
     fun select(target: RecordingTarget, candidates: List<RecordingCandidate>): RecordingCandidate? {
-        val compatible = candidates.filter { accepts(target, it) }
-            .sortedBy { it.evidence.ordinal }.distinctBy { it.videoId }
-        val strongest = compatible.firstOrNull()?.evidence ?: return null
-        return compatible.filter { it.evidence == strongest }.singleOrNull()
+        val ranked = candidates.map { it to assess(target, it).score }
+            .filter { it.second >= AUTO_THRESHOLD }
+            .sortedByDescending { it.second }.distinctBy { it.first.videoId }
+        val best = ranked.firstOrNull() ?: return null
+        val runnerUp = ranked.getOrNull(1)
+        // A verified album track has stronger provenance than a search hit.
+        if (runnerUp != null && best.second - runnerUp.second < MIN_MARGIN &&
+            !(best.first.evidence == RecordingEvidence.ALBUM_TRACK &&
+              runnerUp.first.evidence != RecordingEvidence.ALBUM_TRACK)) return null
+        return best.first
     }
 
     /** Convert only clear audio-labelled uploads or Topic tracks; no generic videos. */
