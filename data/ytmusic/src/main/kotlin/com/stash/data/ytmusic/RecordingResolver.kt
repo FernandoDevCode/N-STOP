@@ -138,13 +138,13 @@ class RecordingResolver @Inject constructor(
         if (album != null) {
             val releaseSearch = attempt("album_search") { music.searchAlbums(album, target.artist) }
             val matchingAlbums = (releaseSearch as? AlbumSearch.Answered)?.albums.orEmpty().filter {
-                RecordingEquivalence.albumKey(it.title) == RecordingEquivalence.albumKey(album) &&
-                    RecordingEquivalence.key(it.artist) == RecordingEquivalence.key(target.artist)
+                RecordingEquivalence.foldedAlbum(it.title) == RecordingEquivalence.foldedAlbum(album) &&
+                    RecordingEquivalence.artistKey(it.artist) == RecordingEquivalence.artistKey(target.artist)
             }.distinctBy { it.id }.sortedByDescending { target.year != null && it.year == target.year }.take(2)
             for (release in matchingAlbums) {
                 val detail = attempt("album_detail") { music.getAlbum(release.id) } ?: continue
-                if (RecordingEquivalence.albumKey(detail.title) != RecordingEquivalence.albumKey(album) ||
-                    RecordingEquivalence.key(detail.artist) != RecordingEquivalence.key(target.artist)) continue
+                if (RecordingEquivalence.foldedAlbum(detail.title) != RecordingEquivalence.foldedAlbum(album) ||
+                    RecordingEquivalence.artistKey(detail.artist) != RecordingEquivalence.artistKey(target.artist)) continue
                 for (track in detail.tracks) {
                     val known = candidates.firstOrNull { it.videoId == track.videoId }
                     candidates += RecordingCandidate(track.videoId, track.title, track.artist, detail.title,
