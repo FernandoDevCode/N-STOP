@@ -104,7 +104,7 @@ class SearchViewModel @Inject constructor(
             val spotifyId = result.identity.catalogId.takeIf { result.identity.source == CatalogSource.SPOTIFY }
             val videoId = if (spotifyId != null) {
                 val target = RecordingTarget(result.title, result.subtitle.orEmpty(), result.release?.title,
-                    result.durationMs, result.isExplicit.takeIf { result.explicitKnown }, result.release?.year, result.identity.catalogUri)
+                    result.durationMs, result.isExplicit.takeIf { result.explicitKnown }, result.release?.year, "spotify:track:$spotifyId")
                 recordingResolver?.resolve(target)?.videoId
             } else result.exactPlaybackVideoId()
             currentCoroutineContext().ensureActive()
@@ -123,6 +123,7 @@ class SearchViewModel @Inject constructor(
                     album = result.release?.title,
                     spotifyId = spotifyId,
                     explicit = result.isExplicit.takeIf { spotifyId != null && result.explicitKnown },
+                    spotifyReleaseYear = result.release?.year.takeIf { spotifyId != null },
                 ),
             )
             Log.d("SonoraPerf", "search_play_routing_ms=${android.os.SystemClock.elapsedRealtime() - startedMs}")
@@ -141,7 +142,8 @@ class SearchViewModel @Inject constructor(
     private fun runResultAction(result: UniversalSearchResult, failureMessage: Int, action: suspend () -> Unit) {
         val pending = pendingPlayback.value
         if (pending?.stableKey == result.stableKey ||
-            (result.audioIdentity != null && pending?.audioIdentity == result.audioIdentity)
+            (result.identity.source != CatalogSource.SPOTIFY && pending?.identity?.source != CatalogSource.SPOTIFY &&
+                result.audioIdentity != null && pending?.audioIdentity == result.audioIdentity)
         ) return
         playbackJob?.cancel()
         pendingPlayback.value = result

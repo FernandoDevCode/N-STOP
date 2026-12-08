@@ -5,6 +5,7 @@ import com.stash.core.data.db.entity.TrackEntity
 import com.stash.core.data.prefs.StreamingPreference
 import com.stash.core.media.diagnostics.PlaybackDiagnosticsLog
 import com.stash.data.download.lossless.LosslessSourcePreferences
+import com.stash.data.ytmusic.RecordingTarget
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -178,6 +179,10 @@ class StreamSourceRegistry internal constructor(
      */
     suspend fun resolveYouTubeRefresh(track: TrackEntity): StreamUrl? =
         youtube.resolve(track, allowYtDlp = true)
+
+    /** Revalidate the exact persisted Spotify binding against the selected catalog edition. */
+    suspend fun resolveVerifiedSpotifySearch(track: TrackEntity, target: RecordingTarget): StreamUrl? =
+        youtube.resolve(track, allowYtDlp = true, selectedTarget = target)
 
     /**
      * Shared scope for in-flight resolves. Mirrors

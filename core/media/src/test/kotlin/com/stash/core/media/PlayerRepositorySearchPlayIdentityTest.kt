@@ -18,6 +18,7 @@ import com.stash.core.media.streaming.StreamUrl
 import com.stash.core.media.streaming.StreamUrlCache
 import com.stash.core.media.streaming.StreamingMediaSourceFactory
 import com.stash.core.model.TrackItem
+import com.stash.data.ytmusic.RecordingTarget
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -224,6 +225,76 @@ class PlayerRepositorySearchPlayIdentityTest {
         assertThat(ShadowLog.getLogsForTag("SpotifyPlaybackDiag").map { it.msg })
             .contains("stage=search_routing outcome=verified_binding_rejected")
         coVerify(exactly = 0) { streamResolver.resolveYouTubeRefresh(any()) }
+        verify(exactly = 0) { controller.setMediaItem(any<MediaItem>()) }
+    }
+
+    @Test
+    fun `Spotify search revalidates current catalog metadata instead of stale library metadata`() = runTest {
+        val selected = item("ABCDEFGHIJK", "Current title").copy(
+            spotifyId = "A".repeat(22), album = "Current album", explicit = false,
+            durationSeconds = 120.123, spotifyReleaseYear = "2026",
+        )
+        val uri = "spotify:track:${selected.spotifyId}"
+        val stored = TrackEntity(id = 300L, title = "Stale title", artist = selected.artist,
+            album = "Stale album", durationMs = 120_000L, spotifyUri = uri, youtubeId = selected.videoId)
+        every { connectivity.isConnected() } returns true
+        every { connectivity.isCellular() } returns false
+        coEvery { musicRepository.ensureVerifiedSpotifyTrack(any()) } returns stored.id
+        coEvery { trackDao.getById(stored.id) } returns stored
+        val target = RecordingTarget(selected.title, selected.artist, selected.album,
+            120_123L, false, "2026", uri)
+        coEvery { streamResolver.resolveVerifiedSpotifySearch(stored, target) } returns stream(selected.videoId)
+
+        val queued = slot<MediaItem>()
+        every { controller.setMediaItem(capture(queued)) } just Runs
+        assertThat(repo.playExactSearchResult(selected)).isInstanceOf(StreamRoutingResult.Item::class.java)
+        coVerify(exactly = 1) { streamResolver.resolveVerifiedSpotifySearch(stored, target) }
+        coVerify(exactly = 0) { streamResolver.resolveYouTubeRefresh(any()) }
+        assertThat(queued.captured.mediaMetadata.extras?.getString(EXTRA_TRACK_YOUTUBE_ID)).isEqualTo(selected.videoId)
+        assertThat(queued.captured.mediaMetadata.title.toString()).isEqualTo(selected.title)
+    }
+
+    @Test
+    fun `Spotify identity and protection are checked again after resolving the stream`() = runTest {
+        val selected = item("ABCDEFGHIJK").copy(spotifyId = "A".repeat(22))
+        val uri = "spotify:track:${selected.spotifyId}"
+        val persisted = TrackEntity(id = 301L, title = selected.title, artist = selected.artist,
+            spotifyUri = uri, youtubeId = selected.videoId)
+        every { connectivity.isConnected() } returns true
+        every { connectivity.isCellular() } returns false
+        coEvery { musicRepository.ensureVerifiedSpotifyTrack(any()) } returns persisted.id
+        coEvery { streamResolver.resolveVerifiedSpotifySearch(any(), any()) } returns stream(selected.videoId)
+        for (changed in listOf(persisted.copy(spotifyUri = "spotify:track:" + "B".repeat(22)),
+                persisted.copy(matchFlagged = true), persisted.copy(matchDismissed = true))) {
+            coEvery { trackDao.getById(persisted.id) } returnsMany listOf(persisted, changed)
+            assertThat(repo.playExactSearchResult(selected)).isEqualTo(StreamRoutingResult.NotAvailable)
+        }
+        verify(exactly = 0) { controller.setMediaItem(any<MediaItem>()) }
+    }
+
+    @Test
+    fun `different Spotify identities with the same video are not deduped as the same tap`() = runTest {
+        val original = item("ABCDEFGHIJK").copy(spotifyId = "A".repeat(22))
+        val latest = original.copy(spotifyId = "B".repeat(22))
+        val stored = TrackEntity(id = 302L, title = original.title, artist = original.artist,
+            spotifyUri = "spotify:track:${original.spotifyId}", youtubeId = original.videoId)
+        every { connectivity.isConnected() } returns true
+        every { connectivity.isCellular() } returns false
+        coEvery { musicRepository.ensureVerifiedSpotifyTrack(match { it.spotifyUri == stored.spotifyUri }) } returns stored.id
+        coEvery { musicRepository.ensureVerifiedSpotifyTrack(match { it.spotifyUri == "spotify:track:${latest.spotifyId}" }) } returns null
+        coEvery { trackDao.getById(stored.id) } returns stored
+        val resolving = CompletableDeferred<Unit>()
+        val firstStream = CompletableDeferred<StreamUrl>()
+        coEvery { streamResolver.resolveVerifiedSpotifySearch(stored, any()) } coAnswers {
+            resolving.complete(Unit)
+            firstStream.await()
+        }
+        val pending = async { repo.playExactSearchResult(original) }
+        resolving.await()
+        assertThat(repo.playExactSearchResult(original)).isEqualTo(StreamRoutingResult.Deduped)
+        assertThat(repo.playExactSearchResult(latest)).isEqualTo(StreamRoutingResult.NotAvailable)
+        firstStream.complete(stream(original.videoId))
+        assertThat(pending.await()).isEqualTo(StreamRoutingResult.Deduped)
         verify(exactly = 0) { controller.setMediaItem(any<MediaItem>()) }
     }
 

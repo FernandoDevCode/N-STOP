@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.security.MessageDigest
-import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,17 +29,25 @@ class RecordingResolver @Inject constructor(
 ) {
     private val web = YouTubeWebSearchClient(http)
     private val mutex = Mutex()
+    private val lookupGate = RecordingLookupGate()
     private data class Cached(val result: RecordingCandidate, val expires: Long)
     private val cache = LinkedHashMap<RecordingTarget, Cached>(32, .75f, true)
     private val links = context.getSharedPreferences("sonora_verified_recordings_v3", Context.MODE_PRIVATE)
 
-    suspend fun resolve(target: RecordingTarget): RecordingCandidate? {
+    suspend fun resolve(target: RecordingTarget): RecordingCandidate? = withContext(Dispatchers.Default) {
+        // Album response parsing and matching must not run on the UI caller.
+        // Serialize only equal targets; cancellation releases the gate and
+        // failed lookups remain retryable rather than becoming negative cache entries.
+        lookupGate.withTarget(target) { resolveCachedOrLookup(target) }
+    }
+
+    private suspend fun resolveCachedOrLookup(target: RecordingTarget): RecordingCandidate? {
         if (target.title.isBlank() || target.artist.isBlank() ||
             (target.durationMs ?: 0) <= 0) {
             Log.d("SpotifyPlaybackDiag", "stage=recording_lookup outcome=missing_target_metadata")
             return null
         }
-        val cacheKey = persistentKey(target)
+        val cacheKey = recordingCacheKey(target)
         val cached = withContext(Dispatchers.IO) {
             mutex.withLock {
                 cache[target]?.takeIf { it.expires > System.currentTimeMillis() }?.result
@@ -64,14 +71,6 @@ class RecordingResolver @Inject constructor(
             }
         }
         return match
-    }
-
-    private fun persistentKey(target: RecordingTarget): String? {
-        val uri = target.spotifyUri?.takeIf { it.matches(Regex("spotify:track:[A-Za-z0-9]{22}")) } ?: return null
-        val values = JSONArray(listOf(uri, target.title, target.artist, target.album, target.durationMs,
-            target.explicit)).toString()
-        return MessageDigest.getInstance("SHA-256").digest(values.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
     private fun readLink(key: String, target: RecordingTarget): RecordingCandidate? = runCatching {
@@ -172,5 +171,37 @@ class RecordingResolver @Inject constructor(
         val webResults = attempt("web") { web.search("$query official audio").videos }
         candidates += webResults.orEmpty().mapNotNull { RecordingEquivalence.webCandidate(target, it) }
         return winner("combined")
+    }
+}
+
+/** The lookup identity includes all evidence inputs, including an optional edition year. */
+internal fun recordingCacheKey(target: RecordingTarget): String? {
+    val uri = target.spotifyUri?.takeIf { it.matches(Regex("spotify:track:[A-Za-z0-9]{22}")) } ?: return null
+    // Length-prefix fields to distinguish null, empty and embedded delimiters.
+    // The v4 prefix makes old year-blind cache entries ineligible without deleting user data.
+    val values = listOf(uri, target.title, target.artist, target.album,
+        target.durationMs?.toString(), target.explicit?.toString(), target.year)
+        .joinToString(separator = "") { field -> field?.let { "${it.length}:$it" } ?: "-1:" }
+    return MessageDigest.getInstance("SHA-256").digest(("v4:$values").toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+}
+
+/** No detached jobs: join equal requests, let unrelated targets proceed, clean up on cancellation. */
+internal class RecordingLookupGate {
+    private class Slot(val mutex: Mutex = Mutex(), var users: Int = 0)
+    private val pending = mutableMapOf<RecordingTarget, Slot>()
+
+    suspend fun <T> withTarget(target: RecordingTarget, block: suspend () -> T): T {
+        val slot = synchronized(pending) {
+            pending.getOrPut(target) { Slot() }.also { it.users++ }
+        }
+        try {
+            return slot.mutex.withLock { block() }
+        } finally {
+            synchronized(pending) {
+                slot.users--
+                if (slot.users == 0) pending.remove(target)
+            }
+        }
     }
 }
