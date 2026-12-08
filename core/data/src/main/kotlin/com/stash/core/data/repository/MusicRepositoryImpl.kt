@@ -846,6 +846,7 @@ class MusicRepositoryImpl @Inject constructor(
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(network)
                 .setRequiresBatteryNotLow(true)
+                .setRequiresStorageNotLow(true)
                 .build()
             DiscoveryDownloadWorker.enqueueOneTime(context, constraints, policy).await()
         }

@@ -1,5 +1,7 @@
 package com.stash.feature.search.engine
 
+import com.stash.core.data.db.dao.LikedSearchMetadata
+import com.stash.feature.search.contract.CatalogSource
 import com.stash.feature.search.contract.SearchResultType
 import com.stash.feature.search.contract.UniversalSearchResult
 import java.text.Normalizer
@@ -126,4 +128,73 @@ private fun SearchText.matchesBoth(
     if (requireCompleteSecond && remaining != second.words.size) return false
     return words.subList(split, words.lastIndex) == second.words.take(remaining - 1) &&
         second.words[remaining - 1].startsWith(words.last())
+}
+
+/** One immutable local snapshot per Search session. Never changes the provider request. */
+class LikedSearchAffinity private constructor(
+    private val artists: Map<String, Int>,
+    private val releases: Set<Pair<String, String>>,
+    private val recordings: Set<Triple<String, String, String>>,
+) {
+    internal fun score(result: UniversalSearchResult): Int {
+        val credits = if (result.type == SearchResultType.ARTIST) listOf(result.title)
+            else listOfNotNull(result.subtitle) + result.artistNames
+        val keys = credits.map(::searchTextKey).filter { it.isNotBlank() }.distinct()
+        val album = (if (result.type == SearchResultType.ALBUM) result.title else result.release?.title)
+            ?.let(::searchTextKey).orEmpty()
+        val title = searchTextKey(result.title)
+        return keys.maxOfOrNull { artist ->
+            (artists[artist] ?: 0).coerceAtMost(4) +
+                (if (album.isNotBlank() && (artist to album) in releases) 5 else 0) +
+                (if (result.type == SearchResultType.TRACK && album.isNotBlank() &&
+                    Triple(artist, album, title) in recordings) 8 else 0)
+        } ?: 0
+    }
+
+    companion object {
+        private val EMPTY = LikedSearchAffinity(emptyMap(), emptySet(), emptySet())
+        fun empty(): LikedSearchAffinity = EMPTY
+
+        internal fun from(rows: List<LikedSearchMetadata>): LikedSearchAffinity {
+            val unique = rows.map {
+                Triple(searchTextKey(it.artist), it.album?.let(::searchTextKey).orEmpty(), searchTextKey(it.title))
+            }.filter { it.first.isNotBlank() && it.third.isNotBlank() }.distinct()
+            return LikedSearchAffinity(
+                unique.groupingBy { it.first }.eachCount(),
+                unique.filter { it.second.isNotBlank() }.mapTo(hashSetOf()) { it.first to it.second },
+                unique.toSet(),
+            )
+        }
+    }
+}
+
+/**
+ * Refine only the Spotify Top category previews. The provider's featured
+ * result, mixed-type Top order and complete category order are unchanged.
+ * Reorder adjacent hits within the SAME positive relevance band; never
+ * promote a weak match across a more relevant result.
+ */
+internal fun personalizedTopPreviewKeys(
+    query: String,
+    results: List<UniversalSearchResult>,
+    affinity: LikedSearchAffinity,
+): List<String> {
+    if (query.isBlank()) return emptyList()
+    val music = results.filter { it.identity.source == CatalogSource.SPOTIFY && it.inCategory }
+    val scores = rankMusicSearch(query, music).associate { it.stableKey to it.rankingScore }
+    return music.groupBy { it.type }.values.flatMap { group ->
+        val ordered = group.sortedBy { it.providerRank }
+        buildList {
+            var first = 0
+            while (first < ordered.size) {
+                val evidence = scores.getValue(ordered[first].stableKey)
+                var end = first + 1
+                while (end < ordered.size && scores.getValue(ordered[end].stableKey) == evidence) end++
+                val band = ordered.subList(first, end)
+                val ranked = if (evidence > 0.0) band.sortedByDescending(affinity::score) else band
+                addAll(ranked.map { it.stableKey })
+                first = end
+            }
+        }
+    }
 }

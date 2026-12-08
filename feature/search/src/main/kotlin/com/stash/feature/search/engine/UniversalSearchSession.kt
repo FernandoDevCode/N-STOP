@@ -6,6 +6,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import com.stash.feature.search.spotify.SpotifyWebCatalog
 import android.os.SystemClock
 import androidx.annotation.MainThread
+import com.stash.core.data.db.dao.TrackDao
 import com.stash.data.ytmusic.SearchUnavailableException
 import com.stash.data.ytmusic.YTMusicApiClient
 import com.stash.data.ytmusic.YouTubeWebHttpException
@@ -28,6 +29,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -47,6 +49,7 @@ class UniversalSearchSessionFactory @Inject internal constructor(
     private val preferences: SearchSourcePreferences,
     private val history: UniversalSearchHistory,
     @ApplicationContext private val context: Context,
+    private val trackDao: TrackDao,
 ) {
     private val youtube = YouTubeWebSearchClient(http)
     private val providers: Map<CatalogSource, CatalogSearch> = mapOf(
@@ -68,12 +71,27 @@ class UniversalSearchSessionFactory @Inject internal constructor(
     ): UniversalSearchSession {
         val catalog = SpotifyWebCatalog(context)
         scope.coroutineContext[Job]?.invokeOnCompletion { catalog.close() }
-        return UniversalSearchSession(
+        val session = UniversalSearchSession(
             scope, providers + (CatalogSource.SPOTIFY to { query: String -> catalog.search(query) }),
             preferences.read().copy(spotifyPrimary = true), preferences::save, history,
             onNavigate, onOpenRecent, play = onPlay, webTimeoutMs = 30_000,
             timeoutMs = 45_000, releaseCatalog = catalog::close, catalogVisibility = catalog::setVisible,
         )
+        // A local snapshot is optional evidence: never delay the first provider request
+        // or recompute the whole library on every keystroke/download status change.
+        scope.launch {
+            try {
+                val affinity = withContext(Dispatchers.Default) {
+                    LikedSearchAffinity.from(trackDao.getLikedSearchMetadata())
+                }
+                session.updateLikedAffinity(affinity)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                Log.w("UniversalSearch", "Could not read local liked metadata", error)
+            }
+        }
+        return session
     }
 }
 
@@ -103,6 +121,14 @@ class UniversalSearchSession internal constructor(
         UniversalSearchEngine.aggregate("", initialSelection.normalizedVisibleFilters(), emptyMap()),
     )
     val state = mutableState.asStateFlow()
+
+    private var likedAffinity = LikedSearchAffinity.empty()
+
+    internal fun updateLikedAffinity(affinity: LikedSearchAffinity) {
+        likedAffinity = affinity
+        val current = state.value
+        if (current.query.isNotBlank()) publish(current.query, current.selection, current.sourceStates)
+    }
 
     private var queryEnteredAtMs = 0L
     private var firstResultsMeasured = false
@@ -311,7 +337,10 @@ class UniversalSearchSession internal constructor(
         sourceStates: Map<CatalogSource, SourceSearchState>,
     ) {
         val current = state.value
-        val aggregated = UniversalSearchEngine.aggregate(query, selection, sourceStates, current.recentSearches)
+        val base = UniversalSearchEngine.aggregate(query, selection, sourceStates, current.recentSearches)
+        val aggregated = if (selection.spotifyPrimary) base.copy(
+            personalizedPreviewKeys = personalizedTopPreviewKeys(query, base.orderedResults, likedAffinity),
+        ) else base
         mutableState.value = if (query == current.query && current.artworkOverrides.isNotEmpty()) {
             val visibleKeys = aggregated.orderedResults.mapTo(hashSetOf()) { it.stableKey }
             aggregated.copy(artworkOverrides = current.artworkOverrides.filterKeys { it in visibleKeys })

@@ -101,7 +101,7 @@ class RecordingResolver @Inject constructor(
     }
 
     private fun YTMusicCatalogItem.candidate(): RecordingCandidate? {
-        if (kind != YTMusicCatalogItem.Kind.TRACK) return null
+        if (kind != YTMusicCatalogItem.Kind.TRACK || !verifiedAudio) return null
         val artist = subtitle?.takeIf { it.isNotBlank() } ?: return null
         return RecordingCandidate(id, title, artist, releaseTitle, durationMs,
             isExplicit, RecordingEvidence.MUSIC_TRACK, releaseYear)
@@ -154,6 +154,7 @@ class RecordingResolver @Inject constructor(
                 if (RecordingEquivalence.foldedAlbum(detail.title) != RecordingEquivalence.foldedAlbum(album) ||
                     RecordingEquivalence.artistKey(detail.artist) != RecordingEquivalence.artistKey(target.artist)) continue
                 for (track in detail.tracks) {
+                    if (track.videoId !in detail.verifiedAudioTrackIds) continue
                     val known = candidates.firstOrNull { it.videoId == track.videoId }
                     candidates += RecordingCandidate(track.videoId, track.title, track.artist, detail.title,
                         (track.durationSeconds * 1000).toLong(), known?.explicit, RecordingEvidence.ALBUM_TRACK, detail.year)
@@ -178,11 +179,11 @@ class RecordingResolver @Inject constructor(
 internal fun recordingCacheKey(target: RecordingTarget): String? {
     val uri = target.spotifyUri?.takeIf { it.matches(Regex("spotify:track:[A-Za-z0-9]{22}")) } ?: return null
     // Length-prefix fields to distinguish null, empty and embedded delimiters.
-    // The v4 prefix makes old year-blind cache entries ineligible without deleting user data.
+    // v5 requires positive Art Track provenance; earlier cached display labels are insufficient.
     val values = listOf(uri, target.title, target.artist, target.album,
         target.durationMs?.toString(), target.explicit?.toString(), target.year)
         .joinToString(separator = "") { field -> field?.let { "${it.length}:$it" } ?: "-1:" }
-    return MessageDigest.getInstance("SHA-256").digest(("v4:$values").toByteArray(Charsets.UTF_8))
+    return MessageDigest.getInstance("SHA-256").digest(("v5:$values").toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }
 

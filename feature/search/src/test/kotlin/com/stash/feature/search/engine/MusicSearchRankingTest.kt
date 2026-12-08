@@ -1,5 +1,6 @@
 package com.stash.feature.search.engine
 
+import com.stash.core.data.db.dao.LikedSearchMetadata
 import com.stash.feature.search.contract.CatalogIdentity
 import com.stash.feature.search.contract.CatalogSource
 import com.stash.feature.search.contract.SearchReleaseMetadata
@@ -128,6 +129,30 @@ class MusicSearchRankingTest {
         val expected = listOf("a", "b", "alt", "provider")
         assertEquals(expected, ordered("dreams", listOf(b, unexpected, alternative, a)).ids())
         assertEquals(expected, ordered(" DREAMS ", listOf(a, alternative, b, unexpected)).ids())
+    }
+
+    @Test
+    fun `liked metadata breaks equal relevance preview ties without changing provider identities`() {
+        fun spotify(id: String, name: String, rank: Int, artist: String, album: String) =
+            hit(id, TRACK, name, rank, listOf(artist)).copy(
+                identity = CatalogIdentity(CatalogSource.SPOTIFY, id),
+                release = SearchReleaseMetadata(album),
+                topRank = if (rank == 0) 0 else null,
+            )
+        val other = spotify("other", "Dreams", 0, "The Cranberries", "Everybody Else")
+        val favored = spotify("favorite", "Dreams", 1, "Fleetwood Mac", "Rumours")
+        val remix = spotify("remix", "Dreams (Remix)", 2, "Fleetwood Mac", "Rumours")
+        val unrelated = spotify("unrelated", "Different Song", 3, "Fleetwood Mac", "Rumours")
+        val rows = listOf(other, favored, remix, unrelated)
+        val affinity = LikedSearchAffinity.from(listOf(LikedSearchMetadata("Dreams", "Fleetwood Mac", "Rumours")))
+        assertEquals(listOf(favored, other, remix, unrelated).map { it.stableKey },
+            personalizedTopPreviewKeys("dreams", rows, affinity))
+        assertEquals(listOf(other, favored, remix, unrelated).map { it.stableKey },
+            personalizedTopPreviewKeys("dreams The Cranberries", rows, affinity))
+        assertEquals(rows.map { it.stableKey },
+            personalizedTopPreviewKeys("dreams", rows, LikedSearchAffinity.empty()))
+        assertEquals(0, other.topRank)
+        assertEquals(listOf(0, 1, 2, 3), rows.map { it.providerRank })
     }
 
     private fun ordered(query: String, candidates: List<UniversalSearchResult>): List<UniversalSearchResult> =

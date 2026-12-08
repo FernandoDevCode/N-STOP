@@ -3,9 +3,12 @@ package com.stash.core.data.db.dao
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.stash.core.data.db.StashDatabase
+import com.stash.core.data.db.entity.PlaylistEntity
+import com.stash.core.data.db.entity.PlaylistTrackCrossRef
 import com.stash.core.data.db.entity.TrackBlocklistEntity
 import com.stash.core.data.db.entity.TrackEntity
 import com.stash.core.model.MusicSource
+import com.stash.core.model.PlaylistType
 import java.time.Instant
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -62,6 +65,22 @@ class TrackDaoLibraryProjectionTest {
         canonicalArtist = canonicalArtist,
         canonicalTitle = canonicalTitle,
     )
+
+    @Test fun `search taste includes active local and imported likes including undownloaded tracks`() = runTest {
+        dao.insert(track(1, downloaded = false).copy(stashLikedAt = 100L, album = "Local album"))
+        dao.insert(track(2, downloaded = false).copy(album = "Imported album"))
+        dao.insert(track(3, downloaded = true))
+        dao.insert(track(4, downloaded = false))
+        val playlists = db.playlistDao()
+        val likes = playlists.insert(PlaylistEntity(name = "Liked", source = MusicSource.SPOTIFY,
+            sourceId = "taste-likes", type = PlaylistType.LIKED_SONGS))
+        playlists.insertCrossRef(PlaylistTrackCrossRef(playlistId = likes, trackId = 2, position = 0))
+        playlists.insertCrossRef(PlaylistTrackCrossRef(playlistId = likes, trackId = 4, position = 1, removedAt = Instant.ofEpochMilli(200L)))
+        assertEquals(setOf(
+            LikedSearchMetadata("Song 1", "Artist 1", "Local album"),
+            LikedSearchMetadata("Song 2", "Artist 2", "Imported album"),
+        ), dao.getLikedSearchMetadata().toSet())
+    }
 
     @Test fun `returns only downloaded tracks`() = runTest {
         dao.insert(track(1, downloaded = true))

@@ -4,6 +4,12 @@
 
 Substitui as decisões de fontes e equivalência anteriores. O experimento de reprodução Spotify do PR #126 não deve ser integrado como motor de áudio. Aproveitar seletivamente somente a pesquisa de metadados e o diagnóstico local, após auditoria dos arquivos contra a base canônica.
 
+### Adendo v241 — áudio e personalização das Curtidas (2026-12-08)
+
+- Na resolução automática de faixas Spotify, só aceitar candidato YT Music com classificação ATV ligada ao próprio videoId (inclusive faixa de álbum), sem confiar só no rótulo visual “Song”. Endpoints contraditórios não são evidência de áudio. WEB permanece limitado a Topic e áudio identificado a partir do canal do artista e metadados de equivalência. Se não houver candidato aprovado, manter a identidade Spotify sem escolher um clipe por aproximação. Não substituir o vídeo selecionado explicitamente no chip YouTube nem vínculos escolhidos manualmente; não apagar arquivos históricos.
+- Versão 5 da chave do cache invalida decisões anteriores que não exigiam a classificação ATV. Metadados não provam igualdade de PCM/master nem permitem garantir que toda gravação está disponível.
+- Personalização local dos previews de Top: usar metadados das curtidas efetivas (título, artista, álbum), incluindo importadas ainda sem download. Desempatar resultados adjacentes na mesma faixa positiva de relevância, sem alterar Top oficial/featured, ordem completa da categoria ou envio de consulta. Uma leitura leve por sessão de Busca, sem enviar biblioteca a provedores. Não inferir gênero inexistente a partir do título.
+
 ### Experiência e identidade
 
 - A pesquisa musical de Top, Artistas, Álbuns e Músicas usa o catálogo real do Spotify, respeitando ordenação por categoria e, quando disponível, o ranking Top do provedor. Não usar popularidade do YouTube para ordenar o catálogo Spotify. Não prometer paridade 1:1 do Top, paginação ou disponibilidade antes de medir.
