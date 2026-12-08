@@ -5,6 +5,9 @@ import com.stash.core.data.db.entity.TrackEntity
 import com.stash.data.download.preview.PreviewUrlExtractor
 import com.stash.data.ytmusic.YTMusicApiClient
 import com.stash.data.ytmusic.RecordingResolver
+import com.stash.data.ytmusic.RecordingTarget
+import com.stash.data.ytmusic.RecordingCandidate
+import com.stash.data.ytmusic.RecordingEvidence
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -230,6 +233,41 @@ class YouTubeStreamResolverTest {
 
         assertThat(resolver.resolve(track)).isNull()
         coVerify(exactly = 1) { matches.resolve(any()) }
+        coVerify(exactly = 0) { extractor.extractStreamUrl(any(), any(), any()) }
+        coVerify(exactly = 0) { ytMusic.searchCanonicalVideoId(any(), any()) }
+    }
+
+    @Test
+    fun `verified Spotify Search uses the selected target without replacing the stored binding`() = runTest {
+        val extractor: PreviewUrlExtractor = mockk()
+        val ytMusic: YTMusicApiClient = mockk()
+        val matches: RecordingResolver = mockk()
+        val uri = "spotify:track:" + "A".repeat(22)
+        val target = RecordingTarget("Fresh title", "Artist", "Fresh album", 200_123L, false, "2026", uri)
+        val track = trackWithYoutubeId("ABCDEFGHIJK").copy(spotifyUri = uri)
+        val candidate = RecordingCandidate("ABCDEFGHIJK", target.title, target.artist, target.album,
+            target.durationMs, false, RecordingEvidence.ALBUM_TRACK, "2026")
+        coEvery { matches.resolve(target) } returns candidate
+        coEvery { extractor.extractStreamUrl("ABCDEFGHIJK", true, false) } returns "https://raced/ABCDEFGHIJK"
+        every { extractor.observedCodec("ABCDEFGHIJK") } returns "opus"
+        val resolver = YouTubeStreamResolver(extractor, ytMusic, policy(), recordingResolver = matches)
+
+        assertThat(resolver.resolve(track, selectedTarget = target)?.url).isEqualTo("https://raced/ABCDEFGHIJK")
+        coVerify(exactly = 1) { matches.resolve(target) }
+        coVerify(exactly = 0) { ytMusic.searchCanonicalVideoId(any(), any()) }
+
+        assertThat(resolver.resolve(track, selectedTarget = target.copy(spotifyUri = "spotify:track:" + "B".repeat(22)))).isNull()
+        coVerify(exactly = 1) { extractor.extractStreamUrl(any(), any(), any()) }
+    }
+
+    @Test
+    fun `automatic Spotify binding fails closed when recording resolver is absent`() = runTest {
+        val extractor: PreviewUrlExtractor = mockk()
+        val ytMusic: YTMusicApiClient = mockk()
+        val track = trackWithYoutubeId("ABCDEFGHIJK").copy(spotifyUri = "spotify:track:" + "A".repeat(22))
+        val resolver = YouTubeStreamResolver(extractor, ytMusic, policy())
+
+        assertThat(resolver.resolve(track)).isNull()
         coVerify(exactly = 0) { extractor.extractStreamUrl(any(), any(), any()) }
         coVerify(exactly = 0) { ytMusic.searchCanonicalVideoId(any(), any()) }
     }

@@ -128,6 +128,7 @@ import com.stash.feature.search.engine.canPlayFromSearch
 import java.text.NumberFormat
 import java.util.Locale
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.awaitCancellation
 
 @Composable
 fun SearchScreen(
@@ -170,6 +171,16 @@ fun SearchScreen(
             CircularProgressIndicator(Modifier.size(24.dp))
         }
     } else {
+        LaunchedEffect(activeSession, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                activeSession.setCatalogVisible(true)
+                try {
+                    awaitCancellation()
+                } finally {
+                    activeSession.setCatalogVisible(false)
+                }
+            }
+        }
         val state by activeSession.state.collectAsStateWithLifecycle()
         val photos by viewModel.selectedArtistPhotos.collectAsStateWithLifecycle()
         val playingRequest by viewModel.playingRequest.collectAsStateWithLifecycle()

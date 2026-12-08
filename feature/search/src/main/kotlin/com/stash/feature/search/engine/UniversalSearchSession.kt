@@ -72,7 +72,7 @@ class UniversalSearchSessionFactory @Inject internal constructor(
             scope, providers + (CatalogSource.SPOTIFY to { query: String -> catalog.search(query) }),
             preferences.read().copy(spotifyPrimary = true), preferences::save, history,
             onNavigate, onOpenRecent, play = onPlay, webTimeoutMs = 30_000,
-            timeoutMs = 45_000, releaseCatalog = catalog::close,
+            timeoutMs = 45_000, releaseCatalog = catalog::close, catalogVisibility = catalog::setVisible,
         )
     }
 }
@@ -95,7 +95,10 @@ class UniversalSearchSession internal constructor(
     private val play: (UniversalSearchResult, String?) -> Unit = { _, _ -> },
     private val webTimeoutMs: Long = timeoutMs,
     private val releaseCatalog: () -> Unit = {},
+    private val catalogVisibility: (Boolean) -> Unit = {},
 ) : UniversalSearchActions {
+    internal fun setCatalogVisible(visible: Boolean) = catalogVisibility(visible)
+
     private val mutableState = MutableStateFlow(
         UniversalSearchEngine.aggregate("", initialSelection.normalizedVisibleFilters(), emptyMap()),
     )

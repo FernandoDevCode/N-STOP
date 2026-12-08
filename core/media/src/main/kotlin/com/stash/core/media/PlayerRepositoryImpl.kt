@@ -46,6 +46,8 @@ import com.stash.core.model.TrackItem
 import com.stash.core.model.YouTubeVideoId
 import com.stash.core.model.share.SharedTrack
 import com.stash.core.model.isUnavailableForDisplay
+import com.stash.data.ytmusic.RecordingTarget
+import kotlin.math.roundToLong
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -2210,7 +2212,7 @@ class PlayerRepositoryImpl @Inject constructor(
 
     private val inFlightStreamingTaps = mutableSetOf<String>()
 
-    private class ExactSearchRequest(val videoId: String, val job: Job?)
+    private class ExactSearchRequest(val videoId: String, val spotifyId: String?, val job: Job?)
     private val exactSearchLock = Any()
     private var latestExactSearchRequest: ExactSearchRequest? = null
 
@@ -2227,10 +2229,10 @@ class PlayerRepositoryImpl @Inject constructor(
         caller.ensureActive()
         val request = synchronized(exactSearchLock) {
             val previous = latestExactSearchRequest
-            if (previous?.videoId == item.videoId && previous.job?.isActive != false) {
+            if (previous?.videoId == item.videoId && previous.spotifyId == item.spotifyId && previous.job?.isActive != false) {
                 return StreamRoutingResult.Deduped
             }
-            ExactSearchRequest(item.videoId, caller[Job]).also { latestExactSearchRequest = it }
+            ExactSearchRequest(item.videoId, item.spotifyId, caller[Job]).also { latestExactSearchRequest = it }
         }
         try {
             checkStreamingAccess()?.let { return it }
@@ -2256,11 +2258,23 @@ class PlayerRepositoryImpl @Inject constructor(
                 ?: return unavailable("persisted_identity_mismatch")
             caller.ensureActive()
             streamUrlCache.invalidate(trackId)
-            val stream = streamResolver.resolveYouTubeRefresh(track)
+            // Spotify Search already selected this exact audio from the current catalog.
+            // Revalidate with the identical catalog metadata, not a stale library snapshot.
+            // The persisted row still supplies the identity, manual binding and protection flags.
+            val selectedTarget = spotifyId?.let {
+                RecordingTarget(item.title, item.artist, item.album,
+                    (item.durationSeconds * 1000).roundToLong(), item.explicit,
+                    item.spotifyReleaseYear, "spotify:track:$it")
+            }
+            val stream = (if (selectedTarget != null) {
+                streamResolver.resolveVerifiedSpotifySearch(track, selectedTarget)
+            } else streamResolver.resolveYouTubeRefresh(track))
                 ?: return checkStreamingAccess() ?: unavailable("stream_resolution_failed")
             caller.ensureActive()
             val controller = checkNotNull(ensureController()) { "Playback controller unavailable" }
-            if (trackDao.getById(trackId)?.youtubeId != request.videoId) {
+            val current = trackDao.getById(trackId)
+            if (current == null || current.youtubeId != request.videoId || (spotifyId != null &&
+                    (current.spotifyUri != "spotify:track:$spotifyId" || current.matchFlagged || current.matchDismissed))) {
                 return unavailable("identity_changed_after_resolution")
             }
             val result = streamingMediaItem(item.toSearchEntity(trackId), stream, item.thumbnailUrl, exactYouTube = true)

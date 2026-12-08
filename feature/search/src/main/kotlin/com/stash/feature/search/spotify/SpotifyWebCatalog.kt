@@ -20,6 +20,7 @@ import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -38,20 +39,42 @@ internal class SpotifyWebCatalog(private val context: Context) {
     private var retryAt = 0L
     private var serial = 0
     private var pending: Pending? = null
+    private var visible = true
 
     private data class Pending(
         val token: Int,
         val term: String,
-        val continuation: CancellableContinuation<List<UniversalSearchResult>>,
+        val continuation: CancellableContinuation<JSONObject>,
         var dispatched: Boolean = false,
         var refreshed: Boolean = false,
     )
 
-    suspend fun search(query: String): List<UniversalSearchResult> = withContext(Dispatchers.Main.immediate) {
-        if (query.isBlank()) return@withContext emptyList()
-        if (query.length > 200) throw IOException("Spotify query too long")
-        if (SystemClock.elapsedRealtime() < retryAt) throw IOException("Spotify search rate limited")
-        if (!SpotifyWebConfig.supported()) throw IOException("Spotify isolated WebView unavailable")
+    suspend fun search(query: String): List<UniversalSearchResult> {
+        if (query.isBlank()) return emptyList()
+        val payload = withContext(Dispatchers.Main.immediate) {
+            if (query.length > 200) throw IOException("Spotify query too long")
+            if (SystemClock.elapsedRealtime() < retryAt) throw IOException("Spotify search rate limited")
+            if (!SpotifyWebConfig.supported()) throw IOException("Spotify isolated WebView unavailable")
+            try {
+                awaitPayload(query)
+            } finally {
+                releaseIfHiddenAndIdle()
+            }
+        }
+        // Mapping bounded JSON to catalog results need not block Compose or the WebView.
+        return withContext(Dispatchers.Default) {
+            try {
+                SpotifyWebCatalogParser.parse(payload)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Log.d("SpotifyCatalog", "spotify catalog failure=response")
+                throw IOException("Spotify search response")
+            }
+        }
+    }
+
+    private suspend fun awaitPayload(query: String): JSONObject =
         suspendCancellableCoroutine { continuation ->
             pending?.let { previous ->
                 cancel(previous)
@@ -60,7 +83,12 @@ internal class SpotifyWebCatalog(private val context: Context) {
             val request = Pending(++serial, query.trim(), continuation)
             pending = request
             continuation.invokeOnCancellation {
-                main.post { if (pending === request) cancel(request) }
+                main.post {
+                    if (pending === request) {
+                        cancel(request)
+                        releaseIfHiddenAndIdle()
+                    }
+                }
             }
             try {
                 if (web == null) {
@@ -79,6 +107,15 @@ internal class SpotifyWebCatalog(private val context: Context) {
                 disposeWeb()
             }
         }
+
+    /** Retain an active query, but not the renderer behind a stopped Search route. */
+    fun setVisible(value: Boolean) {
+        visible = value
+        releaseIfHiddenAndIdle()
+    }
+
+    private fun releaseIfHiddenAndIdle() {
+        if (!visible && pending == null) disposeWeb()
     }
 
     private fun createWeb(): WebView {
@@ -138,10 +175,10 @@ internal class SpotifyWebCatalog(private val context: Context) {
 
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                     if (view === web) {
-                        pending?.let { fail(it, "renderer") }
                         web = null
                         ready = false
                         loadingSince = 0L
+                        pending?.let { fail(it, "renderer") }
                     }
                     view.destroy()
                     return true
@@ -197,9 +234,8 @@ internal class SpotifyWebCatalog(private val context: Context) {
                 load(request)
                 return
             }
-            val results = SpotifyWebCatalogParser.parse(payload)
             pending = null
-            request.continuation.resume(results)
+            request.continuation.resume(payload)
         } catch (_: Exception) {
             fail(request, "response")
         }

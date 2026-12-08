@@ -91,7 +91,11 @@ class YouTubeStreamResolver @Inject constructor(
      * @param allowYtDlp when `false`, resolve via the fast InnerTube engine
      *   only (no slow yt-dlp); used by the background queue-fill path.
      */
-    suspend fun resolve(track: TrackEntity, allowYtDlp: Boolean = true): StreamUrl? {
+    suspend fun resolve(
+        track: TrackEntity,
+        allowYtDlp: Boolean = true,
+        selectedTarget: RecordingTarget? = null,
+    ): StreamUrl? {
         // Prefer the existing youtubeId when present (YT-synced rows
         // and cross-matched Spotify rows already have one). Otherwise
         // fall through to a YT Music search by metadata — covers the
@@ -106,16 +110,20 @@ class YouTubeStreamResolver @Inject constructor(
             }
             return null
         }
-        val verified = if (isSpotifyTrack && recordingResolver != null) {
+        // A fresh Search target is only valid for the same persisted Spotify identity
+        // and exact audio binding. Never route a mismatched target through fuzzy search.
+        if (selectedTarget != null && (!isSpotifyTrack || selectedTarget.spotifyUri != track.spotifyUri ||
+                !YouTubeVideoId.isValid(track.youtubeId))) return unavailable("selected_target_identity_mismatch")
+        val verified = if (isSpotifyTrack) {
             if (track.matchFlagged || track.matchDismissed) return unavailable("match_flagged_or_dismissed")
             if (track.matchPickedAt != null) {
                 track.youtubeId?.takeIf(YouTubeVideoId::isValid) ?: return unavailable("manual_binding_invalid")
             } else {
+                val resolver = recordingResolver ?: return unavailable("recording_resolver_missing")
+                val target = selectedTarget ?: RecordingTarget(track.title, track.artist, track.album,
+                    track.durationMs, track.explicit, spotifyUri = track.spotifyUri)
                 val matched = try {
-                    withTimeoutOrNull(20_000L) {
-                        recordingResolver.resolve(RecordingTarget(track.title, track.artist, track.album,
-                            track.durationMs, track.explicit, spotifyUri = track.spotifyUri))
-                    }
+                    withTimeoutOrNull(20_000L) { resolver.resolve(target) }
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
