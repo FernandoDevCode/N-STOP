@@ -128,6 +128,33 @@ class MusicRepositoryQueuePlaylistTest {
         assertEquals(listOf(fresh), pending.map { it.trackId })
     }
 
+    @Test fun `aggregate liked offline queues old and new likes but not ordinary playlists`() = runTest {
+        val spotify = db.playlistDao().insert(PlaylistEntity(
+            name = "Spotify Liked", source = MusicSource.SPOTIFY,
+            sourceId = "spotify-liked-taste", type = PlaylistType.LIKED_SONGS,
+        ))
+        val local = db.playlistDao().insert(PlaylistEntity(
+            name = "Liked Songs", source = MusicSource.BOTH,
+            sourceId = "stash_liked_songs", type = PlaylistType.STASH_LIKED,
+        ))
+        val a = member(spotify, 0, track("Imported"))
+        val b = member(local, 0, track("Local"))
+        db.playlistDao().insertCrossRef(PlaylistTrackCrossRef(playlistId = local, trackId = a, position = 1))
+        member(playlist("Ordinary"), 0, track("Not liked"))
+        member(spotify, 1, track("Already downloaded").copy(isDownloaded = true, filePath = "/x.opus"))
+        val repo = repo()
+        repo.setAllLikedOffline(true)
+        assertEquals(setOf(a, b), db.downloadQueueDao().pendingDiscoveryDownloads().map { it.trackId }.toSet())
+        assertEquals(0, repo.queueKeptPlaylists())
+        val newer = member(spotify, 2, track("New imported"))
+        assertEquals(1, repo.queueKeptPlaylists())
+        assertEquals(setOf(a, b, newer), db.downloadQueueDao().pendingDiscoveryDownloads().map { it.trackId }.toSet())
+        assertEquals(listOf(NetworkType.UNMETERED), drains().map { it.constraints.requiredNetworkType })
+        repo.setAllLikedOffline(false)
+        assertEquals(0, repo.queueKeptPlaylists())
+        assertEquals(emptyList<Long>(), db.downloadQueueDao().pendingDiscoveryDownloads().map { it.trackId })
+    }
+
     @Test fun `a sync queues every kept playlist, then starts one drain that follows Wi-Fi only`() = runTest {
         member(playlist("Kept 1", keepOffline = true), 0, track("A"))
         member(playlist("Kept 2", keepOffline = true), 0, track("B"))

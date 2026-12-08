@@ -11,6 +11,10 @@ Entregar um único aplicativo integrado, sem exigir reinstalação limpa. Biblio
 
 Não reconstruir Media3, animações, Player V8, Busca, Home editorial, matching ou infraestrutura de download sem necessidade comprovada. Não reativar Stash, Last.fm, Qobuz, compartilhamento remoto ou sync web legado. Preservar FLAC existente, app ID, assinatura, chaves e dados. Nenhum backend novo. Sem mudanças estéticas fora das superfícies afetadas.
 
+## Adendo de produto v241 (2026-12-08) — Curtidas offline por padrão
+
+Por solicitação explícita do usuário, substitui exclusivamente a regra anterior de não baixar curtidas sem ativação do controle agregado: habilitar uma única vez a intenção offline de Curtidas na atualização e em novas instalações. A coleção agrega todas as fontes efetivas, incluindo músicas já curtidas, e futuras adições/syncs passam pela fila existente. Respeitar o controle de desligar após a ativação inicial, restrições de rede e armazenamento, permissões da fonte, dismissals, identidades e arquivos existentes; não baixar playlists comuns automaticamente. Faixas sem equivalência válida continuam na coleção com estado de falha/pendência, sem aceitar clipe por aproximação. Não prometer que todas ficarão offline quando fonte, rede, espaço ou gravação estiver indisponível.
+
 ## 1. Contrato de produto fechado
 
 ### 1.1 Biblioteca e origem

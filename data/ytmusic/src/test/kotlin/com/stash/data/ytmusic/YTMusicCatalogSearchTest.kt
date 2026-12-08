@@ -41,6 +41,8 @@ class YTMusicCatalogSearchTest {
             assertNull(hits[0].durationMs)
             assertEquals(215000L, hits[2].durationMs)
             assertEquals("Rust in Peace", hits[2].releaseTitle)
+            assertTrue(hits[2].verifiedAudio)
+            assertTrue(!hits[0].verifiedAudio)
             assertEquals("UCArtist", hits[2].artistBrowseId)
             assertEquals("1990", hits[3].releaseYear)
             assertEquals("Album", hits[3].releaseType)
@@ -49,6 +51,32 @@ class YTMusicCatalogSearchTest {
             assertTrue(request.body.readUtf8().contains("Hangar 18"))
             assertEquals(1, server.requestCount)
         }
+    }
+
+    @Test
+    fun `song shelf labels without authoritative audio evidence are not verified`() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(response
+                .replace("MUSIC_VIDEO_TYPE_ATV", "MUSIC_VIDEO_TYPE_UNKNOWN")
+                .replace("{\"text\":\"Megadeth\",\"navigationEndpoint\"", "{\"text\":\"Song\"},{\"text\":\" • \"},{\"text\":\"Megadeth\",\"navigationEndpoint\"")))
+            val hits = client(server).searchCatalog("Hangar 18")
+            assertTrue(hits.any { it.id == "ATVtrackAB1" && it.kind == YTMusicCatalogItem.Kind.TRACK })
+            assertTrue(hits.none { it.verifiedAudio })
+        }
+    }
+
+    @Test
+    fun `audio evidence must be bound to the same video and not contradict another endpoint`() {
+        fun endpoint(id: String, type: String) = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"videoId":"$id","watchEndpointMusicSupportedConfigs":{"watchEndpointMusicConfig":{"musicVideoType":"$type"}}}""",
+        ) as kotlinx.serialization.json.JsonObject
+        val atv = endpoint("ATVtrackAB1", "MUSIC_VIDEO_TYPE_ATV")
+        val omv = endpoint("ATVtrackAB1", "MUSIC_VIDEO_TYPE_OMV")
+        val another = endpoint("UGCdemoAB12", "MUSIC_VIDEO_TYPE_ATV")
+        assertTrue(listOf(atv).verifiedAudioFor("ATVtrackAB1"))
+        assertTrue(!listOf(atv, omv).verifiedAudioFor("ATVtrackAB1"))
+        assertTrue(!listOf(another).verifiedAudioFor("ATVtrackAB1"))
+        assertTrue(!listOf(omv).verifiedAudioFor("ATVtrackAB1"))
     }
 
     @Test

@@ -395,6 +395,16 @@ class StashApplication : Application(), Configuration.Provider {
                 val reset = downloadQueueDao.resetStaleInProgress()
                 if (reset > 0) Log.i("StashStartup", "reset $reset stale IN_PROGRESS download rows -> PENDING")
             }.onFailure { Log.w("StashStartup", "stale IN_PROGRESS reset failed", it) }
+            // Enable offline Liked Songs once on upgrade, reusing the aggregate
+            // claim and its existing background network/download constraints.
+            // The user can turn it off subsequently; never reset their choice again.
+            runCatching {
+                val prefs = getSharedPreferences("stash_migrations", MODE_PRIVATE)
+                if (!prefs.getBoolean("sonora_liked_offline_default_v241", false)) {
+                    musicRepository.setAllLikedOffline(true)
+                    prefs.edit().putBoolean("sonora_liked_offline_default_v241", true).apply()
+                }
+            }.onFailure { Log.w("SonoraStartup", "enabling offline liked songs failed", it) }
             // Then pick waiting downloads back up (#474), Stash Mixes on or off: a
             // run cancelled or cut short leaves them otherwise until the next tap.
             // Only when something waits, and under the background constraints.

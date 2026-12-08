@@ -24,6 +24,9 @@ private const val BATCH_BIND_LIMIT = SQLITE_BIND_LIMIT
 /** Never-match pad for unused dimensions in a chunked batch query. */
 private const val BATCH_NEVER_MATCH = "\u0000__stash_never_match__"
 
+/** Lightweight local search preference input; no file paths, tokens or remote requests. */
+data class LikedSearchMetadata(val title: String, val artist: String, val album: String?)
+
 /**
  * Summary projection for artist browsing.
  *
@@ -1788,6 +1791,18 @@ interface TrackDao {
         FROM tracks t WHERE t.id = :trackId
     """)
     fun observeLikeState(trackId: Long): Flow<TrackLikeState?>
+
+    /** Effective likes only; collapsed across duplicate provider rows and repeated memberships. */
+    @Transaction
+    @Query("""
+        SELECT DISTINCT t.title, t.artist, t.album FROM tracks t
+        WHERE t.stash_liked_at IS NOT NULL OR EXISTS (
+            SELECT 1 FROM playlist_tracks pt JOIN playlists p ON p.id = pt.playlist_id
+            WHERE pt.track_id = t.id AND pt.removed_at IS NULL AND p.is_active = 1
+              AND p.type IN ('LIKED_SONGS', 'STASH_LIKED')
+        )
+    """)
+    suspend fun getLikedSearchMetadata(): List<LikedSearchMetadata>
 
     /**
      * v0.9.37: youtube_id-keyed equivalent of [observeLikeState]. The

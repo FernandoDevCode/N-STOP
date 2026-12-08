@@ -225,6 +225,8 @@ data class UniversalSearchUiState(
     val orderedResults: List<UniversalSearchResult> = emptyList(),
     val recentSearches: List<RecentSearchItem> = emptyList(),
     val artworkOverrides: Map<String, String> = emptyMap(),
+    /** Local taste affects previews only, never catalog identity or provider rank. */
+    val personalizedPreviewKeys: List<String> = emptyList(),
 ) {
     init {
         val resultsBySource = sourceStates.mapValues { (_, state) -> state.visibleItems().toHashSet() }

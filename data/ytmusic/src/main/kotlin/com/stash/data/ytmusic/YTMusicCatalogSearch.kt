@@ -24,6 +24,8 @@ data class YTMusicCatalogItem(
     val releaseYear: String? = null,
     val releaseType: String? = null,
     val artistBrowseId: String? = null,
+    // A display label (e.g. Songs) is not evidence of the audio-only recording.
+    val verifiedAudio: Boolean = false,
 ) {
     enum class Kind { TRACK, VIDEO, ARTIST, ALBUM }
 }
@@ -64,7 +66,8 @@ private fun parseTop(card: JsonObject, rank: Int): YTMusicCatalogItem? {
     return when (val top = parseTopResultCard(card)) {
         is TopResultItem.ArtistTop -> top.artist.catalogItem(rank)
         is TopResultItem.TrackTop -> mediaKind(watch, label)?.let {
-            top.track.catalogItem(it, rank, card.hasExplicitBadge(), top.track.album, subtitle.artistBrowseId())
+            top.track.catalogItem(it, rank, card.hasExplicitBadge(), top.track.album, subtitle.artistBrowseId(),
+                verifiedAudio = listOfNotNull(watch).verifiedAudioFor(top.track.videoId))
         }
         null -> parseAlbumTopCard(card)?.catalogItem(rank, subtitle.artistBrowseId())
     }
@@ -121,6 +124,7 @@ private fun parseRow(entry: JsonObject, category: String?, rank: Int): YTMusicCa
     val kind = mediaKind(watch, fallback) ?: return null
     return track.catalogItem(
         kind, rank, row.hasExplicitBadge(), parseListItemSubtitle(subtitle).album, subtitle.artistBrowseId(),
+        verifiedAudio = endpoints.verifiedAudioFor(track.videoId),
     )
 }
 
@@ -134,9 +138,15 @@ private fun JsonObject.pageType(): String? = navigatePath(
     "browseEndpointContextMusicConfig", "pageType",
 )?.asString()
 
-private fun JsonObject.rawMediaType(): String? = navigatePath(
+internal fun JsonObject.rawMediaType(): String? = navigatePath(
     "watchEndpointMusicSupportedConfigs", "watchEndpointMusicConfig", "musicVideoType",
 )?.asString()
+
+/** Only an ATV endpoint bound to this exact id is sufficient; conflicts fail closed. */
+internal fun List<JsonObject>.verifiedAudioFor(videoId: String): Boolean {
+    val types = filter { it["videoId"]?.asString() == videoId }.mapNotNull { it.rawMediaType() }.distinct()
+    return types.singleOrNull() == "MUSIC_VIDEO_TYPE_ATV"
+}
 
 private fun mediaKind(watch: JsonObject?, label: String?): YTMusicCatalogItem.Kind? =
     when (MusicVideoType.fromInnerTube(watch?.rawMediaType())) {
@@ -163,12 +173,14 @@ private fun TrackSummary.catalogItem(
     explicit: Boolean,
     releaseTitle: String?,
     artistBrowseId: String?,
+    verifiedAudio: Boolean,
 ): YTMusicCatalogItem? {
     if (!YouTubeVideoId.isValid(videoId) || title.isBlank()) return null
     return YTMusicCatalogItem(
         kind, videoId, title, artist.takeIf { it.isNotBlank() }, thumbnailUrl,
         durationSeconds.takeIf { it.isFinite() && it > 0 }?.let { (it * 1000).roundToLong() },
         explicit, rank, releaseTitle = releaseTitle?.takeIf { it.isNotBlank() }, artistBrowseId = artistBrowseId,
+        verifiedAudio = verifiedAudio,
     )
 }
 

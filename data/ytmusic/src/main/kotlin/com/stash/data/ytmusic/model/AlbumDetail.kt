@@ -38,4 +38,6 @@ data class AlbumDetail(
     val year: String?,
     val tracks: List<TrackSummary>,
     val moreByArtist: List<AlbumSummary>,
+    // Art Track provenance reported by the album row, not inferred from its shelf.
+    val verifiedAudioTrackIds: Set<String> = emptySet(),
 )

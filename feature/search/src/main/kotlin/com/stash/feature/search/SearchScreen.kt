@@ -256,14 +256,17 @@ internal fun UniversalSearchContent(
     }
     // Never invent a cross-type best match when the Spotify Top response is absent.
     val featured = if (spotifyPrimary) music.firstOrNull { it.topRank == 0 } else music.firstOrNull()
-    val topSections = remember(grouped, featured, music, spotifyPrimary) {
+    val topSections = remember(grouped, featured, music, spotifyPrimary, state.personalizedPreviewKeys) {
+        val previewOrder = state.personalizedPreviewKeys.withIndex().associate { it.value to it.index }
         val sectionOrder = if (spotifyPrimary) {
             (music.filter { it.topRank != null }.sortedBy { it.topRank }.mapNotNull { it.category } +
                 grouped.keys).distinct()
         } else grouped.keys.toList()
         sectionOrder.associateWith { grouped[it].orEmpty() }.mapValues { (_, results) ->
             val remaining = results.filterNot { it == featured }
-            remaining.take(3)
+            if (spotifyPrimary && previewOrder.isNotEmpty()) {
+                remaining.sortedBy { previewOrder[it.stableKey] ?: Int.MAX_VALUE }.take(3)
+            } else remaining.take(3)
         }.filter { (section, preview) ->
             preview.isNotEmpty()
         }
