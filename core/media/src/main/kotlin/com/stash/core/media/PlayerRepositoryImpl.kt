@@ -29,6 +29,7 @@ import com.stash.core.media.streaming.StreamUrlCache
 import com.stash.core.media.streaming.StreamingMediaSourceFactory
 import com.stash.core.media.streaming.YouTubeStreamResolver
 import com.stash.core.media.streaming.stashResolveUri
+import com.stash.core.media.streaming.putSpotifySearchTarget
 import com.stash.core.model.PlayerState
 import com.stash.core.model.RadioStartResult
 import com.stash.core.model.RepeatMode
@@ -2241,7 +2242,8 @@ class PlayerRepositoryImpl @Inject constructor(
                 if (!spotifyId.matches(Regex("[A-Za-z0-9]{22}"))) return unavailable("invalid_spotify_id")
                 musicRepository.ensureVerifiedSpotifyTrack(
                     item.toSearchTrack().copy(source = com.stash.core.model.MusicSource.SPOTIFY,
-                        spotifyUri = "spotify:track:$spotifyId", explicit = item.explicit),
+                        spotifyUri = "spotify:track:$spotifyId", explicit = item.explicit,
+                        durationMs = (item.durationSeconds * 1000).roundToLong()),
                 ) ?: return unavailable("verified_binding_rejected")
             } else musicRepository.ensureExactTrackPersisted(
                 SharedTrack(
@@ -2277,7 +2279,8 @@ class PlayerRepositoryImpl @Inject constructor(
                     (current.spotifyUri != "spotify:track:$spotifyId" || current.matchFlagged || current.matchDismissed))) {
                 return unavailable("identity_changed_after_resolution")
             }
-            val result = streamingMediaItem(item.toSearchEntity(trackId), stream, item.thumbnailUrl, exactYouTube = true)
+            val result = streamingMediaItem(item.toSearchEntity(trackId), stream, item.thumbnailUrl, exactYouTube = true,
+                spotifySearchTarget = selectedTarget)
             synchronized(exactSearchLock) {
                 caller.ensureActive()
                 if (latestExactSearchRequest !== request) return StreamRoutingResult.Deduped
@@ -2462,6 +2465,7 @@ class PlayerRepositoryImpl @Inject constructor(
         stream: StreamUrl,
         displayArtUrl: String?,
         exactYouTube: Boolean = false,
+        spotifySearchTarget: RecordingTarget? = null,
     ): StreamRoutingResult.Item =
         StreamRoutingResult.Item(
             MediaItem.Builder()
@@ -2481,6 +2485,7 @@ class PlayerRepositoryImpl @Inject constructor(
                             if (exactYouTube) {
                                 putString(StreamingMediaSourceFactory.EXTRA_EXACT_YOUTUBE_ID, track.youtubeId)
                             }
+                            spotifySearchTarget?.let { putSpotifySearchTarget(it) }
                             if (track.durationMs > 0) putLong(EXTRA_TRACK_DURATION_MS, track.durationMs)
                             putBoolean(EXTRA_TRACK_IS_STREAMABLE, track.isStreamable)
                             // Surface the actual format Qobuz served so Now Playing

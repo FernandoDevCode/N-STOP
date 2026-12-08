@@ -17,6 +17,7 @@ import com.stash.core.media.streaming.StreamSourceRegistry
 import com.stash.core.media.streaming.StreamUrl
 import com.stash.core.media.streaming.StreamUrlCache
 import com.stash.core.media.streaming.StreamingMediaSourceFactory
+import com.stash.core.media.streaming.spotifySearchTarget
 import com.stash.core.model.TrackItem
 import com.stash.data.ytmusic.RecordingTarget
 import io.mockk.Runs
@@ -148,6 +149,7 @@ class PlayerRepositorySearchPlayIdentityTest {
             assertThat(media.mediaMetadata.extras?.getString(EXTRA_TRACK_YOUTUBE_ID)).isEqualTo(videoId)
             assertThat(media.mediaMetadata.extras?.getString(StreamingMediaSourceFactory.EXTRA_EXACT_YOUTUBE_ID))
                 .isEqualTo(videoId)
+            assertThat(media.spotifySearchTarget()).isNull()
             verify(exactly = 1) { streamUrlCache.invalidate(id) }
         }
         assertThat(queued.map { it.mediaMetadata.title }).containsExactlyElementsIn(versions.map { it.second }).inOrder()
@@ -252,6 +254,8 @@ class PlayerRepositorySearchPlayIdentityTest {
         coVerify(exactly = 0) { streamResolver.resolveYouTubeRefresh(any()) }
         assertThat(queued.captured.mediaMetadata.extras?.getString(EXTRA_TRACK_YOUTUBE_ID)).isEqualTo(selected.videoId)
         assertThat(queued.captured.mediaMetadata.title.toString()).isEqualTo(selected.title)
+        assertThat(queued.captured.spotifySearchTarget()).isEqualTo(target)
+        coVerify(exactly = 1) { musicRepository.ensureVerifiedSpotifyTrack(match { it.durationMs == 120_123L }) }
     }
 
     @Test

@@ -8,6 +8,8 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import com.stash.core.data.db.dao.TrackDao
+import com.stash.core.data.db.entity.TrackEntity
+import com.stash.data.ytmusic.RecordingTarget
 import com.stash.core.model.YouTubeVideoId
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -63,7 +65,10 @@ class RefreshingDataSource(
      */
     private val lastRefreshed: AtomicReference<String?> = AtomicReference(null),
     private val exactYouTubeId: String? = null,
+    private val spotifySearchTarget: RecordingTarget? = null,
 ) : DataSource by inner {
+
+    private val exactSelection = exactYouTubeId != null || spotifySearchTarget != null
 
     /**
      * Opens [spec], refreshing a dead signed URL in place.
@@ -96,7 +101,7 @@ class RefreshingDataSource(
         // A URL another open already refreshed (the cast server's previous request,
         // the next-up prefetch) costs nothing to try. Same origin and file only: the
         // cache is keyed by track id alone and may hold another source's URL.
-        val cached = if (exactYouTubeId == null) cache.get(trackId)?.takeIf {
+        val cached = if (!exactSelection) cache.get(trackId)?.takeIf {
             it.origin == YouTubeStreamResolver.ORIGIN &&
                 it.url != first.toString() &&
                 sameUrlFileParams(spec.uri.toString(), it.url)
@@ -116,7 +121,7 @@ class RefreshingDataSource(
             Log.w(TAG, "refresh for track $trackId returned a different file; failing the load")
             throw dead
         }
-        if (exactYouTubeId == null) cache.put(trackId, fresh)
+        if (!exactSelection) cache.put(trackId, fresh)
         return openRefreshed(spec, fresh.url)
     }
 
@@ -142,13 +147,28 @@ class RefreshingDataSource(
                 if (exactYouTubeId != null && (!YouTubeVideoId.isValid(exactYouTubeId) || track.youtubeId != exactYouTubeId)) {
                     return@withTimeoutOrNull null
                 }
-                resolver.resolveYouTubeRefresh(track)
+                val target = spotifySearchTarget
+                if (target == null) {
+                    resolver.resolveYouTubeRefresh(track)
+                } else {
+                    // The current item was approved with fresh Spotify catalog evidence.
+                    // Never re-match it against stale library metadata or another Spotify row.
+                    if (!matchesSpotifySelection(track, target)) return@withTimeoutOrNull null
+                    val fresh = resolver.resolveVerifiedSpotifySearch(track, target) ?: return@withTimeoutOrNull null
+                    val current = trackDao.getById(trackId) ?: return@withTimeoutOrNull null
+                    fresh.takeIf { matchesSpotifySelection(current, target) }
+                }
             }
         }
     } catch (e: Exception) {
         dead.addSuppressed(e)
         null
     }
+
+    private fun matchesSpotifySelection(track: TrackEntity, target: RecordingTarget): Boolean =
+        exactYouTubeId != null && YouTubeVideoId.isValid(exactYouTubeId) &&
+            track.youtubeId == exactYouTubeId && target.spotifyUri != null &&
+            track.spotifyUri == target.spotifyUri && !track.matchFlagged && !track.matchDismissed
 
     private fun DataSpec.withUri(uri: Uri): DataSpec =
         if (uri == this.uri) this else buildUpon().setUri(uri).build()
@@ -175,6 +195,7 @@ class RefreshingDataSourceFactory(
     private val trackDao: TrackDao,
     private val trackId: Long,
     private val exactYouTubeId: String? = null,
+    private val spotifySearchTarget: RecordingTarget? = null,
 ) : DataSource.Factory {
 
     /** One per item: every source for it starts from the last refreshed URL. */
@@ -188,5 +209,6 @@ class RefreshingDataSourceFactory(
         trackDao = trackDao,
         lastRefreshed = lastRefreshed,
         exactYouTubeId = exactYouTubeId,
+        spotifySearchTarget = spotifySearchTarget,
     )
 }
