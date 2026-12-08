@@ -10,6 +10,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import com.stash.core.data.db.dao.TrackDao
+import com.stash.data.ytmusic.RecordingTarget
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -63,10 +64,14 @@ class StreamingMediaSourceFactory @Inject constructor(
     private val urlCache: StreamUrlCache,
     private val trackDao: TrackDao,
 ) {
-    fun create(trackId: Long, exactYouTubeId: String? = null): MediaSource.Factory {
+    fun create(
+        trackId: Long,
+        exactYouTubeId: String? = null,
+        spotifySearchTarget: RecordingTarget? = null,
+    ): MediaSource.Factory {
         val cachedFactory = CacheDataSource.Factory()
             .setCache(streamCache)
-            .setUpstreamDataSourceFactory(createUncachedDataSourceFactory(trackId, exactYouTubeId))
+            .setUpstreamDataSourceFactory(createUncachedDataSourceFactory(trackId, exactYouTubeId, spotifySearchTarget))
             .setCacheWriteDataSinkFactory(
                 CacheDataSink.Factory().setCache(streamCache),
             )
@@ -84,7 +89,11 @@ class StreamingMediaSourceFactory @Inject constructor(
      * and [CacheDataSource.FLAG_BLOCK_ON_CACHE] would make the new request
      * wait on the old one's span lock (cast spec 2026-10-06 §4).
      */
-    fun createUncachedDataSourceFactory(trackId: Long, exactYouTubeId: String? = null): DataSource.Factory {
+    fun createUncachedDataSourceFactory(
+        trackId: Long,
+        exactYouTubeId: String? = null,
+        spotifySearchTarget: RecordingTarget? = null,
+    ): DataSource.Factory {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("Stash/0.9.26")
             .setConnectTimeoutMs(10_000)
@@ -96,6 +105,7 @@ class StreamingMediaSourceFactory @Inject constructor(
             trackDao = trackDao,
             trackId = trackId,
             exactYouTubeId = exactYouTubeId,
+            spotifySearchTarget = spotifySearchTarget,
         )
     }
 

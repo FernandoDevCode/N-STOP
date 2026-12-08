@@ -111,7 +111,7 @@ class StashMediaSourceFactory(
     fun dataSourceFactoryFor(mediaItem: MediaItem): DataSource.Factory {
         if (mediaItem.localConfiguration?.uri?.scheme == STASH_RESOLVE_SCHEME) return lazyDataSourceFactory
         streamingTrackId(mediaItem)?.let {
-            return streamingFactory.createUncachedDataSourceFactory(it, mediaItem.exactYouTubeId())
+            return streamingFactory.createUncachedDataSourceFactory(it, mediaItem.exactYouTubeId(), mediaItem.spotifySearchTarget())
         }
         if (isJioSaavnOrigin(mediaItem)) return jioSaavnDataSourceFactory
         return localDataSourceFactory
@@ -127,7 +127,7 @@ class StashMediaSourceFactory(
         // Order matches existing precedence: YouTube-trackId refresh chain first,
         // then JioSaavn authed-HTTP, then local/default.
         streamingTrackId(mediaItem)?.let { trackId ->
-            return streamingFactory.create(trackId, mediaItem.exactYouTubeId()).createMediaSource(mediaItem)
+            return streamingFactory.create(trackId, mediaItem.exactYouTubeId(), mediaItem.spotifySearchTarget()).createMediaSource(mediaItem)
         }
         if (isJioSaavnOrigin(mediaItem)) {
             return jioSaavnFactory.createMediaSource(mediaItem)

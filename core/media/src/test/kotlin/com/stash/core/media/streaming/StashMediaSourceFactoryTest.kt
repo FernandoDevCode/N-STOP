@@ -1,6 +1,10 @@
 package com.stash.core.media.streaming
 
+import android.os.Bundle
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.datasource.DataSource
+import com.stash.data.ytmusic.RecordingTarget
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.test.core.app.ApplicationProvider
@@ -90,6 +94,29 @@ class StashMediaSourceFactoryTest {
 
         verify(exactly = 1) { streamingFactory.create(99L) }
         verify(exactly = 1) { innerFactory.createMediaSource(yt) }
+    }
+
+    @Test
+    fun spotifySearchItem_passesTheSameSelectionToPlaybackAndCast() {
+        val target = RecordingTarget("Title", "Artist", "Edition", 120_123L, false,
+            "2026", "spotify:track:" + "A".repeat(22))
+        val extras = Bundle().apply {
+            putString(StreamingMediaSourceFactory.EXTRA_EXACT_YOUTUBE_ID, "ABCDEFGHIJK")
+            putSpotifySearchTarget(target)
+        }
+        val media = MediaItem.Builder().setUri("https://youtube.example/v.m4a")
+            .setMediaMetadata(MediaMetadata.Builder().setExtras(extras).build()).build()
+        val playerFactory: MediaSource.Factory = mockk(relaxed = true)
+        val castFactory: DataSource.Factory = mockk()
+        every { streamingFactory.create(99L, "ABCDEFGHIJK", target) } returns playerFactory
+        every { streamingFactory.createUncachedDataSourceFactory(99L, "ABCDEFGHIJK", target) } returns castFactory
+        val factory = newFactory(streamingTrackId = { 99L })
+
+        factory.createMediaSource(media)
+        assertThat(factory.dataSourceFactoryFor(media)).isSameInstanceAs(castFactory)
+        verify(exactly = 1) { streamingFactory.create(99L, "ABCDEFGHIJK", target) }
+        verify(exactly = 1) { playerFactory.createMediaSource(media) }
+        verify(exactly = 1) { streamingFactory.createUncachedDataSourceFactory(99L, "ABCDEFGHIJK", target) }
     }
 
     @Test

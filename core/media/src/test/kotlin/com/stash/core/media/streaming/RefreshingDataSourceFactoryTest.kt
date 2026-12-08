@@ -6,6 +6,10 @@ import androidx.media3.datasource.HttpDataSource
 import com.google.common.truth.Truth.assertThat
 import com.stash.core.data.db.dao.TrackDao
 import com.stash.core.data.db.entity.TrackEntity
+import com.stash.data.ytmusic.RecordingTarget
+import android.os.Bundle
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -60,6 +64,7 @@ class RefreshingDataSourceFactoryTest {
         trackId: Long = 42L,
         lastRefreshed: AtomicReference<String?> = AtomicReference(null),
         exactYouTubeId: String? = null,
+        spotifySearchTarget: RecordingTarget? = null,
     ): RefreshingDataSource =
         RefreshingDataSource(
             inner = fakeInner,
@@ -69,6 +74,7 @@ class RefreshingDataSourceFactoryTest {
             trackDao = fakeTrackDao,
             lastRefreshed = lastRefreshed,
             exactYouTubeId = exactYouTubeId,
+            spotifySearchTarget = spotifySearchTarget,
         )
 
     private fun staleSpec(): DataSpec = DataSpec.Builder()
@@ -295,6 +301,63 @@ class RefreshingDataSourceFactoryTest {
         assertThrows403 { newSource(exactYouTubeId = "ABCDEFGHIJK").open(staleSpec()) }
         coVerify(exactly = 0) { fakeResolver.resolveYouTubeRefresh(any()) }
         verify(exactly = 0) { fakeCache.get(any()) }
+    }
+
+    @Test
+    fun spotifyTargetRoundTrip_preservesUnknownFieldsAndEdition() {
+        val target = RecordingTarget("Track", "Artist", null, 120_123L, null, "2026", "spotify:track:" + "A".repeat(22))
+        val extras = Bundle().apply { putSpotifySearchTarget(target) }
+        val media = MediaItem.Builder().setMediaMetadata(MediaMetadata.Builder().setExtras(extras).build()).build()
+        assertThat(media.spotifySearchTarget()).isEqualTo(target)
+        assertThat(MediaItem.Builder().build().spotifySearchTarget()).isNull()
+    }
+
+    @Test
+    fun spotifyRefresh_reusesSelectedCatalogEvidenceAndSameByteOffset() {
+        val uri = "spotify:track:" + "A".repeat(22)
+        val stored = track.copy(youtubeId = "ABCDEFGHIJK", spotifyUri = uri)
+        val freshTarget = RecordingTarget("Current title", "Current artist", "Fresh edition", 210_123L, false, "2026", uri)
+        coEvery { fakeTrackDao.getById(42L) } returns stored
+        val spec = youTubeSpec("stale-url", position = 500L)
+        val fresh = youTubeSpec("exact-url", position = 500L).uri.toString()
+        coEvery { fakeResolver.resolveVerifiedSpotifySearch(stored, freshTarget) } returns StreamUrl(fresh, 60_000L, origin = "youtube")
+        val opens = mutableListOf<DataSpec>()
+        every { fakeInner.open(capture(opens)) } throws invalidResponseCodeException(410) andThen 123L
+
+        assertThat(newSource(exactYouTubeId = stored.youtubeId, spotifySearchTarget = freshTarget).open(spec)).isEqualTo(123L)
+        assertThat(opens.map { it.uri.toString() }).containsExactly(spec.uri.toString(), fresh).inOrder()
+        assertThat(opens.map { it.position }).containsExactly(500L, 500L)
+        coVerify(exactly = 1) { fakeResolver.resolveVerifiedSpotifySearch(stored, freshTarget) }
+        coVerify(exactly = 0) { fakeResolver.resolveYouTubeRefresh(any()) }
+        verify(exactly = 0) { fakeCache.get(any()) }
+        verify(exactly = 0) { fakeCache.put(any(), any()) }
+    }
+
+    @Test
+    fun spotifyRefresh_rejectsChangedUriOrProtectionBeforeAndAfterResolution() {
+        val uri = "spotify:track:" + "A".repeat(22)
+        val stored = track.copy(youtubeId = "ABCDEFGHIJK", spotifyUri = uri)
+        val target = RecordingTarget("Track", "Artist", "Album", 210_123L, false, "2026", uri)
+        val spec = youTubeSpec("stale-url", position = 500L)
+        val freshUrl = youTubeSpec("exact-url", position = 500L).uri.toString()
+        every { fakeInner.open(any()) } throws invalidResponseCodeException(403)
+        coEvery { fakeResolver.resolveVerifiedSpotifySearch(stored, target) } returns StreamUrl(freshUrl, 60_000L, origin = "youtube")
+        val changedRows = listOf(stored.copy(spotifyUri = "spotify:track:" + "B".repeat(22)),
+            stored.copy(spotifyUri = null), stored.copy(matchFlagged = true), stored.copy(matchDismissed = true),
+            stored.copy(youtubeId = "ABCDEFGHIJL"))
+        for (changed in changedRows) {
+            coEvery { fakeTrackDao.getById(42L) } returns changed
+            assertThrows403 { newSource(exactYouTubeId = stored.youtubeId, spotifySearchTarget = target).open(spec) }
+        }
+        coVerify(exactly = 0) { fakeResolver.resolveVerifiedSpotifySearch(any(), any()) }
+        for (changed in changedRows) {
+            coEvery { fakeTrackDao.getById(42L) } returnsMany listOf(stored, changed)
+            assertThrows403 { newSource(exactYouTubeId = stored.youtubeId, spotifySearchTarget = target).open(spec) }
+        }
+        coVerify(exactly = changedRows.size) { fakeResolver.resolveVerifiedSpotifySearch(stored, target) }
+        coVerify(exactly = 0) { fakeResolver.resolveYouTubeRefresh(any()) }
+        verify(exactly = 0) { fakeInner.open(match { it.uri.toString() == freshUrl }) }
+        verify(exactly = 0) { fakeCache.put(any(), any()) }
     }
 
     private fun youTubeSpec(host: String, position: Long): DataSpec = DataSpec.Builder()
