@@ -42,13 +42,7 @@ import com.stash.core.ui.visual.*
 /** Home-only palette. Shared typography, artwork loader and host chrome keep their contracts. */
 @Composable
 internal fun SonoraHomeTheme(content: @Composable () -> Unit) {
-    val scheme = if (!LocalVisualDark.current) MaterialTheme.colorScheme else MaterialTheme.colorScheme.copy(
-        background = if (LocalVisualAmoled.current) Color.Black else Color(0xFF0E1115),
-        surface = Color(0xFF191D23), surfaceVariant = Color(0xFF343944),
-        onBackground = Color(0xFFF4F5F7), onSurface = Color(0xFFF4F5F7),
-        onSurfaceVariant = Color(0xFFB4B8C4), outline = Color(0xFF343944),
-        primary = Color(0xFFB8AED5), onPrimary = Color(0xFF0E1115),
-    )
+    val scheme = MaterialTheme.colorScheme
     MaterialTheme(colorScheme = scheme) {
         CompositionLocalProvider(LocalContentColor provides scheme.onBackground, content = content)
     }
@@ -79,10 +73,10 @@ internal fun SonoraMixCard(title: String, artUrl: String?, source: MusicSource,
 @Composable
 internal fun SonoraContentCard(card: VisualCard, onClick: () -> Unit,
     onLongPress: (() -> Unit)? = null, modifier: Modifier = Modifier) {
-    Column(modifier.width(136.dp).combinedClickable(onClick = onClick, onLongClick = onLongPress)
+    Column(modifier.width(142.dp).combinedClickable(onClick = onClick, onLongClick = onLongPress)
         .semantics(mergeDescendants = true) { contentDescription = listOf(card.title, card.subtitle).filter { it.isNotBlank() }.joinToString(", ") }) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(VisualDesign.Radius.Card))
-            .background(VisualDesign.Surface).border(.5.dp, VisualDesign.Border, RoundedCornerShape(VisualDesign.Radius.Card))) {
+            .background(VisualDesign.Surface)) {
             if (card.liked) Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(VisualDesign.Surface, VisualDesign.Accent.copy(alpha = .18f)))), contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.Favorite, null, Modifier.size(38.dp), tint = VisualDesign.Accent)
             } else SonoraArtwork(card.artwork, Modifier.fillMaxSize())
@@ -129,25 +123,19 @@ internal fun SonoraGenreFilters(filters: List<String>, selected: String, onSelec
             ) {
                 Box(
                     Modifier
-                        .height(34.dp)
+                        .heightIn(min = 34.dp)
                         .background(
-                            if (active) MaterialTheme.colorScheme.surfaceVariant
-                            else VisualDesign.Surface.copy(alpha = .38f),
+                            if (active) VisualDesign.Ink
+                            else MaterialTheme.colorScheme.surfaceVariant,
                             shape,
                         )
-                        .border(
-                            if (active) 1.dp else .5.dp,
-                            if (active) MaterialTheme.colorScheme.onSurface.copy(alpha = .52f)
-                            else MaterialTheme.colorScheme.outline.copy(alpha = .27f),
-                            shape,
-                        )
-                        .padding(horizontal = 13.dp),
+                        .padding(horizontal = 13.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         displayLabel,
                         style = VisualDesign.Caption,
-                        color = if (active) VisualDesign.Ink else VisualDesign.Muted,
+                        color = if (active) VisualDesign.Background else VisualDesign.Muted,
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -161,7 +149,7 @@ internal fun SonoraGenreFilters(filters: List<String>, selected: String, onSelec
 @Composable
 internal fun SonoraSectionTitle(title: String, modifier: Modifier = Modifier, actionText: String? = null,
     onActionClick: (() -> Unit)? = null) {
-    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = VisualDesign.Gutter).padding(bottom = 10.dp)) {
+    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = VisualDesign.Gutter).padding(bottom = 14.dp)) {
         val density = LocalDensity.current
         val actionWidth = with(density) { rememberTextMeasurer().measure(actionText.orEmpty(), VisualDesign.Caption).size.width.toDp() + 24.dp }
         val stacked = actionText != null && maxWidth - actionWidth < 160.dp * density.fontScale
