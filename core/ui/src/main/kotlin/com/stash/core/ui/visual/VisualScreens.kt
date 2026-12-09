@@ -57,10 +57,8 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
     }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(
         top = if (state.page == VisualPage.Home) 16.dp else 0.dp, bottom = VisualDesign.Space.Section)) {
-        if (state.page != VisualPage.Home) item("header") { VisualHeader(actions) }
-        if (heading.isNotEmpty()) item("heading") {
-            Text(heading, Modifier.padding(horizontal = VisualDesign.Gutter).padding(top = 4.dp, bottom = 20.dp).semantics { heading() },
-                style = VisualDesign.PageTitle)
+        if (state.page != VisualPage.Home) item("header") {
+            VisualHeader(actions, title = heading)
         }
         if (state.filters.isNotEmpty()) item("filters") {
             VisualFilters(state.filters, state.selectedFilter, actions.onFilter)
@@ -95,7 +93,7 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
                 val openingSections = if (state.page == VisualPage.Explore) sections.take(1) else emptyList()
                 openingSections.forEach { section -> item("section:${section.id}") {
                     VisualSectionTitle(section.title, actions.onSection?.let { callback -> { callback(section.id) } })
-                    VisualRail(section, actions.onCard, artwork)
+                    VisualRail(section, actions.onCard, artwork, emphasized = true)
                     Spacer(Modifier.height(VisualDesign.Space.Section))
                 } }
                 if (state.categories.isNotEmpty()) item("categories") {
@@ -105,7 +103,8 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
                 }
                 sections.drop(openingSections.size).forEach { section -> item("section:${section.id}") {
                     VisualSectionTitle(section.title, actions.onSection?.let { callback -> { callback(section.id) } })
-                    VisualRail(section, actions.onCard, artwork)
+                    VisualRail(section, actions.onCard, artwork,
+                        emphasized = state.page == VisualPage.Radio && section.id == sections.firstOrNull()?.id)
                     Spacer(Modifier.height(VisualDesign.Space.Section))
                 } }
                 items(state.rows, key = { it.id }) { card -> VisualLibraryRow(card,
@@ -116,10 +115,13 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
     }
 }
 
-@Composable fun VisualHeader(actions: VisualActions, modifier: Modifier = Modifier) {
+@Composable fun VisualHeader(actions: VisualActions, modifier: Modifier = Modifier, title: String = "SONORA") {
+    val isBrand = title == "SONORA"
+    val titleStyle = if (isBrand) VisualDesign.Brand else VisualDesign.PageTitle
+    val titleModifier = if (isBrand) Modifier else Modifier.semantics { heading() }
     BoxWithConstraints(modifier.fillMaxWidth().testTag("visual-header")) {
         val density = LocalDensity.current
-        val brandWidth = rememberTextMeasurer().measure("SONORA", VisualDesign.Brand, softWrap = false).size.width
+        val brandWidth = rememberTextMeasurer().measure(title, titleStyle, softWrap = false).size.width
         val buttonCount = 1 + (if (actions.onCast != null) 1 else 0) + (if (actions.onNotifications != null) 1 else 0)
         val stacked = with(density) { brandWidth.toDp() + VisualDesign.Size.Control * buttonCount + 38.dp > maxWidth }
         val controls: @Composable () -> Unit = {
@@ -128,10 +130,10 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
             VisualHeaderButton(VisualHeaderSymbol.Settings, "Configurações", actions.onSettings)
         }
         if (stacked) Column(Modifier.fillMaxWidth().padding(start = VisualDesign.Gutter, end = 18.dp, top = 12.dp)) {
-            Text("SONORA", style = VisualDesign.Brand, color = VisualDesign.Ink, maxLines = 1)
+            Text(title, modifier = titleModifier, style = titleStyle, color = VisualDesign.Ink, maxLines = if (isBrand) 1 else 3)
             Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) { controls() }
         } else Row(Modifier.fillMaxWidth().heightIn(min = VisualDesign.Size.Chrome).padding(start = VisualDesign.Gutter, end = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("SONORA", style = VisualDesign.Brand, color = VisualDesign.Ink, maxLines = 1, modifier = Modifier.weight(1f))
+            Text(title, style = titleStyle, color = VisualDesign.Ink, maxLines = if (isBrand) 1 else 2, modifier = titleModifier.weight(1f))
             controls()
         }
     }
@@ -266,11 +268,13 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
     }
 }
 
-@Composable fun VisualRail(section: VisualSection, onCard: (String) -> Unit, artwork: VisualArtwork = { url, size -> VisualCover(url, size) }) {
+@Composable fun VisualRail(section: VisualSection, onCard: (String) -> Unit, artwork: VisualArtwork = { url, size -> VisualCover(url, size) },
+    emphasized: Boolean = false) {
     val cards = section.cards; val compact = section.compact; val plain = section.plain
     LazyRow(modifier = Modifier.testTag("visual-rail-${section.id}"), contentPadding = PaddingValues(horizontal = VisualDesign.Gutter), horizontalArrangement = Arrangement.spacedBy(VisualDesign.Space.Rail)) {
         items(cards, key = { it.id }) { card ->
-            VisualRailCard(card, { onCard(card.id) }, compact = compact, plain = plain, artwork = artwork)
+            VisualRailCard(card, { onCard(card.id) }, compact = compact, plain = plain, artwork = artwork,
+                emphasized = emphasized)
         }
     }
 }
@@ -410,8 +414,10 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
 /** A single shared card for hosts with lazy paging and Android-only context menus. */
 @Composable fun VisualRailCard(card: VisualCard, onClick: () -> Unit, onMore: (() -> Unit)? = null,
     compact: Boolean = false, plain: Boolean = false,
-    artwork: VisualArtwork = { url, size -> VisualCover(url, size) }) {
-            val width = if (compact) VisualDesign.Size.RecentWidth else if (plain) VisualDesign.Size.AlbumWidth else VisualDesign.Size.CardWidth
+    artwork: VisualArtwork = { url, size -> VisualCover(url, size) },
+    emphasized: Boolean = false) {
+            val width = if (compact) VisualDesign.Size.RecentWidth else if (plain) VisualDesign.Size.AlbumWidth
+                else if (emphasized) 172.dp else VisualDesign.Size.CardWidth
             val shape = RoundedCornerShape(VisualDesign.Radius.Card)
             Column(Modifier.width(width).combinedClickable(onClick = onClick, onLongClick = onMore)) {
                 Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape)) {
