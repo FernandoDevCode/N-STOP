@@ -157,6 +157,40 @@ class SonoraStage3SurfaceTest(private val width: Int, private val height: Int, p
         compose.runOnIdle { check(destination == VisualPage.Library) }
     }
 
+    @Test fun discoveryUsesEditorialRailGeometryAndKeepsActions() {
+        val opened = mutableListOf<String>()
+        var settingsOpened = false
+        val state = VisualScreenState(
+            page = VisualPage.Explore,
+            sections = listOf(
+                VisualSection("first", "Para você", listOf(VisualCard("one", "Primeiro mix", ""))),
+                VisualSection("second", "Redescobrir", listOf(VisualCard("two", "Segundo mix", ""))),
+            ),
+            status = VisualStatus.Content,
+        )
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
+                VisualTheme {
+                    Box(Modifier.requiredSize(width.dp, height.dp)) {
+                        VisualScreen(state, VisualActions(onCard = { opened += it },
+                            onSettings = { settingsOpened = true }),
+                            artwork = { _, modifier -> Box(modifier) })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Explorar").assertIsDisplayed()
+        compose.onNodeWithText("SONORA").assertDoesNotExist()
+        compose.onNodeWithTag("visual-rail-artwork-one", useUnmergedTree = true)
+            .assertWidthIsEqualTo(172.dp).assertHeightIsEqualTo(172.dp)
+        compose.onNodeWithText("Primeiro mix").performClick()
+        compose.onNodeWithContentDescription("Configurações").performClick()
+        compose.runOnIdle {
+            check(opened == listOf("one"))
+            check(settingsOpened)
+        }
+    }
+
     companion object {
         @JvmStatic @Parameters(name = "{0}x{1}-font{2}")
         fun sizes() = listOf(arrayOf<Any>(360, 640, 1f))
