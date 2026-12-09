@@ -2,6 +2,11 @@ package com.stash.core.data.sync.workers
 
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import com.stash.core.data.R
+import com.stash.core.data.sync.classifier.DownloadFailureClassifier
+import com.stash.core.data.sync.classifier.DownloadPhase
+import com.stash.core.data.sync.classifier.FailureContext
 import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.Constraints
@@ -116,7 +121,10 @@ class DiscoveryDownloadWorker @AssistedInject constructor(
      */
     private suspend fun safeUpdateForeground(title: String, text: String, progress: Float) {
         runCatching { setForeground(buildForegroundInfo(title, text, progress)) }
-            .onFailure { Log.w(TAG, "setForeground failed (likely test env or foreground-restricted): $title / $text", it) }
+            .onFailure {
+                if (it is CancellationException) throw it
+                Log.w(TAG, "setForeground failed (likely test env or foreground-restricted): $title / $text", it)
+            }
     }
 
     override suspend fun doWork(): Result {
@@ -139,47 +147,39 @@ class DiscoveryDownloadWorker @AssistedInject constructor(
 
         Log.i(TAG, "draining ${pending.size} discovery download(s)")
 
-        // Count downloads that produced NEW playable content this run. Only a
-        // non-zero count is allowed to chain the mix refresh — an all-FAILED /
-        // Unmatched / Deferred / blocked run surfaces nothing new, so chaining
-        // would just re-spin the worker cycle for no benefit.
-        var completed = 0
-
-        for ((index, queueItem) in pending.withIndex()) {
-            safeUpdateForeground(
-                title = NOTIFICATION_TITLE,
-                text = "${index + 1} of ${pending.size}",
-                progress = (index.toFloat() / pending.size),
-            )
-
-            try {
-                if (processQueueItem(queueItem)) completed++
-            } catch (cancelled: CancellationException) {
-                // NonCancellable around the status read ONLY. The child job is
-                // already cancelled, so a bare suspend DAO call throws instead
-                // of answering — and a per-item cancel would be indistinguishable
-                // from WorkManager stopping the whole worker. The rethrow below
-                // still propagates a genuine worker-wide cancellation.
-                val userCancelled = withContext(NonCancellable) {
-                    val skipped = downloadQueueDao.getStatusById(queueItem.id) == DownloadStatus.SKIPPED
-                    // WorkManager stopped the worker (an unmet constraint, the OS
-                    // reclaiming the job): hand the claim back so the rerun can take
-                    // the row — claimForDownload skips IN_PROGRESS, which stranded
-                    // manual downloads (this partition) until the next sync.
-                    if (!skipped) downloadQueueDao.releaseClaim(queueItem.id)
-                    skipped
+        // This queue may contain hundreds of automatic likes. Admit only a
+        // bounded number of tracks, with an audio-aware gate and no coroutine
+        // per pending song. Keep every row's original atomic claim.
+        val started = System.nanoTime()
+        safeUpdateForeground(
+            title = NOTIFICATION_TITLE,
+            text = applicationContext.getString(R.string.sonora_download_batch_remaining, pending.size),
+            progress = 0f,
+        )
+        val completed = drainDiscoveryRows(
+            pending = pending,
+            audioActive = {
+                // Conservative: respect music played by any Android app.
+                runCatching {
+                    (applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
+                        ?.isMusicActive == true
+                }.getOrDefault(false)
+            },
+            process = ::processWithCancellation,
+            onProcessed = { processed ->
+                val elapsedSeconds = (System.nanoTime() - started) / 1_000_000_000.0
+                val estimate = discoveryQueueEstimate(pending.size, processed, elapsedSeconds)
+                val description = if (estimate == null) {
+                    applicationContext.getString(R.string.sonora_download_batch_remaining, pending.size - processed)
+                } else {
+                    applicationContext.getString(
+                        R.string.sonora_download_batch_estimate,
+                        pending.size - processed, estimate.rowsPerMinute, estimate.minutesRemaining,
+                    )
                 }
-                // Either way, a track handed back for a better copy
-                // (markForReplacement) that stopped before its row recorded a
-                // new file gets its kept file back as its download, or it drops
-                // out of the Library. A no-op for every other track.
-                fileReplacement.restoreAfterStop(queueItem.trackId)
-                if (!userCancelled) {
-                    throw cancelled
-                }
-                Log.i(TAG, "Cancelled discovery queue item ${queueItem.id}")
-            }
-        }
+                safeUpdateForeground(NOTIFICATION_TITLE, description, processed.toFloat() / pending.size)
+            },
+        )
 
         // Only chain when this run produced new playable content. An all-
         // FAILED / Unmatched / Deferred / blocked drain surfaces nothing new,
@@ -191,6 +191,25 @@ class DiscoveryDownloadWorker @AssistedInject constructor(
             Log.d(TAG, "drained ${pending.size} row(s) but completed 0 — not chaining refresh")
         }
         return Result.success()
+    }
+
+    private suspend fun processWithCancellation(queueItem: DownloadQueueEntity): Boolean {
+        return try {
+            processQueueItem(queueItem)
+        } catch (cancelled: CancellationException) {
+            // The independently cancellable child may have been skipped by the
+            // user, or Android may have stopped the entire worker. Restore its
+            // kept file even if the parent coroutine has already been cancelled.
+            val skipped = withContext(NonCancellable) {
+                val userCancelled = downloadQueueDao.getStatusById(queueItem.id) == DownloadStatus.SKIPPED
+                if (!userCancelled) downloadQueueDao.releaseClaim(queueItem.id)
+                fileReplacement.restoreAfterStop(queueItem.trackId)
+                userCancelled
+            }
+            if (!skipped) throw cancelled
+            Log.i(TAG, "Cancelled discovery queue item ${queueItem.id}")
+            false
+        }
     }
 
     /** Runs one discovery row in its own cancellable child, never the worker Job. */
@@ -351,7 +370,9 @@ class DiscoveryDownloadWorker @AssistedInject constructor(
         downloadQueueDao.incrementRetryCount(queueItem.id)
         downloadQueueDao.failIfInProgress(
             id = queueItem.id,
-            failureType = DownloadFailureType.UNKNOWN,
+            failureType = DownloadFailureClassifier().classify(
+                FailureContext(phase = DownloadPhase.DOWNLOADING, errorText = outcome.error),
+            ),
             errorMessage = outcome.error.take(500),
             completedAt = System.currentTimeMillis(),
         )

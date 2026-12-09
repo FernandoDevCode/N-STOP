@@ -194,7 +194,7 @@ class DiscoveryDownloadWorkerTest {
         }
     }
 
-    @Test fun `failed outcome marks FAILED with UNKNOWN`() = runTest {
+    @Test fun `timeout outcome marks FAILED with NETWORK`() = runTest {
         val entry = entry(id = 100L, trackId = 1L)
         coEvery { downloadQueueDao.pendingDiscoveryDownloads() } returns listOf(entry)
         coEvery { trackDao.getById(1L) } returns stubTrack(1L)
@@ -209,7 +209,7 @@ class DiscoveryDownloadWorkerTest {
             downloadQueueDao.failIfInProgress(
                 id = 100L,
                 errorMessage = match { it.contains("yt-dlp timeout") },
-                failureType = DownloadFailureType.UNKNOWN,
+                failureType = DownloadFailureType.NETWORK,
                 completedAt = any(),
                 rejectedVideoId = any(),
             )
