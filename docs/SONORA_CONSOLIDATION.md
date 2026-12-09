@@ -73,3 +73,10 @@
 - **Qualidade:** ainda não validada com músicas reais do usuário; o peso artístico continua uma aproximação baseada em sinais públicos, sem modelo treinado de avaliação musical.
 - **CI:** executar compilação, suítes de testes e revisão do workflow mais recente antes de qualquer merge. Quando este registro foi criado, os jobs estavam na fila (não aprovados). O APK só pode sair do SHA integrado na `nonstop`.
 - **Teste no aparelho:** validar reprodução das músicas sugeridas, tempo de preenchimento no primeiro uso, variedade de gêneros e disponibilidade de dados de Spotify/Last.fm/YouTube Music antes de declarar a experiência concluída.
+
+## v242 — fila de downloads das Curtidas (2026-12-09)
+
+- A fila de downloads solicitados fora do sync admite até três grupos de faixas distintas; duplicatas de uma faixa mantêm execução serial e os claims originais. Novos itens pendentes vêm antes de falhas elegíveis para retry. Se houver áudio ativo no Android, limita novas admissões a uma faixa após as demais terminarem; não cancela downloads nem garante reserva de banda. O limite global já existente permanece.
+- A notificação calcula ritmo médio de processamento e ETA do lote atual somente com amostras reais; não promete sucesso de todas as faixas nem mede MB/s. A fila e o histórico continuam nas telas existentes.
+- Reutiliza o classificador de falhas; busca de gravação incompleta não vira NO_MATCH automaticamente. Acertos do cache persistente são promovidos sem estender sua validade. Mantém o critério de áudio verificado e o cache versionado; não persiste falhas de busca. Todas as tentativas yt-dlp compartilham o teto de dez minutos por execução de download; arquivos temporários malsucedidos são removidos.
+- Sem mudança de esquema do banco, player, qualidade, autenticação, IDs ou assinatura. Testes de concorrência, áudio ativo, ordem, duplicatas, estimativa e classificação. CI e medições de throughput e compatibilidade no Redmi são gates separados; não há ganho medido antes de teste real.

@@ -292,15 +292,20 @@ class DownloadManager @Inject constructor(
             if (current.spotifyUri != track.spotifyUri || current.matchFlagged || current.matchDismissed) {
                 return TrackDownloadResult.Unmatched()
             }
-            val candidate = try {
-                recordingResolver.resolve(com.stash.data.ytmusic.RecordingTarget(
+            val lookup = try {
+                recordingResolver.resolveForDownload(com.stash.data.ytmusic.RecordingTarget(
                     current.title, current.artist, current.album, current.durationMs, current.explicit, spotifyUri = current.spotifyUri,
                 ))
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (_: Exception) {
                 return TrackDownloadResult.Failed("Recording lookup failed; retry later")
-            } ?: return TrackDownloadResult.Unmatched()
+            }
+            val candidate = lookup.candidate ?: return if (lookup.incomplete) {
+                TrackDownloadResult.Failed("Recording lookup incomplete; retry later")
+            } else {
+                TrackDownloadResult.Unmatched()
+            }
             if (trackDao.persistVerifiedSpotifyTrack(current.copy(youtubeId = candidate.videoId)) != track.id) {
                 return TrackDownloadResult.Unmatched()
             }

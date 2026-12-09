@@ -161,6 +161,7 @@ class DownloadExecutor @Inject constructor(
         // removes those leftovers at the next yt-dlp initialisation.
         val cookieFile = YtCookieFiles.newFile(context.noBackupFilesDir, YtCookieFiles.DOWNLOAD_PREFIX)
         val cookie = tokenManager.getYouTubeCookie()
+        var successful = false
         try {
             // Written inside the try, so a write that fails part-way is deleted too.
             if (cookie != null) {
@@ -193,13 +194,20 @@ class DownloadExecutor @Inject constructor(
             // non-empty file or it doesn't, and that check IS the verification.
             // Default client set stays the last resort so broad-catalog coverage
             // — the whole reason the YouTube download path exists — never regresses.
-            PreviewUrlExtractor.FAST_PLAYER_CLIENTS
-                .firstNotNullOfOrNull { client ->
-                    runYtDlp(url, outputDir, outputTemplate, filename, qualityArgs, cookiePath, client, onProgress)
-                        .takeIf { it is DownloadResult.Success }
-                }
-                ?: runYtDlp(url, outputDir, outputTemplate, filename, qualityArgs, cookiePath, null, onProgress)
+            // One wall-clock budget for all client attempts combined. A
+            // timeout must not hold a slot for ten minutes *per client*.
+            val result = withTimeoutOrNull(YTDLP_DOWNLOAD_TIMEOUT_MS) {
+                PreviewUrlExtractor.FAST_PLAYER_CLIENTS
+                    .firstNotNullOfOrNull { client ->
+                        runYtDlp(url, outputDir, outputTemplate, filename, qualityArgs, cookiePath, client, onProgress)
+                            .takeIf { it is DownloadResult.Success }
+                    }
+                    ?: runYtDlp(url, outputDir, outputTemplate, filename, qualityArgs, cookiePath, null, onProgress)
+            } ?: DownloadResult.Error("yt-dlp timed out (total attempt budget)")
+            successful = result is DownloadResult.Success
+            result
         } finally {
+            if (!successful) deleteStaleOutputs(outputDir, filename)
             if (cookieFile.exists()) cookieFile.delete()
         }
     }
