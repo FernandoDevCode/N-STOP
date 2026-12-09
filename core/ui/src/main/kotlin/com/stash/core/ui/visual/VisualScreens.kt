@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -58,7 +59,7 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
         top = if (state.page == VisualPage.Home) 16.dp else 0.dp, bottom = VisualDesign.Space.Section)) {
         if (state.page != VisualPage.Home) item("header") { VisualHeader(actions) }
         if (heading.isNotEmpty()) item("heading") {
-            Text(heading, Modifier.padding(horizontal = VisualDesign.Gutter).padding(bottom = 12.dp),
+            Text(heading, Modifier.padding(horizontal = VisualDesign.Gutter).padding(top = 4.dp, bottom = 20.dp).semantics { heading() },
                 style = VisualDesign.PageTitle)
         }
         if (state.filters.isNotEmpty()) item("filters") {
@@ -148,17 +149,15 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
                 // Minimums retain the reference proportions without constraining enlarged text.
                 val minimum = if (filters.size == 4 && maxWidth >= 360.dp)
                     unit * listOf(1f, 1.02f, 1.08f, 1.22f)[index] else 76.dp
-                Box(Modifier.heightIn(min = 33.dp).widthIn(min = minimum.coerceAtMost(maximum), max = maximum).clip(shape)
-                    .background(VisualDesign.filterSurface(active))
-                    .border(if (active) .8.dp else .5.dp,
-                        if (!LocalVisualDark.current) VisualDesign.Border else if (active) VisualDesign.FilterSelectedBorder else VisualDesign.FilterIdleBorder, shape)
+                Box(Modifier.heightIn(min = 48.dp).widthIn(min = minimum.coerceAtMost(maximum), max = maximum).clip(shape)
+                    .background(if (active) VisualDesign.Ink else MaterialTheme.colorScheme.surfaceVariant)
                     .selectable(active, role = Role.Tab,
                         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                         indication = null) { onSelect(label) }
                     .padding(horizontal = 14.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
                     Text(label, textAlign = TextAlign.Center,
                         style = VisualDesign.Caption.copy(fontWeight = if (active) FontWeight.Medium else FontWeight.Normal),
-                        color = if (active) VisualDesign.Ink else VisualDesign.Muted)
+                        color = if (active) VisualDesign.Background else VisualDesign.Muted)
                 }
             }
         }
@@ -176,14 +175,7 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
 @Composable fun VisualSearchField(query: String, onQuery: (String) -> Unit, onSearch: () -> Unit, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(25.dp)
     Row(modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
-        .background(Brush.verticalGradient(
-            if (LocalVisualDark.current) listOf(Color(0xFF2D333D), Color(0xFF232832))
-            else listOf(Color(0xFFF3F5F8), Color(0xFFFFFFFF))
-        ))
-        .border(1.dp,
-            if (LocalVisualDark.current) Color.White.copy(alpha = .19f)
-            else Color(0xFF212935).copy(alpha = .16f),
-            shape).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        .background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.Search, null, Modifier.size(23.dp), tint = VisualDesign.Muted)
         Spacer(Modifier.width(VisualDesign.Space.Medium))
         BasicTextField(query, onQuery, Modifier.weight(1f).padding(vertical = 12.dp)
@@ -192,7 +184,7 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
             cursorBrush = androidx.compose.ui.graphics.SolidColor(VisualDesign.Accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-            decorationBox = { inner -> Box { if (query.isEmpty()) Text("O que você quer ouvir?", style = VisualDesign.Caption, color = VisualDesign.Muted); inner() } })
+            decorationBox = { inner -> Box { if (query.isEmpty()) Text("O que você quer ouvir?", style = VisualDesign.Body, color = VisualDesign.Muted); inner() } })
         if (query.isNotEmpty()) VisualIcon(Icons.Outlined.Close, "Limpar busca", { onQuery("") })
         if (query.isNotEmpty()) VisualIcon(Icons.Outlined.ArrowForward, "Buscar", onSearch)
     }
@@ -254,7 +246,7 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
 }
 
 @Composable fun VisualSectionTitle(title: String, onMore: (() -> Unit)? = null) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = VisualDesign.Gutter).padding(bottom = 10.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = VisualDesign.Gutter).padding(bottom = 14.dp)) {
         val density = LocalDensity.current
         val actionWidth = with(density) { rememberTextMeasurer().measure("Mostrar tudo", VisualDesign.Caption.copy(fontSize = 10.sp)).size.width.toDp() + 30.dp }
         val stacked = onMore != null && maxWidth - actionWidth < 160.dp * density.fontScale
@@ -265,10 +257,10 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
             } }
         }
         if (stacked) Column(Modifier.fillMaxWidth()) {
-            Text(title, style = VisualDesign.Heading, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(title, Modifier.semantics { heading() }, style = VisualDesign.Heading, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Box(Modifier.align(Alignment.End)) { action() }
         } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), style = VisualDesign.Heading, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(title, Modifier.weight(1f).semantics { heading() }, style = VisualDesign.Heading, maxLines = 2, overflow = TextOverflow.Ellipsis)
             action()
         }
     }
@@ -304,11 +296,11 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
 @Composable fun VisualLibraryRow(card: VisualCard, onOpen: () -> Unit, onMore: () -> Unit, artwork: VisualArtwork = { url, size -> VisualCover(url, size) }) {
     Row(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = onMore).padding(start = 20.dp, end = 10.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
         val shape = if (card.round) CircleShape else RoundedCornerShape(6.dp)
-        Box(Modifier.size(66.dp).clip(shape)) {
+        Box(Modifier.size(58.dp).clip(shape)) {
             if (card.liked) LikedArtwork(Modifier.fillMaxSize()) else artwork(card.artwork, Modifier.fillMaxSize())
         }
-        Column(Modifier.weight(1f).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(card.title, style = VisualDesign.Body.copy(fontWeight = FontWeight.SemiBold), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(card.title, style = VisualDesign.CardTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (card.subtitle.isNotBlank()) Text(card.subtitle, style = VisualDesign.Caption, color = VisualDesign.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         VisualIcon(Icons.Outlined.MoreHoriz, "Opções de ${card.title}", onMore)
@@ -337,8 +329,12 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
                     Column(Modifier.weight(1f).fillMaxHeight().testTag("visual-tab-${destination.name}").selectable(selected, role = Role.Tab,
                         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                         indication = null) { actions.onPage(destination) }
-                        .padding(top = 15.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        VisualNavigationIcon(destination, selected, Modifier.size(VisualDesign.Size.NavigationIcon))
+                        .padding(top = 7.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Box(Modifier.size(width = 42.dp, height = 29.dp).clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) VisualDesign.Ink.copy(alpha = .10f) else Color.Transparent),
+                            contentAlignment = Alignment.Center) {
+                            VisualNavigationIcon(destination, selected, Modifier.size(VisualDesign.Size.NavigationIcon))
+                        }
                         Text(label, maxLines = 1, softWrap = false,
                             style = labelStyle.copy(fontSize = 10.sp * fit),
                             color = if (selected) VisualDesign.Ink else VisualDesign.Muted)
@@ -394,8 +390,8 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
     }
 }
 @Composable private fun LikedArtwork(modifier: Modifier) {
-    Box(modifier.background(Brush.linearGradient(listOf(Color(0xFF4123F5), Color(0xFF794DFF), Color(0xFF3830D4))))) {
-        Icon(Icons.Filled.Favorite, null, Modifier.align(Alignment.Center).size(31.dp), tint = Color.White)
+    Box(modifier.background(Brush.linearGradient(listOf(VisualDesign.Ink.copy(alpha = .22f), VisualDesign.Surface, VisualDesign.Background)))) {
+        Icon(Icons.Filled.Favorite, null, Modifier.align(Alignment.Center).size(31.dp), tint = VisualDesign.Ink)
     }
 }
 @Composable private fun VisualIcon(icon: ImageVector, label: String, onClick: (() -> Unit)?) {
@@ -417,15 +413,12 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
     artwork: VisualArtwork = { url, size -> VisualCover(url, size) }) {
             val width = if (compact) VisualDesign.Size.RecentWidth else if (plain) VisualDesign.Size.AlbumWidth else VisualDesign.Size.CardWidth
             val shape = RoundedCornerShape(VisualDesign.Radius.Card)
-            Column(Modifier.width(width).then(if (!compact && !plain) Modifier.heightIn(min = VisualDesign.Size.CardMinimum * LocalDensity.current.fontScale.coerceAtLeast(1f)) else Modifier)
-                .clip(shape).combinedClickable(onClick = onClick, onLongClick = onMore)
-                .then(if (!compact && !plain) Modifier.background(VisualDesign.cardSurface()) else Modifier)
-                .then(if (!compact && !plain) Modifier.border(1.dp, VisualDesign.Border, shape) else Modifier)) {
-                Box(Modifier.fillMaxWidth().then(if (!compact && !plain) Modifier.height(VisualDesign.Size.CardArtwork) else Modifier.aspectRatio(1f)).clip(shape)) {
+            Column(Modifier.width(width).combinedClickable(onClick = onClick, onLongClick = onMore)) {
+                Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape)) {
                     if (card.liked) LikedArtwork(Modifier.fillMaxSize()) else artwork(card.artwork, Modifier.fillMaxSize())
                 }
-                if (!compact) Column(Modifier.padding(horizontal = if (plain) 0.dp else 9.dp, vertical = if (plain) 7.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(VisualDesign.Space.Tiny)) {
-                    Text(card.title, style = VisualDesign.CardTitle.copy(fontSize = if (plain) 13.sp else 13.5.sp), maxLines = if (plain) 1 else 2, overflow = TextOverflow.Ellipsis)
+                if (!compact) Column(Modifier.padding(top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(VisualDesign.Space.Tiny)) {
+                    Text(card.title, style = VisualDesign.CardTitle, maxLines = if (plain) 1 else 2, overflow = TextOverflow.Ellipsis)
                     if (card.subtitle.isNotBlank()) Text(card.subtitle, style = VisualDesign.CardCaption, color = VisualDesign.Muted, maxLines = if (plain) 1 else 2, overflow = TextOverflow.Ellipsis)
                 }
             }
