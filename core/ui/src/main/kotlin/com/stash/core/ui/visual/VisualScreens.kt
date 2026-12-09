@@ -420,7 +420,7 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
                 else if (emphasized) 172.dp else VisualDesign.Size.CardWidth
             val shape = RoundedCornerShape(VisualDesign.Radius.Card)
             Column(Modifier.width(width).combinedClickable(onClick = onClick, onLongClick = onMore)) {
-                Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape)) {
+                Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).testTag("visual-rail-artwork-${card.id}")) {
                     if (card.liked) LikedArtwork(Modifier.fillMaxSize()) else artwork(card.artwork, Modifier.fillMaxSize())
                 }
                 if (!compact) Column(Modifier.padding(top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(VisualDesign.Space.Tiny)) {
