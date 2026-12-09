@@ -675,7 +675,7 @@ internal fun LibraryContent(
                         LibraryTab.TRACKS -> R.string.sonora_library_downloads
                         else -> R.string.sonora_library_heading
                     }),
-                    style = VisualDesign.HeroTitle.copy(fontSize = 25.sp, lineHeight = 29.sp, letterSpacing = (-.3).sp),
+                    style = VisualDesign.PageTitle,
                     color = VisualDesign.Ink,
                     modifier = Modifier.semantics { heading() },
                 )
@@ -952,27 +952,9 @@ internal fun LibraryContent(
     }
 }
 
-/** Ambient mineral lighting sampled from the reference, isolated to the library. */
-private fun Modifier.libraryAtmosphere(): Modifier = drawWithCache {
-    val base = Brush.verticalGradient(
-        0f to Color(0xFF191C25), .42f to Color(0xFF171B24), 1f to MineralLight.Background,
-    )
-    val upper = Brush.radialGradient(
-        colors = listOf(Color(0x253A4556), Color.Transparent),
-        center = Offset(size.width * .37f, size.height * .04f),
-        radius = size.width * .85f,
-    )
-    val lower = Brush.radialGradient(
-        colors = listOf(Color(0x163A4250), Color.Transparent),
-        center = Offset(size.width * .14f, size.height * .70f),
-        radius = size.width * 1.25f,
-    )
-    onDrawBehind {
-        drawRect(base)
-        drawRect(upper)
-        drawRect(lower)
-    }
-}
+/** A quiet canvas shared with the other collection surfaces. */
+@Composable
+private fun Modifier.libraryAtmosphere(): Modifier = background(VisualDesign.Background)
 
 private enum class LibraryGlyph { Add, Shuffle, Search, Filter, More, Back }
 
@@ -984,7 +966,7 @@ private fun LibraryToolGlyph(glyph: LibraryGlyph, label: String?) {
         if (label != null) Modifier.semantics { contentDescription = label } else Modifier,
     )) {
         withTransform({ scale(size.width / 24f, size.height / 24f, Offset.Zero) }) {
-            val stroke = Stroke(1.45f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val stroke = Stroke(1.55f, cap = StrokeCap.Round, join = StrokeJoin.Round)
             val path = Path()
             when (glyph) {
                 LibraryGlyph.Back -> {

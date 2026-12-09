@@ -1,6 +1,8 @@
 package com.stash.app.navigation
 
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -135,6 +137,12 @@ private fun StashNavGraph(
         navController = navController,
         startDestination = startDestination,
         modifier = modifier,
+        // Transparent top-level screens must not crossfade over each other.
+        // Full player routes retain their explicit synchronized slide transitions.
+        enterTransition = { EnterTransition.None },
+        exitTransition = { ExitTransition.None },
+        popEnterTransition = { EnterTransition.None },
+        popExitTransition = { ExitTransition.None },
     ) {
         composable<HomeRoute> {
             HomeScreen(
