@@ -192,11 +192,7 @@ fun SearchScreen(
 }
 
 @Composable
-fun searchWindowBackground(): Color = when {
-    LocalVisualAmoled.current -> Color.Black
-    LocalVisualDark.current -> Color(0xFF131414)
-    else -> Color(0xFFF7F6F3)
-}
+fun searchWindowBackground(): Color = VisualDesign.Background
 
 @Composable
 internal fun searchSurface(emphasis: Float = .055f): Color =
@@ -453,7 +449,7 @@ private fun SearchHeader(
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val queryLabel = stringResource(R.string.universal_search_query)
-    val fieldShape = RoundedCornerShape(11.dp)
+    val fieldShape = RoundedCornerShape(16.dp)
     var fieldFocused by remember { mutableStateOf(false) }
     val fieldText = VisualDesign.Body.copy(fontSize = 15.sp, lineHeight = 20.sp)
     Column(
@@ -463,7 +459,7 @@ private fun SearchHeader(
         Text(
             stringResource(R.string.nostop_search_title),
             Modifier.semantics { heading() },
-            style = VisualDesign.HeroTitle.copy(fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 36.sp),
+            style = VisualDesign.PageTitle,
         )
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
