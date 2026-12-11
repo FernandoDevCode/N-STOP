@@ -51,6 +51,27 @@ class TrackDaoYoutubeIdClaimTest {
     )
 
     @Test
+    fun `verified shared audio preserves distinct Spotify identities and original claim`() = runTest {
+        val video = "ABCDEFGHIJK"
+        val first = TrackEntity(title = "Lacrymosa", artist = "Evanescence",
+            album = "The Open Door", spotifyUri = "spotify:track:" + "A".repeat(22), youtubeId = video)
+        val firstId = dao.persistVerifiedSpotifyTrack(first)!!
+        val second = first.copy(album = "Compilation", spotifyUri = "spotify:track:" + "B".repeat(22))
+        val secondId = dao.persistVerifiedSpotifyTrack(second)!!
+        org.junit.Assert.assertNotEquals(firstId, secondId)
+        assertEquals(video, dao.getById(firstId)!!.youtubeId)
+        assertNull(dao.getById(secondId)!!.youtubeId)
+        assertEquals(second.spotifyUri, dao.getById(secondId)!!.spotifyUri)
+        assertEquals(secondId, dao.persistVerifiedSpotifyTrack(second)!!)
+        assertEquals(firstId, dao.findByYoutubeId(video)!!.id)
+        val blocked = second.copy(spotifyUri = "spotify:track:" + "C".repeat(22),
+            youtubeId = "ABCDEFGHIJL")
+        val blockedId = dao.persistVerifiedSpotifyTrack(blocked)!!
+        assertNull(dao.persistVerifiedSpotifyTrack(blocked.copy(youtubeId = video)))
+        assertEquals("ABCDEFGHIJL", dao.getById(blockedId)!!.youtubeId)
+    }
+
+    @Test
     fun `the claim skips a video another track owns`() = runTest {
         insert(id = 1L, album = "The Open Door", youtubeId = "open-door-video")
         val flagged = insert(id = 2L, album = "Synthesis", youtubeId = null)

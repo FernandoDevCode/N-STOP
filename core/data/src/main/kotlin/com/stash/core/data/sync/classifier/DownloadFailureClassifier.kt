@@ -25,6 +25,11 @@ class DownloadFailureClassifier @Inject constructor() {
         if (ctx.httpStatus in 401..403) return DownloadFailureType.AUTH_EXPIRED
         if (AUTH_TEXT.any { it in text }) return DownloadFailureType.AUTH_EXPIRED
 
+        // An incomplete lookup is not a missing recording or proof of a network failure.
+        if ("recording lookup incomplete" in text || "recording lookup failed" in text) {
+            return DownloadFailureType.LOOKUP_INCOMPLETE
+        }
+
         // 2. Provider unavailability
         if (PROVIDER_TEXT.any { it in text }) return DownloadFailureType.PROVIDER_UNAVAILABLE
 

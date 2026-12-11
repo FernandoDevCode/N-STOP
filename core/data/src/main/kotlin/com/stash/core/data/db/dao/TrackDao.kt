@@ -347,14 +347,19 @@ interface TrackDao {
         val current = findBySpotifyUri(uri)
         val owner = findByYoutubeId(video)
         if (current == null) {
-            if (owner != null) return reject("audio_owned_by_another_row")
-            return insert(incoming.copy(id = 0L))
+            // A verified recording may serve multiple catalog editions. Keep the
+            // unique legacy audio claim with its owner; persist the new edition
+            // separately and resolve its audio from independent evidence on demand.
+            return insert(incoming.copy(id = 0L, youtubeId = if (owner == null) video else null))
         }
-        if (owner != null && owner.id != current.id) return reject("audio_owned_by_another_row")
         if (current.matchFlagged || current.matchDismissed) return reject("match_flagged_or_dismissed")
         if (current.youtubeId == video) return current.id
         if (current.youtubeId != null || current.matchPickedAt != null || current.isDownloaded) {
             return reject("existing_binding_protected")
+        }
+        if (owner != null && owner.id != current.id) {
+            android.util.Log.d("SpotifyPlaybackDiag", "stage=persist track=${current.id} outcome=verified_shared_audio_unbound")
+            return current.id
         }
         if (updateYoutubeIdIfUnclaimed(current.id, video) != 1) return reject("conditional_binding_update_rejected")
         return current.id

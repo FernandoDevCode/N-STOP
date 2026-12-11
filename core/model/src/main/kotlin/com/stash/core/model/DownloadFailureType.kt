@@ -15,4 +15,5 @@ enum class DownloadFailureType {
     FFMPEG_ERROR,
     STORAGE_ERROR,
     UNKNOWN,
+    LOOKUP_INCOMPLETE,
 }

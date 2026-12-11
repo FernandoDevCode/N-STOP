@@ -259,6 +259,25 @@ class PlayerRepositorySearchPlayIdentityTest {
     }
 
     @Test
+    fun `verified shared recording streams under its own unbound Spotify row`() = runTest {
+        val selected = item("ABCDEFGHIJK").copy(spotifyId = "B".repeat(22))
+        val uri = "spotify:track:${selected.spotifyId}"
+        val stored = TrackEntity(id = 303L, title = selected.title, artist = selected.artist,
+            spotifyUri = uri, youtubeId = null)
+        every { connectivity.isConnected() } returns true
+        every { connectivity.isCellular() } returns false
+        coEvery { musicRepository.ensureVerifiedSpotifyTrack(any()) } returns stored.id
+        coEvery { trackDao.getById(stored.id) } returns stored
+        coEvery { streamResolver.resolveVerifiedSpotifySearch(stored.copy(youtubeId = selected.videoId), any()) } returns stream(selected.videoId)
+        val queued = slot<MediaItem>()
+        every { controller.setMediaItem(capture(queued)) } just Runs
+        assertThat(repo.playExactSearchResult(selected)).isInstanceOf(StreamRoutingResult.Item::class.java)
+        assertThat(queued.captured.mediaMetadata.extras?.getString(EXTRA_TRACK_YOUTUBE_ID)).isEqualTo(selected.videoId)
+        assertThat(queued.captured.spotifySearchTarget()?.spotifyUri).isEqualTo(uri)
+        coVerify(exactly = 1) { streamResolver.resolveVerifiedSpotifySearch(stored.copy(youtubeId = selected.videoId), any()) }
+    }
+
+    @Test
     fun `Spotify identity and protection are checked again after resolving the stream`() = runTest {
         val selected = item("ABCDEFGHIJK").copy(spotifyId = "A".repeat(22))
         val uri = "spotify:track:${selected.spotifyId}"

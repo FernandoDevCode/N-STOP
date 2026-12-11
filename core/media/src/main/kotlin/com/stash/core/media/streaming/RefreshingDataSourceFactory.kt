@@ -9,6 +9,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import com.stash.core.data.db.dao.TrackDao
 import com.stash.core.data.db.entity.TrackEntity
+import com.stash.core.data.db.entity.acceptsVerifiedSpotifySelection
 import com.stash.data.ytmusic.RecordingTarget
 import com.stash.core.model.YouTubeVideoId
 import kotlinx.coroutines.runBlocking
@@ -144,17 +145,17 @@ class RefreshingDataSource(
         runBlocking {
             withTimeoutOrNull(LazyResolvingDataSource.RESOLVE_DEADLINE_MS) {
                 val track = trackDao.getById(trackId) ?: return@withTimeoutOrNull null
-                if (exactYouTubeId != null && (!YouTubeVideoId.isValid(exactYouTubeId) || track.youtubeId != exactYouTubeId)) {
-                    return@withTimeoutOrNull null
-                }
                 val target = spotifySearchTarget
                 if (target == null) {
+                    if (exactYouTubeId != null && (!YouTubeVideoId.isValid(exactYouTubeId) || track.youtubeId != exactYouTubeId)) {
+                        return@withTimeoutOrNull null
+                    }
                     resolver.resolveYouTubeRefresh(track)
                 } else {
                     // The current item was approved with fresh Spotify catalog evidence.
                     // Never re-match it against stale library metadata or another Spotify row.
                     if (!matchesSpotifySelection(track, target)) return@withTimeoutOrNull null
-                    val fresh = resolver.resolveVerifiedSpotifySearch(track, target) ?: return@withTimeoutOrNull null
+                    val fresh = resolver.resolveVerifiedSpotifySearch(track.copy(youtubeId = exactYouTubeId), target) ?: return@withTimeoutOrNull null
                     val current = trackDao.getById(trackId) ?: return@withTimeoutOrNull null
                     fresh.takeIf { matchesSpotifySelection(current, target) }
                 }
@@ -167,8 +168,7 @@ class RefreshingDataSource(
 
     private fun matchesSpotifySelection(track: TrackEntity, target: RecordingTarget): Boolean =
         exactYouTubeId != null && YouTubeVideoId.isValid(exactYouTubeId) &&
-            track.youtubeId == exactYouTubeId && target.spotifyUri != null &&
-            track.spotifyUri == target.spotifyUri && !track.matchFlagged && !track.matchDismissed
+            target.spotifyUri?.let { track.acceptsVerifiedSpotifySelection(it, exactYouTubeId) } == true
 
     private fun DataSpec.withUri(uri: Uri): DataSpec =
         if (uri == this.uri) this else buildUpon().setUri(uri).build()

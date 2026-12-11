@@ -23,13 +23,14 @@ class SyncDiagnosticsContributor @Inject constructor(
     private val engine: MirrorEngine,
     private val handoff: HandoffPrefs,
 ) : DiagnosticsContributor {
-    override val title: String = "Link Stash on the web"
+    override val title: String = "Web linking"
 
     /** Test seam for the clock. */
     internal var nowMs: () -> Long = System::currentTimeMillis
 
     override suspend fun section(): String = buildString {
         appendLine("Feature: ${if (config.enabled) "on" else "off"}")
+        if (!config.enabled) return@buildString
         val space = orNull { store.space() }
         if (space == null) {
             appendLine("Linked: no")
