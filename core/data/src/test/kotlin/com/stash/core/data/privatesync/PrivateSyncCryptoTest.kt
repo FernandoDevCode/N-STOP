@@ -8,7 +8,7 @@ import okhttp3.mockwebserver.MockWebServer
 import java.util.Base64
 
 class PrivateSyncCryptoTest {
-    private fun link() = PrivateSyncLink("test-user", "main", "github_pat_" + "x".repeat(60), PrivateSyncCrypto.newKey())
+    private fun link() = PrivateSyncLink(PrivateSyncLink.OWNER, PrivateSyncLink.BRANCH, "github_pat_" + "x".repeat(60), PrivateSyncCrypto.newKey())
 
     @Test fun encryptedSnapshotRoundTripAndRandomNonce() {
         val link = link()
@@ -33,7 +33,9 @@ class PrivateSyncCryptoTest {
     @Test fun codeRoundTripAndCredentialRedaction() {
         val link = link()
         val code = PrivateSyncCrypto.linkCode(link)
-        assertEquals(link, PrivateSyncCrypto.parseCode(code))
+        assertEquals(link.copy(token = ""), PrivateSyncCrypto.parseCode(code))
+        assertFalse(code.contains(link.token))
+        assertEquals("SONORA1." + link.key, code)
         assertFalse(link.toString().contains(link.token))
         assertFalse(PrivateSyncConfig(link, true).toString().contains(link.key))
         assertTrue(runCatching { PrivateSyncCrypto.parseCode("SONORA1.invalid") }.isFailure)
@@ -48,9 +50,9 @@ class PrivateSyncCryptoTest {
         assertEquals(PrivateSyncError.TOO_LARGE, (error as PrivateSyncException).reason)
     }
 
-    @Test fun refusesPublicRepositoryAndNeverWrites() {
+    @Test fun refusesUnexpectedBranchAndNeverWrites() {
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody("""{"private":false,"full_name":"test-user/Sonora-Sync","default_branch":"main"}"""))
+            server.enqueue(MockResponse().setBody("""{"name":"nonstop"}"""))
             val api = PrivateGitHubClient(base = server.url("/"))
             val error = runCatching { api.verify(link()) }.exceptionOrNull()
             assertEquals(PrivateSyncError.INVALID_REPOSITORY, (error as PrivateSyncException).reason)
@@ -65,7 +67,7 @@ class PrivateSyncCryptoTest {
         val bytes = byteArrayOf(1, 2, 3)
         val encoded = Base64.getEncoder().encodeToString(bytes)
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody("""{"private":true,"full_name":"test-user/Sonora-Sync","default_branch":"main"}"""))
+            server.enqueue(MockResponse().setBody("""{"name":"sonora-sync"}"""))
             server.enqueue(MockResponse().setBody("""{"type":"file","sha":"$sha"}"""))
             server.enqueue(MockResponse().setBody("""{"sha":"$sha","encoding":"base64","content":"$encoded"}"""))
             server.enqueue(MockResponse().setBody("""{"content":{"sha":"$next"}}"""))
@@ -75,13 +77,29 @@ class PrivateSyncCryptoTest {
             assertEquals(next, api.write(link, bytes, sha))
             val requests = List(4) { server.takeRequest() }
             assertEquals("Bearer ${link.token}", requests[0].getHeader("Authorization"))
-            assertEquals("/repos/test-user/Sonora-Sync/contents/library.enc?ref=main", requests[1].path)
-            assertEquals("/repos/test-user/Sonora-Sync/git/blobs/$sha", requests[2].path)
+            assertEquals("/repos/FernandoDevCode/N-STOP/contents/library.enc?ref=sonora-sync", requests[1].path)
+            assertEquals("/repos/FernandoDevCode/N-STOP/git/blobs/$sha", requests[2].path)
             assertEquals("PUT", requests[3].method)
+            assertEquals("/repos/FernandoDevCode/N-STOP/branches/sonora-sync", requests[0].path)
             val body = requests[3].body.readUtf8()
             assertTrue(body.contains(sha))
             assertTrue(body.contains(encoded))
             assertFalse(body.contains(link.token))
+        }
+    }
+
+    @Test fun receiverReadsWithoutTokenAndCannotWrite() {
+        val link = link().copy(token = "")
+        val sha = "a".repeat(40)
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"type":"file","sha":"$sha"}"""))
+            server.enqueue(MockResponse().setBody("""{"sha":"$sha","encoding":"base64","content":"AQID"}"""))
+            val api = PrivateGitHubClient(base = server.url("/"))
+            assertArrayEquals(byteArrayOf(1, 2, 3), api.read(link)!!.bytes)
+            repeat(2) { assertNull(server.takeRequest().getHeader("Authorization")) }
+            val failure = runCatching { api.write(link, byteArrayOf(1), sha) }.exceptionOrNull()
+            assertEquals(PrivateSyncError.WRONG_ROLE, (failure as PrivateSyncException).reason)
+            assertEquals(2, server.requestCount)
         }
     }
 

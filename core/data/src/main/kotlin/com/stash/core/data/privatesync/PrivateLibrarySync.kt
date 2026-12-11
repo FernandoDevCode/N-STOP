@@ -7,7 +7,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonObject
@@ -37,23 +36,14 @@ internal class PrivateGitHubClient(
     private val maxResponse = 12 * 1024 * 1024
 
     private fun url(owner: String, vararg parts: String): HttpUrl.Builder =
-        base.newBuilder().addPathSegment("repos").addPathSegment(owner).addPathSegment("Sonora-Sync")
+        base.newBuilder().addPathSegment("repos").addPathSegment(owner).addPathSegment("N-STOP")
             .apply { parts.forEach { addPathSegment(it) } }
-
-    fun verify(owner: String, token: String): String {
-        val metadata = request(url(owner).build(), token)
-            ?: throw PrivateSyncException(PrivateSyncError.INVALID_REPOSITORY)
-        if (metadata["private"]?.jsonPrimitive?.booleanOrNull != true ||
-            !metadata["full_name"]?.jsonPrimitive?.contentOrNull.equals("$owner/Sonora-Sync", ignoreCase = true)) {
-            throw PrivateSyncException(PrivateSyncError.INVALID_REPOSITORY)
-        }
-        return metadata["default_branch"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-            ?: throw PrivateSyncException(PrivateSyncError.INVALID_REPOSITORY)
-    }
 
     fun verify(link: PrivateSyncLink) {
         link.validate()
-        if (verify(link.owner, link.token) != link.branch)
+        val metadata = request(url(link.owner, "branches", link.branch).build(), link.token)
+            ?: throw PrivateSyncException(PrivateSyncError.INVALID_REPOSITORY)
+        if (metadata["name"]?.jsonPrimitive?.contentOrNull != link.branch)
             throw PrivateSyncException(PrivateSyncError.INVALID_REPOSITORY)
     }
 
@@ -82,6 +72,8 @@ internal class PrivateGitHubClient(
     }
 
     fun write(link: PrivateSyncLink, bytes: ByteArray, expectedSha: String?): String {
+        link.validate()
+        if (!PrivateSyncLink.validToken(link.token)) throw PrivateSyncException(PrivateSyncError.WRONG_ROLE)
         if (bytes.size > PrivateSyncCrypto.MAX_CIPHERTEXT) throw PrivateSyncException(PrivateSyncError.TOO_LARGE)
         val body = buildJsonObject {
             put("message", "Update encrypted Sonora library")
@@ -98,7 +90,7 @@ internal class PrivateGitHubClient(
     private fun request(url: HttpUrl, token: String, body: JsonObject? = null, allowMissing: Boolean = false,
         accept: String = "application/vnd.github+json"): JsonObject? {
         val request = Request.Builder().url(url)
-            .header("Authorization", "Bearer $token")
+            .apply { if (token.isNotEmpty()) header("Authorization", "Bearer $token") }
             .header("Accept", accept)
             .header("X-GitHub-Api-Version", "2022-11-28")
             .apply { if (body != null) put(body.toString().toRequestBody("application/json".toMediaType())) }
@@ -155,14 +147,13 @@ class PrivateLibrarySync internal constructor(
         vault.load()?.let { PrivateSyncStatus(it.publisher, it.link.owner) }
     }
 
-    suspend fun configure(owner: String, token: String): PrivateSyncStatus = operation {
+    suspend fun configure(token: String): PrivateSyncStatus = operation {
         if (vault.load() != null) throw PrivateSyncException(PrivateSyncError.WRONG_ROLE)
-        val name = owner.trim()
+        val name = PrivateSyncLink.OWNER
         val secret = token.trim()
-        if (!PrivateSyncLink.validOwner(name) || !PrivateSyncLink.validToken(secret))
-            throw PrivateSyncException(PrivateSyncError.INVALID_CODE)
-        val link = PrivateSyncLink(name, remote.verify(name, secret), secret, PrivateSyncCrypto.newKey())
-        link.validate()
+        if (!PrivateSyncLink.validToken(secret)) throw PrivateSyncException(PrivateSyncError.INVALID_CODE)
+        val link = PrivateSyncLink(name, PrivateSyncLink.BRANCH, secret, PrivateSyncCrypto.newKey())
+        remote.verify(link)
         // A new secret must never replace a snapshot encrypted under another key.
         if (remote.read(link) != null) throw PrivateSyncException(PrivateSyncError.CONFLICT)
         vault.save(PrivateSyncConfig(link, publisher = true))

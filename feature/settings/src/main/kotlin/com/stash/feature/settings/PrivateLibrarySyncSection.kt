@@ -83,8 +83,8 @@ class PrivateSyncViewModel @Inject constructor(private val sync: PrivateLibraryS
         }
     }
 
-    fun configure(owner: String, token: String) = launchOperation {
-        val status = sync.configure(owner, token)
+    fun configure(token: String) = launchOperation {
+        val status = sync.configure(token)
         mutable.update { it.copy(status = status) }
     }
 
@@ -189,7 +189,6 @@ internal fun PrivateLibrarySyncSection(viewModel: PrivateSyncViewModel = hiltVie
         }
     }
     setup?.let { mode ->
-        var owner by remember(mode) { mutableStateOf("") }
         var secret by remember(mode) { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { setup = null },
@@ -199,9 +198,6 @@ internal fun PrivateLibrarySyncSection(viewModel: PrivateSyncViewModel = hiltVie
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (mode == 1) {
                         Text(stringResource(R.string.sonora_private_sync_setup_hint))
-                        OutlinedTextField(value = owner, onValueChange = { owner = it.take(39) },
-                            label = { Text(stringResource(R.string.sonora_private_sync_owner)) }, singleLine = true,
-                            modifier = Modifier.fillMaxWidth())
                     }
                     OutlinedTextField(value = secret, onValueChange = { secret = it.take(4096) },
                         label = { Text(stringResource(if (mode == 1) R.string.sonora_private_sync_token else R.string.sonora_private_sync_code)) },
@@ -211,8 +207,8 @@ internal fun PrivateLibrarySyncSection(viewModel: PrivateSyncViewModel = hiltVie
                 }
             },
             confirmButton = {
-                TextButton(enabled = secret.isNotBlank() && (mode != 1 || owner.isNotBlank()), onClick = {
-                    if (mode == 1) viewModel.configure(owner, secret) else viewModel.join(secret)
+                TextButton(enabled = secret.isNotBlank(), onClick = {
+                    if (mode == 1) viewModel.configure(secret) else viewModel.join(secret)
                     secret = ""
                     setup = null
                 }) { Text(stringResource(R.string.sonora_private_sync_confirm)) }

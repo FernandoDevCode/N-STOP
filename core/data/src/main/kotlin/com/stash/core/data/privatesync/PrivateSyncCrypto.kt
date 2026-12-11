@@ -39,8 +39,7 @@ internal data class PrivateSyncLink(
 ) {
     override fun toString() = "PrivateSyncLink(redacted)"
     fun validate() {
-        if (!validOwner(owner) || branch.isBlank() || branch.length > 200 ||
-            branch.any { it.isISOControl() } || !validToken(token)) {
+        if (owner != OWNER || branch != BRANCH || (token.isNotEmpty() && !validToken(token))) {
             throw PrivateSyncException(PrivateSyncError.INVALID_CODE)
         }
         val bytes = try { PrivateSyncCrypto.unbase64Url(key) } catch (_: Exception) {
@@ -50,7 +49,8 @@ internal data class PrivateSyncLink(
     }
 
     companion object {
-        fun validOwner(s: String) = Regex("^[A-Za-z0-9][A-Za-z0-9-]{0,38}$").matches(s)
+        const val OWNER = "FernandoDevCode"
+        const val BRANCH = "sonora-sync"
         fun validToken(s: String) = Regex("^github_pat_[A-Za-z0-9_]{20,300}$").matches(s)
     }
 }
@@ -78,14 +78,14 @@ internal object PrivateSyncCrypto {
 
     fun linkCode(link: PrivateSyncLink): String {
         link.validate()
-        return PREFIX + base64Url(json.encodeToString(PrivateSyncLink.serializer(), link).encodeToByteArray())
+        return PREFIX + link.key
     }
 
     fun parseCode(text: String): PrivateSyncLink {
         val code = text.trim()
         if (!code.startsWith(PREFIX) || code.length > 4096) throw PrivateSyncException(PrivateSyncError.INVALID_CODE)
         return try {
-            json.decodeFromString(PrivateSyncLink.serializer(), unbase64Url(code.removePrefix(PREFIX)).decodeToString())
+            PrivateSyncLink(PrivateSyncLink.OWNER, PrivateSyncLink.BRANCH, "", code.removePrefix(PREFIX))
                 .also { it.validate() }
         } catch (_: Exception) {
             throw PrivateSyncException(PrivateSyncError.INVALID_CODE)
@@ -93,7 +93,7 @@ internal object PrivateSyncCrypto {
     }
 
     private fun aad(link: PrivateSyncLink) = ("sonora-library-v1|" + link.owner.lowercase() +
-        "/sonora-sync|" + link.branch).encodeToByteArray()
+        "/n-stop|" + link.branch).encodeToByteArray()
 
     fun encode(snapshot: PrivateLibrarySnapshot): ByteArray {
         snapshot.validate()

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="sonora_private_sync_title">Conta Sonora</string>
-    <string name="sonora_private_sync_intro">Sincronização privada da biblioteca pelo GitHub. O celular envia; os demais dispositivos recebem.</string>
+    <string name="sonora_private_sync_intro">Sincronize sua biblioteca pelo GitHub. O celular envia; os demais dispositivos recebem com um código.</string>
     <string name="sonora_private_sync_setup">Configurar celular principal</string>
     <string name="sonora_private_sync_join">Entrar com código</string>
     <string name="sonora_private_sync_publisher">Dispositivo principal · %1$s</string>
@@ -13,7 +13,7 @@
     <string name="sonora_private_sync_show_code">Copiar código de vinculação</string>
     <string name="sonora_private_sync_disconnect">Desvincular dispositivo</string>
     <string name="sonora_private_sync_error_code">Código ou token inválido. Confira os dados informados.</string>
-    <string name="sonora_private_sync_error_repo">Use um repositório privado e inicializado chamado Sonora-Sync, na branch original.</string>
+    <string name="sonora_private_sync_error_repo">A branch sonora-sync do repositório Sonora não está disponível.</string>
     <string name="sonora_private_sync_error_auth">Acesso recusado ou temporariamente limitado pelo GitHub. Confira a validade e as permissões do token.</string>
     <string name="sonora_private_sync_error_network">Não foi possível conectar ao GitHub. Tente novamente.</string>
     <string name="sonora_private_sync_error_conflict">A revisão remota mudou ou já existe uma biblioteca. Nenhum dado foi sobrescrito.</string>
@@ -25,13 +25,13 @@
     <string name="sonora_private_sync_published">Enviada: %1$d faixas, %2$d playlists, %3$d curtidas. Ignoradas: %4$d.</string>
     <string name="sonora_private_sync_received">Recebidas: %1$d novas faixas, %2$d novas playlists, %3$d novas curtidas locais. Ignoradas: %4$d.</string>
     <string name="sonora_private_sync_unchanged">A biblioteca remota já está atualizada.</string>
-    <string name="sonora_private_sync_setup_hint">Crie um repositório privado Sonora-Sync com README no GitHub. Gere um token fine-grained restrito a esse repositório, com Contents: Read and write.</string>
+    <string name="sonora_private_sync_setup_hint">Gere um token fine-grained no GitHub, restrito ao repositório N-STOP, com Contents: Read and write. Não é necessário criar outro repositório.</string>
     <string name="sonora_private_sync_owner">Usuário do GitHub</string>
     <string name="sonora_private_sync_token">Token de acesso restrito</string>
     <string name="sonora_private_sync_code">Código de vinculação</string>
     <string name="sonora_private_sync_confirm">Continuar</string>
     <string name="sonora_private_sync_cancel">Cancelar</string>
-    <string name="sonora_private_sync_code_warning">O código contém a chave de criptografia e a credencial do repositório. Guarde em local seguro e cole apenas no Sonora do outro aparelho. Não envie em chats, issues ou commits.</string>
+    <string name="sonora_private_sync_code_warning">O código permite decifrar sua biblioteca. Cole apenas no Sonora do outro aparelho. O token de escrita permanece no celular principal.</string>
     <string name="sonora_private_sync_copy">Copiar código</string>
-    <string name="sonora_private_sync_disconnect_hint">Isso remove somente a credencial deste aparelho. A biblioteca local e o arquivo remoto permanecem intactos. Guarde o código antes de desvincular o celular principal. Para invalidar o acesso, revogue o token no GitHub.</string>
+    <string name="sonora_private_sync_disconnect_hint">Remove a credencial deste aparelho, sem apagar a biblioteca nem o arquivo remoto. Guarde o código antes de desvincular o celular principal.</string>
 </resources>
