@@ -52,3 +52,15 @@ def check(path: Path, dimensions: tuple[int, int]) -> None:
 for file, expected in FILES.items():
     check(file, expected)
 print(f"Verified {len(FILES)} complete RGBA Sonora launcher PNGs.")
+
+# Check that both launcher XML variants actually reference the approved Sonora art.
+import xml.etree.ElementTree as ET
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+for name in ("ic_launcher", "ic_launcher_round"):
+    root = ET.parse(RES / "mipmap-anydpi-v26" / f"{name}.xml").getroot()
+    assert root.find("foreground").get(ANDROID + "drawable") == "@drawable/sonora_icon_foreground"
+    assert root.find("monochrome").get(ANDROID + "drawable") == "@drawable/sonora_icon_monochrome"
+manifest = ET.parse(RES.parent / "AndroidManifest.xml").getroot().find("application")
+assert manifest.get(ANDROID + "icon") == "@mipmap/ic_launcher"
+assert manifest.get(ANDROID + "roundIcon") == "@mipmap/ic_launcher_round"
+print("Verified Sonora adaptive launcher and manifest references.")

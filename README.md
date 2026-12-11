@@ -27,7 +27,7 @@ Sonora é um aplicativo Android de música com biblioteca unificada, busca music
 
 Android 8.0 ou superior (API 26). As pré-releases de desenvolvimento são publicadas em [Releases](https://github.com/FernandoDevCode/N-STOP/releases).
 
-Escolha a versão **Sonora** mais recente com APK Debug. Para atualizar, instale sobre a versão anterior compatível; não desinstale se deseja preservar a biblioteca e configurações locais. Os APKs de desenvolvimento usam `com.stash.app.debug` por compatibilidade.
+Escolha a pré-release com tag **sonora-preview-v...** e APK **Sonora-v...-debug.apk** de maior número de versão. Não utilize o marcador genérico Latest do GitHub: ele pode apontar para uma distribuição histórica. Para atualizar, instale sobre a versão anterior compatível; não desinstale se deseja preservar a biblioteca e configurações locais. Os APKs de desenvolvimento usam `com.stash.app.debug` por compatibilidade.
 
 Os builds são testados no GitHub Actions. Uma compilação aprovada não substitui a validação no aparelho.
 
