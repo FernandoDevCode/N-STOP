@@ -66,7 +66,8 @@ class PrivateSyncViewModel @Inject constructor(private val sync: PrivateLibraryS
 
     init {
         launchOperation(initial = true) {
-            mutable.update { it.copy(status = sync.status()) }
+            val status = sync.status()
+            mutable.update { it.copy(status = status) }
         }
     }
 
@@ -83,7 +84,8 @@ class PrivateSyncViewModel @Inject constructor(private val sync: PrivateLibraryS
     }
 
     fun configure(owner: String, token: String) = launchOperation {
-        mutable.update { it.copy(status = sync.configure(owner, token)) }
+        val status = sync.configure(owner, token)
+        mutable.update { it.copy(status = status) }
     }
 
     fun join(code: String) = launchOperation {
