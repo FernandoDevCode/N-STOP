@@ -334,8 +334,12 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
                         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                         indication = null) { actions.onPage(destination) }
                         .padding(top = 7.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Box(Modifier.size(width = 42.dp, height = 29.dp).clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) VisualDesign.Ink.copy(alpha = .10f) else Color.Transparent),
+                        // In dark themes the glyph itself emits light; do not clip the halo
+                        // into a capsule. Keep the existing geometry and light-theme indicator.
+                        Box(Modifier.size(width = 42.dp, height = 29.dp)
+                            .then(if (selected && !LocalVisualDark.current)
+                                Modifier.background(VisualDesign.Ink.copy(alpha = .10f), RoundedCornerShape(12.dp))
+                            else Modifier),
                             contentAlignment = Alignment.Center) {
                             VisualNavigationIcon(destination, selected, Modifier.size(VisualDesign.Size.NavigationIcon))
                         }

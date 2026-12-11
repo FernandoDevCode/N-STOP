@@ -191,6 +191,34 @@ class SonoraStage3SurfaceTest(private val width: Int, private val height: Int, p
         }
     }
 
+    @Test fun navigationKeepsSelectionAndBoundsAcrossThemes() {
+        var page by mutableStateOf(VisualPage.Home)
+        var dark by mutableStateOf(true)
+        var amoled by mutableStateOf(false)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
+                VisualTheme(dark = dark, amoled = amoled) {
+                    Box(Modifier.requiredWidth(width.dp)) {
+                        VisualBottomBar(page, null, VisualActions(onPage = { page = it }))
+                    }
+                }
+            }
+        }
+        val pages = listOf(VisualPage.Home, VisualPage.Explore, VisualPage.Radio,
+            VisualPage.Search, VisualPage.Library)
+        for ((darkMode, amoledMode) in listOf(true to false, true to true, false to false)) {
+            compose.runOnIdle { dark = darkMode; amoled = amoledMode }
+            for (destination in pages) {
+                val node = compose.onNodeWithTag("visual-tab-${destination.name}")
+                node.performClick()
+                node.assertIsSelected().assertHeightIsEqualTo(VisualDesign.Size.Chrome)
+                pages.filter { it != destination }.forEach {
+                    compose.onNodeWithTag("visual-tab-${it.name}").assertIsNotSelected()
+                }
+            }
+        }
+    }
+
     companion object {
         @JvmStatic @Parameters(name = "{0}x{1}-font{2}")
         fun sizes() = listOf(arrayOf<Any>(360, 640, 1f))
