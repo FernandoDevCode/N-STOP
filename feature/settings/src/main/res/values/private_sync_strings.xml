@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sonora_private_sync_title">Sonora account</string>
+    <string name="sonora_private_sync_intro">Private library sync through GitHub. Your phone publishes; other devices receive.</string>
+    <string name="sonora_private_sync_setup">Set up primary phone</string>
+    <string name="sonora_private_sync_join">Join with code</string>
+    <string name="sonora_private_sync_publisher">Primary device · %1$s</string>
+    <string name="sonora_private_sync_receiver">Linked device · %1$s</string>
+    <string name="sonora_private_sync_publish_hint">Publish your likes and playlists. Audio files remain on this device.</string>
+    <string name="sonora_private_sync_receive_hint">Add songs and playlists from the account. Local data is preserved; removals and existing edits are not overwritten.</string>
+    <string name="sonora_private_sync_publish">Publish library</string>
+    <string name="sonora_private_sync_receive">Receive library</string>
+    <string name="sonora_private_sync_show_code">Copy linking code</string>
+    <string name="sonora_private_sync_disconnect">Unlink device</string>
+    <string name="sonora_private_sync_error_code">Invalid code or token. Check the supplied details.</string>
+    <string name="sonora_private_sync_error_repo">Use an initialized private repository named Sonora-Sync, on its original branch.</string>
+    <string name="sonora_private_sync_error_auth">GitHub denied or temporarily limited access. Check token expiry and permissions.</string>
+    <string name="sonora_private_sync_error_network">Could not connect to GitHub. Try again.</string>
+    <string name="sonora_private_sync_error_conflict">The remote revision changed or a library already exists. No data was overwritten.</string>
+    <string name="sonora_private_sync_error_empty">Publish the library on the primary phone before linking another device.</string>
+    <string name="sonora_private_sync_error_size">The library exceeds this version\'s safety limit. No data was overwritten.</string>
+    <string name="sonora_private_sync_error_snapshot">Invalid remote library or incompatible code. Import was refused.</string>
+    <string name="sonora_private_sync_error_storage">Could not access the local credential. Unlink and set up again, preserving the original code.</string>
+    <string name="sonora_private_sync_error_other">Could not complete this operation.</string>
+    <string name="sonora_private_sync_published">Published: %1$d tracks, %2$d playlists, %3$d likes. Skipped: %4$d.</string>
+    <string name="sonora_private_sync_received">Received: %1$d new tracks, %2$d new playlists, %3$d new local likes. Skipped: %4$d.</string>
+    <string name="sonora_private_sync_unchanged">Remote library is already up to date.</string>
+    <string name="sonora_private_sync_setup_hint">Create a private Sonora-Sync repository with a README on GitHub. Generate a fine-grained token restricted to that repository, with Contents: Read and write.</string>
+    <string name="sonora_private_sync_owner">GitHub username</string>
+    <string name="sonora_private_sync_token">Restricted access token</string>
+    <string name="sonora_private_sync_code">Linking code</string>
+    <string name="sonora_private_sync_confirm">Continue</string>
+    <string name="sonora_private_sync_cancel">Cancel</string>
+    <string name="sonora_private_sync_code_warning">The code contains the encryption key and repository credential. Keep it safe and paste it only into Sonora on the other device. Do not send it in chats, issues or commits.</string>
+    <string name="sonora_private_sync_copy">Copy code</string>
+    <string name="sonora_private_sync_disconnect_hint">This removes only the credential on this device. Local library and remote file remain intact. Keep the code before unlinking the primary phone. To invalidate access, revoke the token on GitHub.</string>
+</resources>
