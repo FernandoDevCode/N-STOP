@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="sonora_download_batch_remaining">%1$d left in this batch</string>
-    <string name="sonora_download_batch_estimate">%1$d left · %2$.1f processed/min · queue ~%3$d min</string>
-</resources>
