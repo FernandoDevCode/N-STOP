@@ -124,6 +124,8 @@ fun SettingsAccountsScreen(
     }
 
     SettingsScaffold(title = stringResource(R.string.nostop_nav_accounts), onBack = onBack, modifier = modifier) {
+        PrivateLibrarySyncSection()
+
         SettingsSectionLabel(stringResource(R.string.nostop_accounts_connections))
 
         // Disconnecting a source also drops its queued downloads, so each asks
