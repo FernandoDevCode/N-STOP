@@ -17,6 +17,28 @@ import org.junit.Test
  */
 class UpdateCheckWorkerTest {
 
+    private fun release(version: Int, state: String = "uploaded", draft: Boolean = false): String {
+        val sha = "abcdef012345"
+        return """{"tag_name":"sonora-preview-v$version-$sha","draft":$draft,"prerelease":true,
+            "assets":[{"name":"Sonora-v$version-$sha-debug.apk","state":"$state","size":100}]}"""
+    }
+
+    @Test fun `canonical selector ignores old stable release and incomplete newer preview`() {
+        val old = """{"tag_name":"v0.9.115","draft":false,"prerelease":false,"assets":[{"name":"app-debug.apk"}]}"""
+        val body = "[${release(244)},$old,${release(246,"new")},${release(245)},${release(247,draft=true)}]"
+        val selected = UpdateCheckWorker.selectCanonicalRelease(body)!!
+        assertThat(selected.versionCode).isEqualTo(245L)
+        assertThat(UpdateCheckWorker.releasePage(selected.tag, false))
+            .isEqualTo("https://github.com/FernandoDevCode/Sonora/releases/tag/sonora-preview-v245-abcdef012345")
+        assertThat(UpdateCheckWorker.releasePage(selected.tag, true))
+            .isEqualTo("https://github.com/FernandoDevCode/N-STOP/releases/tag/sonora-preview-v245-abcdef012345")
+    }
+
+    @Test fun `no canonical complete APK does not masquerade as up to date`() {
+        assertThat(UpdateCheckWorker.selectCanonicalRelease("[${release(246,"new")}]")).isNull()
+        assertThat(UpdateCheckWorker.selectCanonicalRelease("[]")).isNull()
+    }
+
     // ── Outcome reporting: no terminal state may be silent ───────────────────
 
     @Test fun `up to date is reported, not swallowed`() {

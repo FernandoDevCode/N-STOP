@@ -9,6 +9,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -22,7 +23,11 @@ import androidx.work.workDataOf
 import com.stash.core.data.sync.SyncNotificationManager
 import com.stash.core.data.sync.enqueueUniquePeriodicWorkReviving
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -85,9 +90,39 @@ class UpdateCheckWorker(
         private const val PREFS_NAME = "update_check_prefs"
         private const val KEY_LAST_NOTIFIED_VERSION = "last_notified_version"
         private const val RELEASES_URL =
-            "https://api.github.com/repos/FernandoDevCode/N-STOP/releases/latest"
-        private const val DOWNLOAD_URL =
-            "https://github.com/FernandoDevCode/N-STOP/releases/latest"
+            "https://api.github.com/repos/FernandoDevCode/Sonora/releases?per_page=100"
+        private const val LEGACY_RELEASES_URL =
+            "https://api.github.com/repos/FernandoDevCode/N-STOP/releases?per_page=100"
+        private val canonicalTag = Regex("^sonora-preview-v([1-9][0-9]*)-([0-9a-f]{12})$")
+
+        internal data class CanonicalRelease(val tag: String, val versionCode: Long, val title: String)
+
+        // Published debug previews are deliberately not GitHub's "latest" stable release.
+        // Never offer historical or incomplete APKs from a different distribution channel.
+        internal fun selectCanonicalRelease(body: String): CanonicalRelease? =
+            (json.parseToJsonElement(body) as? JsonArray)?.mapNotNull { element ->
+                val release = element as? JsonObject ?: return@mapNotNull null
+                if (release["draft"]?.jsonPrimitive?.booleanOrNull != false ||
+                    release["prerelease"]?.jsonPrimitive?.booleanOrNull != true) return@mapNotNull null
+                val tag = release["tag_name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val match = canonicalTag.matchEntire(tag) ?: return@mapNotNull null
+                val version = match.groupValues[1].toLongOrNull() ?: return@mapNotNull null
+                val expected = "Sonora-v${match.groupValues[1]}-${match.groupValues[2]}-debug.apk"
+                val assets = release["assets"] as? JsonArray ?: return@mapNotNull null
+                if (assets.none { asset ->
+                    val item = asset as? JsonObject
+                    item?.get("name")?.jsonPrimitive?.contentOrNull == expected &&
+                        item["state"]?.jsonPrimitive?.contentOrNull == "uploaded" &&
+                        (item["size"]?.jsonPrimitive?.longOrNull ?: 0L) > 0
+                }) return@mapNotNull null
+                CanonicalRelease(tag, version, release["name"]?.jsonPrimitive?.contentOrNull ?: tag)
+            }?.maxByOrNull { it.versionCode }
+
+        internal fun releasePage(tag: String, legacy: Boolean): String {
+            require(canonicalTag.matches(tag))
+            val repo = if (legacy) "N-STOP" else "Sonora"
+            return "https://github.com/FernandoDevCode/$repo/releases/tag/$tag"
+        }
 
         /** Lenient JSON parser that ignores unknown keys from the GitHub API. */
         private val json = Json { ignoreUnknownKeys = true }
@@ -194,34 +229,34 @@ class UpdateCheckWorker(
         return try {
             // An unreadable package manager won't fix itself on a retry, so the
             // background path still gives up quietly; a manual check says so.
-            val installedVersion = getInstalledVersion() ?: return if (manual) {
+            val installedVersion = getInstalledVersionCode() ?: return if (manual) {
                 Result.failure(workDataOf(KEY_OUTCOME to OUTCOME_FAILED))
             } else {
                 Result.success()
             }
-            val request = Request.Builder()
-                .url(RELEASES_URL)
-                .header("User-Agent", "Sonora-Android/$installedVersion")
-                .header("Accept", "application/vnd.github.v3+json")
-                .build()
-
-            // use{}: a non-2xx response used to return without closing, leaking
-            // its connection.
-            val (code, responseBody) = httpClient.newCall(request).execute().use {
-                it.code to (if (it.isSuccessful) it.body?.string() else null)
+            fun fetch(url: String): Pair<Int, String?> {
+                val request = Request.Builder().url(url)
+                    .header("User-Agent", "Sonora-Android/$installedVersion")
+                    .header("Accept", "application/vnd.github.v3+json")
+                    .build()
+                return httpClient.newCall(request).execute().use {
+                    it.code to (if (it.isSuccessful) it.body?.string() else null)
+                }
             }
+            val primary = fetch(RELEASES_URL)
+            val legacy = primary.first == 404
+            val (code, responseBody) = if (legacy) fetch(LEGACY_RELEASES_URL) else primary
             if (code !in 200..299) {
                 Log.w(TAG, "GitHub API returned $code")
                 return giveUpOrRetry(manual)
             }
 
             val body = responseBody ?: return giveUpOrRetry(manual)
-            val root = json.parseToJsonElement(body).jsonObject
-            val tagName = root["tag_name"]?.jsonPrimitive?.content
-                ?: return giveUpOrRetry(manual)
-            val releaseName = root["name"]?.jsonPrimitive?.content ?: tagName
+            val release = selectCanonicalRelease(body) ?: return giveUpOrRetry(manual)
+            val tagName = release.tag
+            val releaseName = release.title
 
-            val outcome = outcomeFor(isNewerVersion(tagName, installedVersion))
+            val outcome = outcomeFor(release.versionCode > installedVersion)
             val outcomeData = workDataOf(KEY_OUTCOME to outcome, KEY_LATEST_TAG to tagName)
 
             if (outcome == OUTCOME_UP_TO_DATE) {
@@ -240,7 +275,7 @@ class UpdateCheckWorker(
                 return Result.success(outcomeData)
             }
 
-            val notified = showUpdateNotification(tagName, releaseName)
+            val notified = showUpdateNotification(tagName, releaseName, releasePage(tagName, legacy))
 
             // Only persist if the notification actually surfaced. If the OS
             // suppressed it (permission denied, channel muted, app in
@@ -279,13 +314,12 @@ class UpdateCheckWorker(
     /**
      * Reads the installed app version from the package manager.
      *
-     * @return The versionName string (e.g. "0.2.0"), or null if unavailable.
+     * @return The Android versionCode, or null if unavailable.
      */
-    private fun getInstalledVersion(): String? {
+    private fun getInstalledVersionCode(): Long? {
         return try {
-            applicationContext.packageManager
-                .getPackageInfo(applicationContext.packageName, 0)
-                .versionName
+            PackageInfoCompat.getLongVersionCode(applicationContext.packageManager
+                .getPackageInfo(applicationContext.packageName, 0))
         } catch (e: Exception) {
             Log.e(TAG, "Could not read installed version", e)
             null
@@ -300,7 +334,7 @@ class UpdateCheckWorker(
      *   it was suppressed (notifications disabled globally, channel muted,
      *   or POST_NOTIFICATIONS permission denied on Android 13+).
      */
-    private fun showUpdateNotification(tag: String, releaseName: String): Boolean {
+    private fun showUpdateNotification(tag: String, releaseName: String, downloadUrl: String): Boolean {
         val managerCompat = NotificationManagerCompat.from(applicationContext)
         if (!managerCompat.areNotificationsEnabled()) {
             Log.w(TAG, "Notifications disabled by user; skipping")
@@ -324,7 +358,7 @@ class UpdateCheckWorker(
             PackageManager.MATCH_ALL,
         ).mapNotNull { it.activityInfo?.packageName }.toSet()
 
-        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(DOWNLOAD_URL)).apply {
+        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)).apply {
             addCategory(Intent.CATEGORY_BROWSABLE)
         }
         val resolved = packageManager.queryIntentActivities(browserIntent, PackageManager.MATCH_DEFAULT_ONLY)
@@ -341,7 +375,7 @@ class UpdateCheckWorker(
             return false
         }
 
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(DOWNLOAD_URL)).apply {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
             setClassName(
                 preferredActivity.activityInfo.packageName,
