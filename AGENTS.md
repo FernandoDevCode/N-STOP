@@ -15,7 +15,7 @@ Estas instruções de v8 não substituem as regras técnicas gerais do projeto n
 - Antes de reabrir objetivo funcional ou de UI, consulte `docs/sonora/FEATURE_STATUS_2026-11-18.md` para identificar o que já está integrado, o que está só aguardando validação e o que é histórico. Revalide sempre na `nonstop` atual: o inventário é um snapshot, não substitui o código nem os contratos específicos.
 
 ## Sonora — fluxo canônico (desde 2026-11-01)
-- Repositório `FernandoDevCode/N-STOP`: a branch padrão e única fonte integrada para trabalho futuro é `nonstop`. Não presuma `main`; confirme a branch padrão antes de atuar.
+- Repositório `FernandoDevCode/Sonora` (nome anterior `FernandoDevCode/N-STOP`, ID GitHub 1420013032; confirme a conclusão da renomeação): a branch padrão e única fonte integrada para trabalho futuro é `nonstop`. Não presuma `main`; confirme a branch padrão antes de atuar.
 - A partir do checkpoint V22.2, toda tarefa nova deve ramificar de `nonstop`, testar, abrir PR **para `nonstop`** e integrá-lo antes de chamar o trabalho de concluído. Não encadear PRs entre branches de pré-release.
 - As branches `feat/*`, `fix/sonora-v*`, `checkpoint/*`, `research/*` anteriores ao checkpoint são históricas. Não extrair código nem fazer merges automáticos dessas branches sem auditar alterações e decisões de produto posteriores.
 - Publicar APK de validação usando o commit que foi integrado ao fluxo canônico; release/pré-release são artefatos e **não** significam que a branch de origem tenha sido integrada.

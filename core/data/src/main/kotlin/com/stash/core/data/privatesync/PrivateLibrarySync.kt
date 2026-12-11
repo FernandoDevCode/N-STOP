@@ -35,12 +35,28 @@ internal class PrivateGitHubClient(
     private val shaPattern = Regex("^[0-9a-f]{40}$")
     private val maxResponse = 12 * 1024 * 1024
 
+    // All public sync operations call verify under the service mutex before reading/writing.
+    private var repositoryName = "N-STOP"
+
+    private fun repositoryUrl(owner: String, name: String): HttpUrl.Builder =
+        base.newBuilder().addPathSegment("repos").addPathSegment(owner).addPathSegment(name)
+
     private fun url(owner: String, vararg parts: String): HttpUrl.Builder =
-        base.newBuilder().addPathSegment("repos").addPathSegment(owner).addPathSegment("N-STOP")
+        repositoryUrl(owner, repositoryName)
             .apply { parts.forEach { addPathSegment(it) } }
 
     fun verify(link: PrivateSyncLink) {
         link.validate()
+        // A rename changes the slug, not the GitHub repository ID. Never follow a
+        // redirect with the publisher's token or silently accept a replacement repo.
+        val canonical = request(repositoryUrl(link.owner, "Sonora").build(), link.token, allowMissing = true)
+        val selected = if (canonical != null) "Sonora" else "N-STOP"
+        val repo = canonical ?: request(repositoryUrl(link.owner, selected).build(), link.token)
+            ?: throw PrivateSyncException(PrivateSyncError.INVALID_REPOSITORY)
+        if (repo["id"]?.jsonPrimitive?.longOrNull != 1420013032L ||
+            !repo["full_name"]?.jsonPrimitive?.contentOrNull.equals("${link.owner}/$selected", ignoreCase = true))
+            throw PrivateSyncException(PrivateSyncError.INVALID_REPOSITORY)
+        repositoryName = selected
         val metadata = request(url(link.owner, "branches", link.branch).build(), link.token)
             ?: throw PrivateSyncException(PrivateSyncError.INVALID_REPOSITORY)
         if (metadata["name"]?.jsonPrimitive?.contentOrNull != link.branch)

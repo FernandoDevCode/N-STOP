@@ -25,7 +25,7 @@
     <string name="sonora_private_sync_published">Published: %1$d tracks, %2$d playlists, %3$d likes. Skipped: %4$d.</string>
     <string name="sonora_private_sync_received">Received: %1$d new tracks, %2$d new playlists, %3$d new local likes. Skipped: %4$d.</string>
     <string name="sonora_private_sync_unchanged">Remote library is already up to date.</string>
-    <string name="sonora_private_sync_setup_hint">Generate a fine-grained GitHub token restricted to N-STOP, with Contents: Read and write. No new repository is needed.</string>
+    <string name="sonora_private_sync_setup_hint">Generate a fine-grained GitHub token restricted to the Sonora code repository (N-STOP before the rename), with Contents: Read and write. No new repository is needed.</string>
     <string name="sonora_private_sync_owner">GitHub username</string>
     <string name="sonora_private_sync_token">Restricted access token</string>
     <string name="sonora_private_sync_code">Linking code</string>

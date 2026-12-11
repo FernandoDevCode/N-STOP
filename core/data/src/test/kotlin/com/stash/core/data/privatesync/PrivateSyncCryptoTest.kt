@@ -50,13 +50,19 @@ class PrivateSyncCryptoTest {
         assertEquals(PrivateSyncError.TOO_LARGE, (error as PrivateSyncException).reason)
     }
 
+    private fun MockWebServer.legacyRepo() {
+        enqueue(MockResponse().setResponseCode(404))
+        enqueue(MockResponse().setBody("""{"id":1420013032,"full_name":"FernandoDevCode/N-STOP"}"""))
+    }
+
     @Test fun refusesUnexpectedBranchAndNeverWrites() {
         MockWebServer().use { server ->
+            server.legacyRepo()
             server.enqueue(MockResponse().setBody("""{"name":"nonstop"}"""))
             val api = PrivateGitHubClient(base = server.url("/"))
             val error = runCatching { api.verify(link()) }.exceptionOrNull()
             assertEquals(PrivateSyncError.INVALID_REPOSITORY, (error as PrivateSyncException).reason)
-            assertEquals(1, server.requestCount)
+            assertEquals(3, server.requestCount)
         }
     }
 
@@ -67,6 +73,7 @@ class PrivateSyncCryptoTest {
         val bytes = byteArrayOf(1, 2, 3)
         val encoded = Base64.getEncoder().encodeToString(bytes)
         MockWebServer().use { server ->
+            server.legacyRepo()
             server.enqueue(MockResponse().setBody("""{"name":"sonora-sync"}"""))
             server.enqueue(MockResponse().setBody("""{"type":"file","sha":"$sha"}"""))
             server.enqueue(MockResponse().setBody("""{"sha":"$sha","encoding":"base64","content":"$encoded"}"""))
@@ -75,7 +82,7 @@ class PrivateSyncCryptoTest {
             api.verify(link)
             assertArrayEquals(bytes, api.read(link)!!.bytes)
             assertEquals(next, api.write(link, bytes, sha))
-            val requests = List(4) { server.takeRequest() }
+            val requests = List(6) { server.takeRequest() }.drop(2)
             assertEquals("Bearer ${link.token}", requests[0].getHeader("Authorization"))
             assertEquals("/repos/FernandoDevCode/N-STOP/contents/library.enc?ref=sonora-sync", requests[1].path)
             assertEquals("/repos/FernandoDevCode/N-STOP/git/blobs/$sha", requests[2].path)
@@ -85,6 +92,37 @@ class PrivateSyncCryptoTest {
             assertTrue(body.contains(sha))
             assertTrue(body.contains(encoded))
             assertFalse(body.contains(link.token))
+        }
+    }
+
+    @Test fun renamedRepositoryReadsExistingV1Ciphertext() {
+        val link = link().copy(token = "")
+        val sha = "a".repeat(40)
+        val plain = PrivateSyncCrypto.encode(PrivateLibrarySnapshot(tracks = emptyList(), playlists = emptyList()))
+        val encoded = Base64.getEncoder().encodeToString(PrivateSyncCrypto.seal(plain, link))
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"id":1420013032,"full_name":"FernandoDevCode/Sonora"}"""))
+            server.enqueue(MockResponse().setBody("""{"name":"sonora-sync"}"""))
+            server.enqueue(MockResponse().setBody("""{"type":"file","sha":"$sha"}"""))
+            server.enqueue(MockResponse().setBody("""{"sha":"$sha","encoding":"base64","content":"$encoded"}"""))
+            val api = PrivateGitHubClient(base = server.url("/"))
+            api.verify(link)
+            assertArrayEquals(plain, PrivateSyncCrypto.open(api.read(link)!!.bytes, link))
+            repeat(4) {
+                val request = server.takeRequest()
+                assertTrue(request.path!!.startsWith("/repos/FernandoDevCode/Sonora"))
+                assertNull(request.getHeader("Authorization"))
+            }
+        }
+    }
+
+    @Test fun refusesReplacementRepositoryAndDoesNotWrite() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"id":99,"full_name":"FernandoDevCode/Sonora"}"""))
+            val api = PrivateGitHubClient(base = server.url("/"))
+            val error = runCatching { api.verify(link()) }.exceptionOrNull()
+            assertEquals(PrivateSyncError.INVALID_REPOSITORY, (error as PrivateSyncException).reason)
+            assertEquals(1, server.requestCount)
         }
     }
 

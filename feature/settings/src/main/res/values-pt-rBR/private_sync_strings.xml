@@ -25,7 +25,7 @@
     <string name="sonora_private_sync_published">Enviada: %1$d faixas, %2$d playlists, %3$d curtidas. Ignoradas: %4$d.</string>
     <string name="sonora_private_sync_received">Recebidas: %1$d novas faixas, %2$d novas playlists, %3$d novas curtidas locais. Ignoradas: %4$d.</string>
     <string name="sonora_private_sync_unchanged">A biblioteca remota já está atualizada.</string>
-    <string name="sonora_private_sync_setup_hint">Gere um token fine-grained no GitHub, restrito ao repositório N-STOP, com Contents: Read and write. Não é necessário criar outro repositório.</string>
+    <string name="sonora_private_sync_setup_hint">Gere um token fine-grained no GitHub, restrito ao repositório Sonora (N-STOP antes da renomeação), com Contents: Read and write. Não é necessário criar outro repositório.</string>
     <string name="sonora_private_sync_owner">Usuário do GitHub</string>
     <string name="sonora_private_sync_token">Token de acesso restrito</string>
     <string name="sonora_private_sync_code">Código de vinculação</string>
