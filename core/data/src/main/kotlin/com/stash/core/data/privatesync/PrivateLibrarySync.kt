@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -58,9 +59,12 @@ internal class PrivateGitHubClient(
 
     fun read(link: PrivateSyncLink): RemoteLibrary? {
         val metadata = request(url(link.owner, "contents", "library.enc")
-            .addQueryParameter("ref", link.branch).build(), link.token, allowMissing = true) ?: return null
+            .addQueryParameter("ref", link.branch).build(), link.token, allowMissing = true,
+            accept = "application/vnd.github.object+json") ?: return null
         if (metadata["type"]?.jsonPrimitive?.contentOrNull != "file")
             throw PrivateSyncException(PrivateSyncError.INVALID_SNAPSHOT)
+        if ((metadata["size"]?.jsonPrimitive?.longOrNull ?: 0L) > PrivateSyncCrypto.MAX_CIPHERTEXT)
+            throw PrivateSyncException(PrivateSyncError.TOO_LARGE)
         val sha = metadata["sha"]?.jsonPrimitive?.contentOrNull?.takeIf(shaPattern::matches)
             ?: throw PrivateSyncException(PrivateSyncError.INVALID_SNAPSHOT)
         // Read immutable blob by SHA; Contents omits inline bytes for files over 1 MiB.
@@ -91,10 +95,11 @@ internal class PrivateGitHubClient(
             ?: throw PrivateSyncException(PrivateSyncError.NETWORK)
     }
 
-    private fun request(url: HttpUrl, token: String, body: JsonObject? = null, allowMissing: Boolean = false): JsonObject? {
+    private fun request(url: HttpUrl, token: String, body: JsonObject? = null, allowMissing: Boolean = false,
+        accept: String = "application/vnd.github+json"): JsonObject? {
         val request = Request.Builder().url(url)
             .header("Authorization", "Bearer $token")
-            .header("Accept", "application/vnd.github+json")
+            .header("Accept", accept)
             .header("X-GitHub-Api-Version", "2022-11-28")
             .apply { if (body != null) put(body.toString().toRequestBody("application/json".toMediaType())) }
             .build()
@@ -195,8 +200,8 @@ class PrivateLibrarySync internal constructor(
         )
         vault.save(config.copy(lastSha = revision))
         PrivateSyncResult(PrivateLibraryCounts(snapshot.tracks.size, snapshot.playlists.size,
-            snapshot.tracks.count { it.likedAt != null } + snapshot.playlists
-                .filter { it.type == "LIKED_SONGS" }.flatMap { it.members }.map { it.track }.distinct().size,
+            (snapshot.tracks.filter { it.likedAt != null }.map { it.id } + snapshot.playlists
+                .filter { it.type == "LIKED_SONGS" }.flatMap { it.members }.map { it.track }).distinct().size,
             snapshot.omitted), unchanged)
     }
 
