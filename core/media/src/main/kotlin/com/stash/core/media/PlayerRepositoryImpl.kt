@@ -17,6 +17,7 @@ import androidx.media3.session.SessionToken
 import com.stash.core.common.constants.StashConstants
 import com.stash.core.data.db.dao.TrackDao
 import com.stash.core.data.db.entity.TrackEntity
+import com.stash.core.data.db.entity.acceptsVerifiedSpotifySelection
 import com.stash.core.data.mapper.toDomain
 import com.stash.core.data.prefs.StreamingPreference
 import com.stash.core.data.repository.MusicRepository
@@ -2255,8 +2256,12 @@ class PlayerRepositoryImpl @Inject constructor(
                     artUrl = item.thumbnailUrl,
                 ),
             )
-            val track = trackDao.getById(trackId)?.takeIf { it.youtubeId == request.videoId &&
-                (spotifyId == null || it.spotifyUri == "spotify:track:$spotifyId") }
+            fun matchesSelection(row: TrackEntity): Boolean = if (spotifyId == null) {
+                row.youtubeId == request.videoId
+            } else {
+                row.acceptsVerifiedSpotifySelection("spotify:track:$spotifyId", request.videoId)
+            }
+            val track = trackDao.getById(trackId)?.takeIf(::matchesSelection)
                 ?: return unavailable("persisted_identity_mismatch")
             caller.ensureActive()
             streamUrlCache.invalidate(trackId)
@@ -2269,14 +2274,13 @@ class PlayerRepositoryImpl @Inject constructor(
                     item.spotifyReleaseYear, "spotify:track:$it")
             }
             val stream = (if (selectedTarget != null) {
-                streamResolver.resolveVerifiedSpotifySearch(track, selectedTarget)
+                streamResolver.resolveVerifiedSpotifySearch(track.copy(youtubeId = request.videoId), selectedTarget)
             } else streamResolver.resolveYouTubeRefresh(track))
                 ?: return checkStreamingAccess() ?: unavailable("stream_resolution_failed")
             caller.ensureActive()
             val controller = checkNotNull(ensureController()) { "Playback controller unavailable" }
             val current = trackDao.getById(trackId)
-            if (current == null || current.youtubeId != request.videoId || (spotifyId != null &&
-                    (current.spotifyUri != "spotify:track:$spotifyId" || current.matchFlagged || current.matchDismissed))) {
+            if (current == null || !matchesSelection(current)) {
                 return unavailable("identity_changed_after_resolution")
             }
             val result = streamingMediaItem(item.toSearchEntity(trackId), stream, item.thumbnailUrl, exactYouTube = true,

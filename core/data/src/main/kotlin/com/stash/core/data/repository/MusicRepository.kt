@@ -206,7 +206,7 @@ interface MusicRepository {
      */
     suspend fun ensureExactTrackPersisted(track: com.stash.core.model.share.SharedTrack): Long
 
-    /** Exact catalog identity; a conflicting audio owner must not merge two Spotify rows. */
+    /** Exact catalog identity. A separately verified shared recording may leave the catalog row's legacy video ID null; never merge two Spotify rows. */
     suspend fun ensureVerifiedSpotifyTrack(track: Track): Long? = null
 
     /**

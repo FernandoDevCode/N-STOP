@@ -386,3 +386,10 @@ data class TrackEntity(
     @ColumnInfo(name = "offline_requested", defaultValue = "0")
     val offlineRequested: Boolean = false,
 )
+
+/** A separately verified Spotify selection can use an unbound catalog row without
+ * stealing another row's video ID. This is NOT evidence of equivalence by itself:
+ * callers must independently revalidate the selected recording before playback. */
+fun TrackEntity.acceptsVerifiedSpotifySelection(uri: String, videoId: String): Boolean =
+    spotifyUri == uri && !matchFlagged && !matchDismissed &&
+        (youtubeId == videoId || (youtubeId == null && matchPickedAt == null && !isDownloaded))
