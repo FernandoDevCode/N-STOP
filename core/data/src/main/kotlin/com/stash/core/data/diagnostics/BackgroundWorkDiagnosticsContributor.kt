@@ -50,7 +50,7 @@ class BackgroundWorkDiagnosticsContributor @Inject constructor(
     internal var nowMs: () -> Long = System::currentTimeMillis
 
     override suspend fun section(): String = buildString {
-        appendLine("Android's rules for Stash:")
+        appendLine("Android's rules for Sonora:")
         rule("Battery optimization") {
             if (service<PowerManager>().isIgnoringBatteryOptimizations(context.packageName)) "unrestricted" else "optimized"
         }

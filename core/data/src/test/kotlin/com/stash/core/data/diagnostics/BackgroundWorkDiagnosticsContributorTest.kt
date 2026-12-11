@@ -155,7 +155,7 @@ class BackgroundWorkDiagnosticsContributorTest {
 
         assertThat(contributor().section()).startsWith(
             """
-            Android's rules for Stash:
+            Android's rules for Sonora:
               Battery optimization:  unrestricted
               Background restricted: yes
               App standby bucket:    rare

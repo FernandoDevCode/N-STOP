@@ -9,6 +9,8 @@ class LegacyStashNetworkGuardTest {
     @Test fun `blocks original project destinations`() {
         listOf(
             "https://stashfm.app/v1/mixes",
+            "https://streaming-qobuz-std.akamaized.net/",
+            "https://www.qobuz.com/api.json/0.2/track/get",
             "https://sync.stashfm.app/v1/pair",
             "https://stash-share.rawnaldclark.workers.dev/v1/rooms",
             "https://raw.githubusercontent.com/rawnaldclark/Stash/master/icon.png",
