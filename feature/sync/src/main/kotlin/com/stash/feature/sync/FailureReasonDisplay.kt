@@ -28,6 +28,7 @@ val FailureReasonDisplayOrder: List<DownloadFailureType> = listOf(
     DownloadFailureType.NETWORK,
     DownloadFailureType.PROVIDER_UNAVAILABLE,
     DownloadFailureType.FFMPEG_ERROR,
+    DownloadFailureType.LOOKUP_INCOMPLETE,
     DownloadFailureType.UNKNOWN,
 )
 
@@ -61,6 +62,12 @@ fun DownloadFailureType.display(): FailureReasonDisplay = when (this) {
         tint = Color(0xFFFF5A5A),
         groupTitle = "Encoding errors",
         shortLabel = "Encoding error",
+    )
+    DownloadFailureType.LOOKUP_INCOMPLETE -> FailureReasonDisplay(
+        icon = Icons.Default.Help,
+        tint = Color(0xFFAAAAAA),
+        groupTitle = "Recording lookup incomplete",
+        shortLabel = "Retry lookup",
     )
     DownloadFailureType.UNKNOWN -> FailureReasonDisplay(
         icon = Icons.Default.Help,

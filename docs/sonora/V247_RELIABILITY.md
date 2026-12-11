@@ -1,0 +1,9 @@
+# Diagnóstico v246 → correções v247 (2026-12-11)
+
+Base: 4efb0308ad10deb48bbc57cd59ea1ad177d623aa. O relatório do Xiaomi confirmou 3370 faixas, 348 arquivos baixados, 0 ausentes, 780 falhas de download (777 sem correspondência), 1106 curtidas Spotify e 6 saídas LOW_MEMORY de processos em background. Não há prova de vazamento ou de 780 falhas independentes das 777.
+
+- Diagnóstico de áudio somente local, sem injeção de clientes/relays aposentados; bloqueio de hosts Qobuz conhecidos no cliente compartilhado. Não é alegação de auditoria exaustiva de toda a rede.
+- Edições Spotify distintas podem reutilizar gravação verificada sem roubar a coluna UNIQUE youtube_id nem fundir registros. O segundo registro fica sem esse vínculo legado e resolve por evidência independente; Search e refresh de URL revalidam a seleção. Vínculos manuais, flags, arquivos e dados permanecem protegidos. Sem migração Room. A restauração após morte do processo e os fluxos offline reais exigem teste no Android.
+- Lookup incompleto tem categoria própria e continua retryable. Histórico UNKNOWN permanece intacto; novas tentativas reclassificam. Não reativar a fila inteira automaticamente. Desafio de login do YouTube exige autenticação legítima/atendimento das condições do provedor; sem bypass. Não há prova de que todas as faixas sem correspondência sejam resolvíveis.
+- Orçamento de cache bitmap Coil reduzido de 25% a 15% do heap; mitigação, não diagnóstico de vazamento. Medir memória e jank com biblioteca real no emulador e Xiaomi antes/depois, incluindo playback, 5 abas, repetição de scroll e background.
+- Gate de identidade e testes CI obrigatórios; publicação apenas após merge. Validação física pendente: diagnóstico sem tráfego legado, mesma seleção Spotify/áudio em duas edições, renovação de URL, fila/download autorizado, arquivo existente, atualização in-place, memória e fluidez.

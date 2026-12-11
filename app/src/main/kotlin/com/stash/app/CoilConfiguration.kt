@@ -16,7 +16,7 @@ import okio.Path.Companion.toOkioPath
  *
  * Tuned for the Search + Artist Profile surfaces, which render lots of
  * thumbnails concurrently:
- *  - 25% of heap for the in-memory bitmap cache.
+ *  - 15% of heap (bounded more conservatively for large libraries) for the in-memory bitmap cache.
  *  - 250 MB on-disk cache for artwork persistence between launches.
  *  - Shares the app's [OkHttpClient] so DNS/TLS reuse is maximal.
  *  - Crossfade off globally — the hero composables do their own crossfade.
@@ -30,7 +30,7 @@ object CoilConfiguration {
         ImageLoader.Builder(context)
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.25)
+                    .maxSizePercent(context, 0.15)
                     .build()
             }
             .diskCache {

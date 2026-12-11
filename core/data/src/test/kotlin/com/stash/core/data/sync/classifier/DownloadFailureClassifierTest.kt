@@ -90,6 +90,14 @@ class DownloadFailureClassifierTest {
         assertEquals(DownloadFailureType.UNKNOWN, result)
     }
 
+    @Test fun `incomplete recording lookup is a separately retryable failure`() {
+        for (message in listOf("Recording lookup incomplete; retry later", "Recording lookup failed; retry later")) {
+            assertEquals(DownloadFailureType.LOOKUP_INCOMPLETE,
+                classifier.classify(FailureContext(phase = DownloadPhase.DOWNLOADING, errorText = message)))
+        }
+        assertEquals(false, DownloadFailureClassifier.isTerminal(DownloadFailureType.LOOKUP_INCOMPLETE))
+    }
+
     // ── isTerminal ─────────────────────────────────────────────────────
     // Terminal == the track itself is broken (provider refused / ffmpeg
     // refuses). Non-terminal == the sync got interrupted; the next sync
