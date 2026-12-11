@@ -92,6 +92,8 @@ internal object PrivateSyncCrypto {
         }
     }
 
+    // Frozen v1 protocol domain: keep the historical slug even after a GitHub rename.
+    // Changing it would invalidate every existing encrypted library and linking code.
     private fun aad(link: PrivateSyncLink) = ("sonora-library-v1|" + link.owner.lowercase() +
         "/n-stop|" + link.branch).encodeToByteArray()
 
