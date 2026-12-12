@@ -51,6 +51,11 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.CancellationException
+import com.stash.core.data.radio.RadioSeed
+import com.stash.core.model.RadioStartResult
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
@@ -120,6 +125,7 @@ class HomeViewModel @Inject constructor(
             feed.copy(
                 current = feed.current.filterNot { it.videoId in hidden },
                 forgotten = feed.forgotten.filterNot { it.videoId in hidden },
+                libraryRecommendations = feed.libraryRecommendations.filterNot { it.videoId in hidden },
             )
         }.stateIn(viewModelScope, SharingStarted.Lazily, SonoraWeeklyDiscovery())
 
@@ -142,6 +148,35 @@ class HomeViewModel @Inject constructor(
                 youtubeId = track.videoId,
                 albumArtUrl = track.thumbnailUrl,
             )))
+        }
+    }
+
+    /** Bounded, reactive seeds from the same saved music used by Library. */
+    val librarySeeds: StateFlow<LibraryDiscoverySeeds?> =
+        flow { emitAll(musicRepository.getAllTracks()) }
+            .map(::libraryDiscoverySeeds).distinctUntilChanged().flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private val _radioStarting = MutableStateFlow(false)
+    val radioStarting: StateFlow<Boolean> = _radioStarting
+
+    fun startLibraryRadio(seed: RadioSeed) {
+        if (!_radioStarting.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                val message = when (playerRepository.startRadio(seed)) {
+                    RadioStartResult.Started -> null
+                    RadioStartResult.NoStation -> R.string.sonora_radio_no_station
+                    RadioStartResult.PlayerNotReady -> R.string.sonora_radio_player_not_ready
+                }
+                if (message != null) _userMessages.emit(context.getString(message))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                _userMessages.emit(context.getString(R.string.sonora_radio_unavailable))
+            } finally {
+                _radioStarting.value = false
+            }
         }
     }
 
@@ -518,12 +553,14 @@ class HomeViewModel @Inject constructor(
 
     val uiState: StateFlow<HomeUiState> = combine(
         // Paired so uiState stays within the 5-flow typed combine overload.
-        combine(homePlaylistFlow, likedCardFlow) { home, liked -> home to liked },
+        combine(homePlaylistFlow, likedCardFlow, librarySeeds.filterNotNull()) { home, liked, seeds ->
+            Triple(home, liked, seeds.hasMusic)
+        },
         losslessBannersFlow,
         tipJarRepository.state,
         metadataBackfillBannerFlow,
         discoveryFlow,
-    ) { (home, likedCard), (losslessPrompt, showLosslessOffline), tipJar, metadataBackfillBanner, discovery ->
+    ) { (home, likedCard, hasMusic), (losslessPrompt, showLosslessOffline), tipJar, metadataBackfillBanner, discovery ->
         HomeUiState(
             hero = home.hero,
             heroBuilding = home.heroBuilding,
@@ -546,7 +583,7 @@ class HomeViewModel @Inject constructor(
             yourPlaylists = home.yourPlaylists,
             likedCard = likedCard,
             libraryPlaylists = home.libraryPlaylists,
-            hasLibraryContent = home.hasLibraryContent || likedCard != null,
+            hasLibraryContent = hasMusic || home.hasLibraryContent || likedCard != null,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -750,10 +787,8 @@ class HomeViewModel @Inject constructor(
      */
     fun setPinnedToHome(playlistId: Long, pinned: Boolean) {
         viewModelScope.launch {
-            musicRepository.setPlaylistPinnedToHome(
-                playlistId,
-                if (pinned) System.currentTimeMillis() else null,
-            )
+            if (pinned) musicRepository.setPlaylistPinnedToHome(playlistId, System.currentTimeMillis())
+            else playlistDao.setHomeVisibility(playlistId, true, null)
         }
     }
 

@@ -340,6 +340,10 @@ fun HomeScreen(
             SonoraWeeklySongRail(stringResource(R.string.sonora_weekly_forgotten), weeklyDiscovery.forgotten,
                 viewModel::playWeeklyDiscovery, viewModel::rejectWeeklySong)
         }
+        if (weeklyDiscovery.libraryRecommendations.isNotEmpty()) item(key = "weekly_saved_affinity") {
+            SonoraWeeklySongRail(stringResource(R.string.sonora_discovery_saved_affinity),
+                weeklyDiscovery.libraryRecommendations, viewModel::playWeeklyDiscovery, viewModel::rejectWeeklySong)
+        }
         // Retain Daily Discover actions without a second competing full-size
         // billboard once the weekly outdoor has content.
         if (weeklyActive && uiState.hero != null && !heroMinimized) {
@@ -625,7 +629,7 @@ fun HomeScreen(
                 CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                 Text(stringResource(R.string.sonora_home_loading), style = VisualDesign.Body)
             }
-        } else if (uiState.showLibraryReadyCard && rediscoveryTracks.isEmpty() && !weeklyActive) item(key = "home_library_ready") {
+        } else if (uiState.showLibraryReadyCard && rediscoveryTracks.isEmpty() && !weeklyActive && weeklyDiscovery.libraryRecommendations.isEmpty()) item(key = "home_library_ready") {
             PersonalizeCard(
                 onConnect = onNavigateToLibrary,
                 title = stringResource(R.string.sonora_home_library_ready),
@@ -633,7 +637,7 @@ fun HomeScreen(
                 actionLabel = stringResource(R.string.sonora_home_open_library),
                 modifier = Modifier.padding(horizontal = VisualDesign.Gutter, vertical = 24.dp),
             )
-        } else if (uiState.showColdStartCard && rediscoveryTracks.isEmpty() && !weeklyActive) item(key = "home_personalize") {
+        } else if (uiState.showColdStartCard && rediscoveryTracks.isEmpty() && !weeklyActive && weeklyDiscovery.libraryRecommendations.isEmpty()) item(key = "home_personalize") {
             PersonalizeCard(
                 onConnect = onNavigateToSettings,
                 title = stringResource(R.string.sonora_home_personalize),
