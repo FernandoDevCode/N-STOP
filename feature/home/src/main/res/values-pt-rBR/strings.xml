@@ -89,4 +89,9 @@
     <!-- Sonora: localized active destinations. -->
     <string name="sonora_weekly_current">Na sua frequência</string>
     <string name="sonora_weekly_forgotten">Fora do radar</string>
+    <string name="sonora_home_from_library">Da sua biblioteca</string>
+    <string name="sonora_home_library_ready">Sua biblioteca está pronta</string>
+    <string name="sonora_home_library_ready_description">Acesse suas músicas salvas. Você pode ajustar as seções do início em Aparência.</string>
+    <string name="sonora_home_open_library">Abrir biblioteca →</string>
+    <string name="sonora_home_pin_playlist">Fixar no início</string>
 </resources>

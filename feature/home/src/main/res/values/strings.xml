@@ -89,4 +89,9 @@
     <!-- Sonora: localized active destinations. -->
     <string name="sonora_weekly_current">In your rotation</string>
     <string name="sonora_weekly_forgotten">Off the radar</string>
+    <string name="sonora_home_from_library">From your library</string>
+    <string name="sonora_home_library_ready">Your library is ready</string>
+    <string name="sonora_home_library_ready_description">Open your saved music. Home sections can be changed in Appearance.</string>
+    <string name="sonora_home_open_library">Open library →</string>
+    <string name="sonora_home_pin_playlist">Pin to Home</string>
 </resources>

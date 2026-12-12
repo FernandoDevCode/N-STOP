@@ -33,6 +33,13 @@ class HomeSectionsCommunityTest {
         assertFalse(HomeSection.COMMUNITY in pref.visibleSections.first())
     }
 
+    @Test fun `Likes default on but an explicit opt out survives`() = runTest {
+        val pref = HomeSectionsPreference(context)
+        assertTrue(pref.showLikedOnHome.first())
+        pref.setShowLikedOnHome(false)
+        assertFalse(HomeSectionsPreference(context).showLikedOnHome.first())
+    }
+
     @Test fun `other Home preferences keep working with community disabled`() = runTest {
         val pref = HomeSectionsPreference(context)
         pref.setShowLikedOnHome(true)

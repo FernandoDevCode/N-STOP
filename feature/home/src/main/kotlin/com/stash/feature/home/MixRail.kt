@@ -79,3 +79,11 @@ fun yourPlaylistsRail(playlists: List<Playlist>): List<Playlist> =
     playlists
         .filter { it.pinnedToHomeAt != null && mixRail(it) == null }
         .sortedBy { it.pinnedToHomeAt }
+
+/** Actual saved playlists, not recommendations. No empty shells, hidden entries,
+ * generated mixes or system collections. Stable order; no writes/pin side effects. */
+internal fun libraryHomePlaylists(playlists: List<Playlist>, recency: Map<Long, Long>): List<Playlist> =
+    playlists.filter { it.isActive && !it.hideFromHome && it.trackCount > 0 && it.type == PlaylistType.CUSTOM }
+        .sortedWith(compareByDescending<Playlist> { recency[it.id] ?: it.dateAdded }
+            .thenBy { it.name.lowercase() }.thenBy { it.id })
+        .take(12)

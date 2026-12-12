@@ -204,6 +204,31 @@ class HomeViewModelTest {
         assertThat(state.isColdStart).isTrue()
     }
 
+    @Test
+    fun `received nonempty collections populate Home without pins or a hero`() = runTest {
+        val received = Playlist(id = 101L, name = "Imported playlist",
+            source = MusicSource.SPOTIFY, type = PlaylistType.CUSTOM,
+            syncEnabled = false, trackCount = 60, dateAdded = 100L)
+        val state = buildVm(playlists = listOf(received,
+            received.copy(id = 102L, trackCount = 0),
+            received.copy(id = 103L, hideFromHome = true),
+            received.copy(id = 104L, isActive = false),
+            received.copy(id = 105L, type = PlaylistType.LIKED_SONGS)),
+            likedCardEnabled = false).uiState.first { !it.isLoading }
+        assertThat(state.hasLibraryContent).isTrue()
+        assertThat(state.fallbackPlaylists.map { it.id }).containsExactly(101L)
+        assertThat(state.yourPlaylists).isEmpty()
+        assertThat(state.likedCard).isNull()
+        assertThat(state.showColdStartCard).isFalse()
+    }
+
+    @Test
+    fun `enabled Likes do not create an empty library card`() = runTest {
+        val state = buildVm(likedCardEnabled = true).uiState.first { !it.isLoading }
+        assertThat(state.likedCard).isNull()
+        assertThat(state.showColdStartCard).isTrue()
+    }
+
     // ------------------------------------------------------------------
     // playHero — Online/Offline gate
     // ------------------------------------------------------------------

@@ -105,7 +105,13 @@ class HomeViewModel @Inject constructor(
     /** Weekly catalog snapshots plus immediate local rejection feedback. */
     private val hiddenWeeklyVideoIds = MutableStateFlow<Set<String>>(emptySet())
     private val generatedWeeklyDiscovery: StateFlow<SonoraWeeklyDiscovery> =
-        flow { emit(weeklyDiscoveryEngine.generate { emit(it) }) }
+        flow {
+            // A receiver may open Home before the first library import commits.
+            // Wait for real saved music rather than freezing an empty weekly feed
+            // for the lifetime of this ViewModel. No polling or provider login.
+            musicRepository.getAllTracks().first { it.isNotEmpty() }
+            emit(weeklyDiscoveryEngine.generate { emit(it) })
+        }
             .flowOn(Dispatchers.IO)
             .stateIn(viewModelScope, SharingStarted.Lazily, SonoraWeeklyDiscovery())
 
@@ -262,6 +268,8 @@ class HomeViewModel @Inject constructor(
         val yourMixes: List<HomeMix>,
         val customMixPlaylistIds: Set<Long>,
         val yourPlaylists: List<HomeMix>,
+        val libraryPlaylists: List<HomeMix>,
+        val hasLibraryContent: Boolean,
     )
 
     private val homePlaylistFlow: Flow<HomePlaylistData> = combine(
@@ -363,6 +371,8 @@ class HomeViewModel @Inject constructor(
             // Reads the raw `playlists` param, not the !hideFromHome loop
             // source above — pin-rail membership depends only on the stamp.
             yourPlaylists = yourPlaylistsRail(playlists).map { it.toHomeMix() },
+            libraryPlaylists = libraryHomePlaylists(playlists, recencyById).map { it.toHomeMix() },
+            hasLibraryContent = playlists.any { it.isActive && it.trackCount > 0 },
         )
     }
 
@@ -391,14 +401,13 @@ class HomeViewModel @Inject constructor(
                 ) { stash, external -> stash + external }
                     .flatMapLatest { likedPlaylists ->
                         if (likedPlaylists.isEmpty()) {
-                            flowOf(LikedCardState(trackCount = 0))
+                            flowOf(null)
                         } else {
                             combine(
                                 likedPlaylists.map { musicRepository.getTracksByPlaylist(it.id) },
                             ) { arrays ->
-                                LikedCardState(
-                                    trackCount = arrays.flatMap { it }.distinctBy { it.id }.size,
-                                )
+                                arrays.flatMap { it }.distinctBy { it.id }.size
+                                    .takeIf { it > 0 }?.let(::LikedCardState)
                             }
                         }
                     }
@@ -536,6 +545,8 @@ class HomeViewModel @Inject constructor(
             customMixPlaylistIds = home.customMixPlaylistIds,
             yourPlaylists = home.yourPlaylists,
             likedCard = likedCard,
+            libraryPlaylists = home.libraryPlaylists,
+            hasLibraryContent = home.hasLibraryContent || likedCard != null,
         )
     }.stateIn(
         scope = viewModelScope,

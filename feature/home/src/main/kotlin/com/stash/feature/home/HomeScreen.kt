@@ -439,7 +439,7 @@ fun HomeScreen(
             uiState.sections.drop(releasesIndex + 1).firstOrNull { candidate ->
                 when (candidate) {
                     HomeSection.YOUR_PLAYLISTS ->
-                        uiState.yourPlaylists.isNotEmpty() || uiState.likedCard != null
+                        uiState.displayedPlaylists.isNotEmpty() || uiState.likedCard != null
                     HomeSection.MOOD_DECADES -> uiState.moodDecades.isNotEmpty()
                     HomeSection.MADE_FOR_YOU -> uiState.madeForYou.isNotEmpty()
                     HomeSection.NEW_RELEASES -> uiState.newReleases.isNotEmpty()
@@ -468,9 +468,12 @@ fun HomeScreen(
             }
             when (section) {
                 HomeSection.YOUR_PLAYLISTS ->
-                    if (uiState.yourPlaylists.isNotEmpty() || uiState.likedCard != null) {
+                    if (uiState.displayedPlaylists.isNotEmpty() || uiState.likedCard != null) {
                         item(key = "section_your_playlists") {
-                            SonoraCardRail(title = stringResource(R.string.nostop_home_playlists)) {
+                            SonoraCardRail(title = stringResource(
+                                if (uiState.fallbackPlaylists.isNotEmpty()) R.string.sonora_home_from_library
+                                else R.string.nostop_home_playlists,
+                            )) {
                                 uiState.likedCard?.let { liked ->
                                     item(key = "liked_card") {
                                         SonoraLikedCard(
@@ -482,7 +485,7 @@ fun HomeScreen(
                                         )
                                     }
                                 }
-                                items(uiState.yourPlaylists.railCut(HOME_RAIL_LIMIT), key = { it.id }) { p ->
+                                items(uiState.displayedPlaylists.railCut(HOME_RAIL_LIMIT), key = { it.id }) { p ->
                                     SonoraMixCard(
                                         title = p.title, artUrl = p.artUrl, source = p.source,
                                         onClick = { onNavigateToPlaylist(p.id) },
@@ -622,6 +625,14 @@ fun HomeScreen(
                 CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                 Text(stringResource(R.string.sonora_home_loading), style = VisualDesign.Body)
             }
+        } else if (uiState.showLibraryReadyCard && rediscoveryTracks.isEmpty() && !weeklyActive) item(key = "home_library_ready") {
+            PersonalizeCard(
+                onConnect = onNavigateToLibrary,
+                title = stringResource(R.string.sonora_home_library_ready),
+                description = stringResource(R.string.sonora_home_library_ready_description),
+                actionLabel = stringResource(R.string.sonora_home_open_library),
+                modifier = Modifier.padding(horizontal = VisualDesign.Gutter, vertical = 24.dp),
+            )
         } else if (uiState.showColdStartCard && rediscoveryTracks.isEmpty() && !weeklyActive) item(key = "home_personalize") {
             PersonalizeCard(
                 onConnect = onNavigateToSettings,
@@ -748,7 +759,7 @@ fun HomeScreen(
     pinnedSheetPlaylistId?.let { id ->
         // Guard render only — a stale id (playlist unpinned/deleted after a
         // re-emit) renders nothing; the next long-press overwrites it.
-        val pinned = uiState.yourPlaylists.firstOrNull { it.id == id }
+        val pinned = uiState.displayedPlaylists.firstOrNull { it.id == id }
         if (pinned != null) {
             val sheetState = rememberModalBottomSheetState()
             ModalBottomSheet(
@@ -787,12 +798,13 @@ fun HomeScreen(
                         viewModel.playMix(id)
                     },
                 )
+                val isPinned = uiState.yourPlaylists.any { it.id == id }
                 MixActionRow(
-                    icon = Icons.Filled.RemoveCircleOutline,
-                    label = "Remove from Home",
+                    icon = if (isPinned) Icons.Filled.RemoveCircleOutline else Icons.Filled.Add,
+                    label = if (isPinned) "Remove from Home" else stringResource(R.string.sonora_home_pin_playlist),
                     onClick = {
                         pinnedSheetPlaylistId = null
-                        viewModel.setPinnedToHome(id, pinned = false)
+                        viewModel.setPinnedToHome(id, pinned = !isPinned)
                     },
                 )
                 Spacer(Modifier.height(12.dp))
