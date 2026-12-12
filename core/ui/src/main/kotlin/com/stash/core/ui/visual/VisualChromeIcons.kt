@@ -12,6 +12,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -19,6 +27,7 @@ import kotlin.math.sin
 @Composable fun VisualNavigationIcon(page: VisualPage, selected: Boolean, modifier: Modifier = Modifier) {
     val ink = if (selected && LocalVisualDark.current) VisualDesign.Light.Core else if (selected) VisualDesign.Ink else VisualDesign.Muted
     val background = VisualDesign.Background
+    val dark = LocalVisualDark.current
     val outline = remember(page) {
         Path().apply {
             when (page) {
@@ -47,9 +56,25 @@ import kotlin.math.sin
             }
         }
     }
+    val light by animateFloatAsState(if (selected && dark) 1f else 0f, tween(VisualDesign.Light.TransitionMs), label = "navigation-emission")
+    val nativeBlur = remember { BlurEffect(1f, 1f).isSupported() }
     Box(modifier) {
+        if (nativeBlur && light > 0f) {
+            val energy = when (page) { VisualPage.Radio -> VisualDesign.Light.RadioEnergy; VisualPage.Library -> VisualDesign.Light.LibraryEnergy; else -> 1f }
+            for ((radius, opacity) in listOf(VisualDesign.Light.WideRadius to VisualDesign.Light.WideAlpha, VisualDesign.Light.NearRadius to VisualDesign.Light.NearAlpha)) {
+                Canvas(Modifier.matchParentSize().blur(radius, BlurredEdgeTreatment.Unbounded)
+                    .graphicsLayer { alpha = light * opacity * energy }) {
+                    withTransform({ scale(size.width / 24f, size.height / 24f, Offset.Zero) }) {
+                        val color = if (radius == VisualDesign.Light.WideRadius) VisualDesign.Light.Wide else VisualDesign.Light.Near
+                        if (page == VisualPage.Home || page == VisualPage.Explore) drawPath(outline, color)
+                        else drawPath(outline, color, style = Stroke(4f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    }
+                }
+            }
+        }
         Canvas(Modifier.matchParentSize()) {
             withTransform({ scale(size.width / 24f, size.height / 24f, Offset.Zero) }) {
+                if (!nativeBlur && light > 0f) glow(outline, light)
                 val filled = selected && page in listOf(VisualPage.Home, VisualPage.Explore)
                 if (filled) drawPath(outline, ink)
                 else drawPath(outline, ink, style = Stroke(if (selected) 1.9f else 1.55f, cap = StrokeCap.Round, join = StrokeJoin.Round))
@@ -64,6 +89,14 @@ import kotlin.math.sin
                 if (page == VisualPage.Radio) drawCircle(ink, if (selected) 2.1f else 1.6f, Offset(12f, 12f))
             }
         }
+    }
+}
+
+private fun DrawScope.glow(path: Path, strength: Float) {
+    // Compatibility bloom where native render effects are unavailable (Android before API 31).
+    VisualDesign.Light.FallbackStrokes.forEach { (width, opacity) ->
+        drawPath(path, VisualDesign.Light.Fallback.copy(alpha = opacity * strength),
+            style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 

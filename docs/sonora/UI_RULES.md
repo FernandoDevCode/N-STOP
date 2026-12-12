@@ -47,6 +47,7 @@ O Sonora deve manter superfícies grafite/neutral, arte como fonte de atmosfera 
 
 - Grafite, branco suave e variações neutras; cores da arte só em superfícies atmosféricas que possuem relação clara com ela.
 - Não usar glow como enfeite universal nem roxo do projeto original.
+- **Barra inferior:** no escuro/AMOLED, somente a aba ativa emite o Ice White Glow original (duas camadas de luz, núcleo nítido e transição de 220 ms); sem cápsula cinza atrás do ícone. No claro, manter indicador de contraste sem emissão. Preservar geometria, ordem, rótulos, semântica de seleção e altura da barra. Não confundir com o ícone do launcher.
 - Transições de 150–260 ms apenas quando favorecem compreensão; não animar toda a tela durante entrada do teclado.
 - Loading e download comunicam estado real. Mini-player e barra inferior seguem com identidade aprovada, sem reimplementação local.
 
