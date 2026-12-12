@@ -94,4 +94,24 @@
     <string name="sonora_home_library_ready_description">Open your saved music. Home sections can be changed in Appearance.</string>
     <string name="sonora_home_open_library">Open library →</string>
     <string name="sonora_home_pin_playlist">Pin to Home</string>
+    <string name="sonora_discovery_releases">New releases for you</string>
+    <string name="sonora_discovery_albums">Albums to explore</string>
+    <string name="sonora_discovery_recommendations">Discoveries for you</string>
+    <string name="sonora_discovery_related">Related artists</string>
+    <string name="sonora_discovery_saved_artists">Artists from your library</string>
+    <string name="sonora_radio_artist">Artist radio</string>
+    <string name="sonora_radio_song">Song radio</string>
+    <string name="sonora_radio_stations">Your stations</string>
+    <string name="sonora_discovery_mixes">Your mixes</string>
+    <string name="sonora_discovery_moods">Rediscover</string>
+    <string name="sonora_discovery_for_you">For you</string>
+    <string name="sonora_discovery_empty">Save music to personalize your discoveries.</string>
+    <string name="sonora_radio_empty">Save music to start a radio station from it.</string>
+    <string name="sonora_discovery_search">Find music</string>
+    <string name="sonora_discovery_building">Preparing…</string>
+    <string name="sonora_discovery_empty_mix">Empty mix</string>
+    <string name="sonora_discovery_saved_affinity">Based on your saved music</string>
+    <string name="sonora_radio_no_station">No similar tracks were found for this station.</string>
+    <string name="sonora_radio_player_not_ready">The player is still starting. Try again.</string>
+    <string name="sonora_radio_unavailable">Could not start radio. Try again.</string>
 </resources>

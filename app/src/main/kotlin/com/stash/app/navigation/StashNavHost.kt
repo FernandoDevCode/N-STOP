@@ -248,6 +248,11 @@ private fun StashNavGraph(
         composable<ExploreRoute> {
             NonstopExploreScreen(
                 onSettings = { navController.navigate(SettingsRoute) },
+                onSearch = { onNavigateToTab(TopLevelDestination.SEARCH) },
+                onOpenArtist = { artist ->
+                    navController.navigate(SearchArtistRoute(artist.id, artist.name, artist.avatarUrl))
+                },
+                onOpenSavedArtist = { name -> navController.navigate(ArtistDetailRoute(name)) },
                 onOpenAlbum = { album ->
                     navController.navigate(
                         SearchAlbumRoute(
@@ -269,6 +274,7 @@ private fun StashNavGraph(
         composable<RadioRoute> {
             NonstopRadioScreen(
                 onSettings = { navController.navigate(SettingsRoute) },
+                onSearch = { onNavigateToTab(TopLevelDestination.SEARCH) },
                 onOpenMix = { playlistId ->
                     navController.navigate(PlaylistDetailRoute(playlistId))
                 },

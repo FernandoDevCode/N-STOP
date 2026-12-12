@@ -423,6 +423,7 @@ class HomeViewModelTest {
     ): HomeViewModel {
         val musicRepo = mock<MusicRepository> {
             on { getAllPlaylists() } doReturn flowOf(playlists)
+            on { getAllTracks() } doReturn flowOf(emptyList())
             on { getTracksByPlaylist(any()) } doReturn flowOf(heroTracks)
             // Feeds likedCardFlow when showLikedOnHome is on — an unstubbed
             // (null) flow would NPE that combine (same trap as below).
