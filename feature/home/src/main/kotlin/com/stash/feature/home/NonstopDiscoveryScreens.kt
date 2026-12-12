@@ -130,6 +130,7 @@ fun NonstopExploreScreen(onOpenAlbum: (AlbumSummary) -> Unit, onOpenMix: (Long) 
                 ?.let { onOpenSavedArtist(it.artist) }
             key.startsWith("song:") -> (weekly.current + weekly.forgotten + weekly.libraryRecommendations)
                 .firstOrNull { it.videoId == key.substringAfter(':') }?.let(viewModel::playWeeklyDiscovery)
+            else -> Unit
         } }), Modifier.padding(bottom = bottomChromePadding(0.dp)))
 }
 
@@ -138,7 +139,7 @@ internal fun LibraryDiscoverySeeds.radioSeedFor(key: String): RadioSeed? {
     return when {
         key.startsWith("radio-artist:") -> artists.firstOrNull { it.id == id }?.let { RadioSeed.Artist(it.artist) }
         key.startsWith("radio-song:") -> songs.firstOrNull { it.id == id }?.let {
-            RadioSeed.Song(it.title, it.artist, it.youtubeId)
+            RadioSeed.Song(it.title, it.artist, it.youtubeId?.takeIf(com.stash.core.model.YouTubeVideoId::isValid))
         }
         else -> null
     }

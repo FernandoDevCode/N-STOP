@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
@@ -108,7 +109,6 @@ class HomeViewModel @Inject constructor(
             .stateIn(viewModelScope, SharingStarted.Lazily, null)
 
     /** Weekly catalog snapshots plus immediate local rejection feedback. */
-    private val hiddenWeeklyVideoIds = MutableStateFlow<Set<String>>(emptySet())
     private val generatedWeeklyDiscovery: StateFlow<SonoraWeeklyDiscovery> =
         flow {
             // A receiver may open Home before the first library import commits.
@@ -117,11 +117,12 @@ class HomeViewModel @Inject constructor(
             musicRepository.getAllTracks().first { it.isNotEmpty() }
             emit(weeklyDiscoveryEngine.generate { emit(it) })
         }
+            .catch { emit(SonoraWeeklyDiscovery()) }
             .flowOn(Dispatchers.IO)
             .stateIn(viewModelScope, SharingStarted.Lazily, SonoraWeeklyDiscovery())
 
     val weeklyDiscovery: StateFlow<SonoraWeeklyDiscovery> =
-        combine(generatedWeeklyDiscovery, hiddenWeeklyVideoIds) { feed, hidden ->
+        combine(generatedWeeklyDiscovery, flow { emitAll(weeklyDiscoveryEngine.rejectedIds) }) { feed, hidden ->
             feed.copy(
                 current = feed.current.filterNot { it.videoId in hidden },
                 forgotten = feed.forgotten.filterNot { it.videoId in hidden },
@@ -132,7 +133,6 @@ class HomeViewModel @Inject constructor(
     fun rejectWeeklySong(track: com.stash.data.ytmusic.model.TrackSummary) {
         if (track.videoId.isBlank()) return
         weeklyDiscoveryEngine.reject(track.videoId)
-        hiddenWeeklyVideoIds.value = hiddenWeeklyVideoIds.value + track.videoId
     }
 
     /** Plays a verified YouTube Music recommendation through the shared player. */
@@ -154,7 +154,8 @@ class HomeViewModel @Inject constructor(
     /** Bounded, reactive seeds from the same saved music used by Library. */
     val librarySeeds: StateFlow<LibraryDiscoverySeeds?> =
         flow { emitAll(musicRepository.getAllTracks()) }
-            .map(::libraryDiscoverySeeds).distinctUntilChanged().flowOn(Dispatchers.Default)
+            .map(::libraryDiscoverySeeds).catch { emit(LibraryDiscoverySeeds()) }
+            .distinctUntilChanged().flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _radioStarting = MutableStateFlow(false)
@@ -780,10 +781,8 @@ class HomeViewModel @Inject constructor(
     }
 
     /**
-     * Pin/unpin a playlist on the "Your playlists" rail (Home-side unpin
-     * sheet). Goes through the repository — deliberately unlike
-     * [setHideFromHome]'s DAO-direct write above — because Library's sheet
-     * shares the same repository write path (it can't reach the DAO).
+     * Pin a real playlist or remove it from Home. Removal also hides it from
+     * the automatic library fallback, without changing library membership.
      */
     fun setPinnedToHome(playlistId: Long, pinned: Boolean) {
         viewModelScope.launch {

@@ -34,7 +34,8 @@ class SonoraWeeklyDiscoveryCache @Inject constructor(
                     val artist = obj.optString("artist")
                     if (id.isBlank() || title.isBlank() || artist.isBlank()) return@mapNotNull null
                     AlbumSummary(id, title, artist, obj.stringOrNull("art"), obj.stringOrNull("year"),
-                        AlbumSource.YOUTUBE)
+                        AlbumSource.YOUTUBE, obj.stringOrNull("releaseType"),
+                        obj.optInt("trackCount", -1).takeIf { it >= 0 })
                 }
             }.orEmpty()
             fun tracks(key: String): List<TrackSummary> {
@@ -77,7 +78,8 @@ class SonoraWeeklyDiscoveryCache @Inject constructor(
             fun albums(values: List<AlbumSummary>): JSONArray = JSONArray().also { array ->
                 values.take(10).forEach {
                     array.put(JSONObject().put("id", it.id).put("title", it.title)
-                        .put("artist", it.artist).put("art", it.thumbnailUrl).put("year", it.year))
+                        .put("artist", it.artist).put("art", it.thumbnailUrl).put("year", it.year)
+                        .put("releaseType", it.releaseType).put("trackCount", it.trackCount))
                 }
             }
             val artists = JSONArray().also { array ->

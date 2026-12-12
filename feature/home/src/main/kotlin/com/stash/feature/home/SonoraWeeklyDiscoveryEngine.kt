@@ -118,6 +118,8 @@ class SonoraWeeklyDiscoveryEngine @Inject constructor(
 ) {
     private val generationLock = Mutex()
 
+    val rejectedIds get() = feedback.rejectedIds
+
     fun reject(videoId: String) = feedback.reject(videoId)
 
     suspend fun generate(onPartial: suspend (SonoraWeeklyDiscovery) -> Unit = {}): SonoraWeeklyDiscovery =
@@ -136,7 +138,9 @@ class SonoraWeeklyDiscoveryEngine @Inject constructor(
             )
         }
         val last30 = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
+        val savedIds = tracks.mapTo(HashSet()) { it.id }
         val recentPlays = attempt { events.getPlayCountsSince(last30) }.orEmpty()
+            .filter { it.trackId in savedIds && it.plays > 0 }
             .associate { it.trackId to it.plays }
         val storedTags = attempt { trackTagDao.getByTracks(tracks.map { it.id }) }.orEmpty()
         // Never request Last.fm to infer artist tags. Previously enriched
@@ -297,7 +301,7 @@ class SonoraWeeklyDiscoveryEngine @Inject constructor(
                 }
             val rejected = feedback.rejectedVideoIds()
             val verified = songs.firstOrNull {
-                it.videoId.isNotBlank() && it.videoId !in rejected &&
+                YouTubeVideoId.isValid(it.videoId) && it.videoId !in rejected &&
                     same(it.artist, artist) &&
                     same(it.title, candidate.name) && !it.thumbnailUrl.isNullOrBlank()
             } ?: continue

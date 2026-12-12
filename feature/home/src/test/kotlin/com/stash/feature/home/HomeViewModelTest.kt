@@ -229,6 +229,28 @@ class HomeViewModelTest {
         assertThat(state.showColdStartCard).isTrue()
     }
 
+    @Test
+    fun `saved music without a playlist still prevents false setup`() = runTest {
+        val state = buildVm(libraryTracks = listOf(downloaded)).uiState.first { !it.isLoading }
+        assertThat(state.hasLibraryContent).isTrue()
+        assertThat(state.showColdStartCard).isFalse()
+        assertThat(state.showLibraryReadyCard).isTrue()
+    }
+
+    @Test
+    fun `radio uses the existing player station engine`() = runTest {
+        val seed = com.stash.core.data.radio.RadioSeed.Artist("Saved artist")
+        val player = mock<PlayerRepository> {
+            onBlocking { startRadio(seed, false) } doReturn com.stash.core.model.RadioStartResult.Started
+        }
+        val vm = buildVm(playerRepository = player)
+        vm.startLibraryRadio(seed)
+        vm.startLibraryRadio(seed)
+        runCurrent()
+        verifyBlocking(player) { startRadio(seed, false) }
+        assertThat(vm.radioStarting.value).isFalse()
+    }
+
     // ------------------------------------------------------------------
     // playHero — Online/Offline gate
     // ------------------------------------------------------------------
@@ -402,6 +424,7 @@ class HomeViewModelTest {
         playlists: List<Playlist> = emptyList(),
         builtinIds: List<Long> = emptyList(),
         heroTracks: List<Track> = emptyList(),
+        libraryTracks: List<Track> = emptyList(),
         // Named to avoid shadowing HomeSectionsPreference.showLikedOnHome
         // inside the `on { }` stubbing lambda (params outrank the receiver).
         likedCardEnabled: Boolean = false,
@@ -423,7 +446,7 @@ class HomeViewModelTest {
     ): HomeViewModel {
         val musicRepo = mock<MusicRepository> {
             on { getAllPlaylists() } doReturn flowOf(playlists)
-            on { getAllTracks() } doReturn flowOf(emptyList())
+            on { getAllTracks() } doReturn flowOf(libraryTracks)
             on { getTracksByPlaylist(any()) } doReturn flowOf(heroTracks)
             // Feeds likedCardFlow when showLikedOnHome is on — an unstubbed
             // (null) flow would NPE that combine (same trap as below).
