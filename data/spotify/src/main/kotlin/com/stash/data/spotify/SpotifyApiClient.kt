@@ -904,8 +904,8 @@ class SpotifyApiClient @Inject constructor(
         artistName: String,
         sinceDate: String,
     ): List<SpotifyRecentArtistAlbum> = withContext(Dispatchers.IO) {
-        val token = tokenManager.getSpotifyAccessToken() ?: run {
-            Log.w(TAG, "Home recent-album query unavailable: no Spotify access token")
+        val token = tokenManager.getSpotifyAccessToken() ?: getClientCredentialsToken() ?: run {
+            Log.w(TAG, "Home recent-album query unavailable: no catalog access token")
             return@withContext emptyList()
         }
         if (artistName.isBlank()) return@withContext emptyList()

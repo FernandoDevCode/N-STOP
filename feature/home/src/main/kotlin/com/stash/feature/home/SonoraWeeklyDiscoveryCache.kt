@@ -3,6 +3,7 @@ package com.stash.feature.home
 import android.content.Context
 import com.stash.data.ytmusic.model.AlbumSource
 import com.stash.data.ytmusic.model.AlbumSummary
+import com.stash.data.ytmusic.model.ArtistSummary
 import com.stash.data.ytmusic.model.TrackSummary
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.LocalDate
@@ -17,7 +18,7 @@ import org.json.JSONObject
 class SonoraWeeklyDiscoveryCache @Inject constructor(
     @ApplicationContext context: Context,
 ) {
-    private val prefs = context.getSharedPreferences("sonora_weekly_discovery_v1", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("sonora_weekly_discovery_v2", Context.MODE_PRIVATE)
 
     fun read(libraryFingerprint: String): SonoraWeeklyDiscovery? {
         val raw = prefs.getString("snapshot", null) ?: return null
@@ -25,7 +26,7 @@ class SonoraWeeklyDiscoveryCache @Inject constructor(
             val json = JSONObject(raw)
             if (json.optString("week") != currentWeek() ||
                 json.optString("library") != libraryFingerprint) return null
-            val releases = json.optJSONArray("releases")?.let { arr ->
+            fun albums(key: String): List<AlbumSummary> = json.optJSONArray(key)?.let { arr ->
                 (0 until arr.length()).mapNotNull { index ->
                     val obj = arr.optJSONObject(index) ?: return@mapNotNull null
                     val id = obj.optString("id")
@@ -33,7 +34,8 @@ class SonoraWeeklyDiscoveryCache @Inject constructor(
                     val artist = obj.optString("artist")
                     if (id.isBlank() || title.isBlank() || artist.isBlank()) return@mapNotNull null
                     AlbumSummary(id, title, artist, obj.stringOrNull("art"), obj.stringOrNull("year"),
-                        AlbumSource.YOUTUBE)
+                        AlbumSource.YOUTUBE, obj.stringOrNull("releaseType"),
+                        obj.optInt("trackCount", -1).takeIf { it >= 0 })
                 }
             }.orEmpty()
             fun tracks(key: String): List<TrackSummary> {
@@ -48,11 +50,20 @@ class SonoraWeeklyDiscoveryCache @Inject constructor(
                         obj.optDouble("duration", 0.0), obj.stringOrNull("art"))
                 }
             }
+            val artists = json.optJSONArray("related")?.let { arr ->
+                (0 until arr.length()).mapNotNull { index ->
+                    val obj = arr.optJSONObject(index) ?: return@mapNotNull null
+                    val id = obj.optString("id")
+                    val name = obj.optString("name")
+                    if (id.isBlank() || name.isBlank()) null else ArtistSummary(id, name, obj.stringOrNull("art"))
+                }
+            }.orEmpty()
             val value = SonoraWeeklyDiscovery(
-                releases, tracks("current"), tracks("forgotten"),
+                albums("releases"), tracks("current"), tracks("forgotten"),
                 json.stringOrNull("currentTag"), json.stringOrNull("forgottenTag"),
+                tracks("libraryRecommendations"), albums("albumsToExplore"), artists,
             )
-            if (value.releases.isEmpty() && value.current.isEmpty() && value.forgotten.isEmpty()) null
+            if (!value.hasCatalogContent()) null
             else value
         } catch (_: Exception) {
             null
@@ -60,14 +71,21 @@ class SonoraWeeklyDiscoveryCache @Inject constructor(
     }
 
     fun write(data: SonoraWeeklyDiscovery, libraryFingerprint: String) {
-        if (data.releases.isEmpty() && data.current.isEmpty() && data.forgotten.isEmpty()) return
+        if (!data.hasCatalogContent()) return
         try {
             val root = JSONObject().put("week", currentWeek())
                 .put("library", libraryFingerprint)
-            val releases = JSONArray()
-            data.releases.take(10).forEach {
-                releases.put(JSONObject().put("id", it.id).put("title", it.title)
-                    .put("artist", it.artist).put("art", it.thumbnailUrl).put("year", it.year))
+            fun albums(values: List<AlbumSummary>): JSONArray = JSONArray().also { array ->
+                values.take(10).forEach {
+                    array.put(JSONObject().put("id", it.id).put("title", it.title)
+                        .put("artist", it.artist).put("art", it.thumbnailUrl).put("year", it.year)
+                        .put("releaseType", it.releaseType).put("trackCount", it.trackCount))
+                }
+            }
+            val artists = JSONArray().also { array ->
+                data.relatedArtists.take(12).forEach {
+                    array.put(JSONObject().put("id", it.id).put("name", it.name).put("art", it.avatarUrl))
+                }
             }
             fun tracks(values: List<TrackSummary>): JSONArray = JSONArray().also { array ->
                 values.take(10).forEach {
@@ -76,8 +94,10 @@ class SonoraWeeklyDiscoveryCache @Inject constructor(
                         .put("duration", it.durationSeconds).put("art", it.thumbnailUrl))
                 }
             }
-            root.put("releases", releases).put("current", tracks(data.current))
+            root.put("releases", albums(data.releases)).put("current", tracks(data.current))
                 .put("forgotten", tracks(data.forgotten))
+                .put("libraryRecommendations", tracks(data.libraryRecommendations))
+                .put("albumsToExplore", albums(data.albumsToExplore)).put("related", artists)
                 .put("currentTag", data.currentTag).put("forgottenTag", data.forgottenTag)
             prefs.edit().putString("snapshot", root.toString()).apply()
         } catch (_: Exception) {
@@ -94,3 +114,7 @@ class SonoraWeeklyDiscoveryCache @Inject constructor(
         return "${date.get(iso.weekBasedYear())}-${date.get(iso.weekOfWeekBasedYear())}"
     }
 }
+
+private fun SonoraWeeklyDiscovery.hasCatalogContent(): Boolean =
+    releases.isNotEmpty() || current.isNotEmpty() || forgotten.isNotEmpty() ||
+        libraryRecommendations.isNotEmpty() || albumsToExplore.isNotEmpty() || relatedArtists.isNotEmpty()

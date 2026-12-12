@@ -9,12 +9,17 @@ import com.stash.core.model.Track
 import com.stash.data.spotify.SpotifyApiClient
 import com.stash.data.ytmusic.YTMusicApiClient
 import com.stash.data.ytmusic.model.AlbumSummary
+import com.stash.data.ytmusic.model.ArtistSummary
+import com.stash.core.model.YouTubeVideoId
 import com.stash.data.ytmusic.model.SearchResultSection
 import com.stash.data.ytmusic.model.TopResultItem
 import com.stash.data.ytmusic.model.TrackSummary
 import java.security.MessageDigest
 import java.time.LocalDate
 import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
@@ -25,6 +30,10 @@ data class SonoraWeeklyDiscovery(
     val forgotten: List<TrackSummary> = emptyList(),
     val currentTag: String? = null,
     val forgottenTag: String? = null,
+    /** Verified catalog suggestions from saved music, not listening history. */
+    val libraryRecommendations: List<TrackSummary> = emptyList(),
+    val albumsToExplore: List<AlbumSummary> = emptyList(),
+    val relatedArtists: List<ArtistSummary> = emptyList(),
 )
 
 /**
@@ -97,6 +106,7 @@ internal object SonoraTasteScorer {
  * Bounded requests: 6 artist release searches, at most 3 tags per mode,
  * 12 catalog resolutions per mode. The VM loads it once per screen lifetime.
  */
+@Singleton
 class SonoraWeeklyDiscoveryEngine @Inject constructor(
     private val music: MusicRepository,
     private val trackTagDao: TrackTagDao,
@@ -106,9 +116,16 @@ class SonoraWeeklyDiscoveryEngine @Inject constructor(
     private val cache: SonoraWeeklyDiscoveryCache,
     private val feedback: SonoraDiscoveryFeedbackStore,
 ) {
+    private val generationLock = Mutex()
+
+    val rejectedIds get() = feedback.rejectedIds
+
     fun reject(videoId: String) = feedback.reject(videoId)
 
-    suspend fun generate(onPartial: suspend (SonoraWeeklyDiscovery) -> Unit = {}): SonoraWeeklyDiscovery {
+    suspend fun generate(onPartial: suspend (SonoraWeeklyDiscovery) -> Unit = {}): SonoraWeeklyDiscovery =
+        generationLock.withLock { generateLocked(onPartial) }
+
+    private suspend fun generateLocked(onPartial: suspend (SonoraWeeklyDiscovery) -> Unit): SonoraWeeklyDiscovery {
         val tracks = attempt { music.getAllTracks().first() }.orEmpty()
         if (tracks.isEmpty()) return SonoraWeeklyDiscovery()
         val libraryFingerprint = fingerprint(tracks)
@@ -117,10 +134,13 @@ class SonoraWeeklyDiscoveryEngine @Inject constructor(
             return snapshot.copy(
                 current = snapshot.current.filterNot { it.videoId in rejected },
                 forgotten = snapshot.forgotten.filterNot { it.videoId in rejected },
+                libraryRecommendations = snapshot.libraryRecommendations.filterNot { it.videoId in rejected },
             )
         }
         val last30 = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
+        val savedIds = tracks.mapTo(HashSet()) { it.id }
         val recentPlays = attempt { events.getPlayCountsSince(last30) }.orEmpty()
+            .filter { it.trackId in savedIds && it.plays > 0 }
             .associate { it.trackId to it.plays }
         val storedTags = attempt { trackTagDao.getByTracks(tracks.map { it.id }) }.orEmpty()
         // Never request Last.fm to infer artist tags. Previously enriched
@@ -134,8 +154,7 @@ class SonoraWeeklyDiscoveryEngine @Inject constructor(
             .groupBy({ it.first }, { it.second })
             .mapValues { it.value.sum() }
             .entries.sortedByDescending { it.value }.map { it.key }
-        val libraryArtists = tracks.asSequence()
-            .map { it.artist.trim() }.filter { it.isNotBlank() }.distinct().take(35).toList()
+        val libraryArtists = libraryDiscoverySeeds(tracks).artists.map { it.artist.trim() }
         val followed = attempt { spotify.getFollowedArtistNames(12) }.orEmpty()
         val seeds = (followed + recentArtistPlays + libraryArtists)
             .distinctBy { it.lowercase() }.take(6)
@@ -163,7 +182,7 @@ class SonoraWeeklyDiscoveryEngine @Inject constructor(
         // recent/listened artists instead of secretly fetching Last.fm data.
         val currentQueries = taste.currentTags.ifEmpty { recentArtistPlays.take(3) }
         val recentLower = recentArtistPlays.take(3).map { it.lowercase() }.toSet()
-        val forgottenQueries = taste.forgottenTags.ifEmpty {
+        val forgottenQueries = if (recentPlays.isEmpty()) emptyList() else taste.forgottenTags.ifEmpty {
             libraryArtists.filterNot { it.lowercase() in recentLower }.take(3)
         }
         val current = discover(currentQueries, used)
@@ -171,12 +190,67 @@ class SonoraWeeklyDiscoveryEngine @Inject constructor(
             releases = releases.toList(), current = current, currentTag = taste.currentTags.firstOrNull(),
         ))
         val forgotten = discover(forgottenQueries, used)
-        return SonoraWeeklyDiscovery(
+        val base = SonoraWeeklyDiscovery(
             releases = releases,
             current = current,
             forgotten = forgotten,
             currentTag = taste.currentTags.firstOrNull(),
             forgottenTag = taste.forgottenTags.firstOrNull(),
+        )
+        if (forgotten.isNotEmpty()) onPartial(base)
+
+        // The existing YT Music catalog also works as an independent discovery
+        // source when Spotify has no usable session. Keep its identities and
+        // never label a year-only album as a verified recent release.
+        val ownedArtists = tracks.map { it.artist.trim().lowercase() }.toSet()
+        val ownedAlbums = tracks.filter { it.album.isNotBlank() }
+            .map { identity(it.albumArtist.ifBlank { it.artist }, it.album) }.toSet()
+        val usedVideos = (tracks.mapNotNull { it.youtubeId } +
+            current.map { it.videoId } + forgotten.map { it.videoId }).toMutableSet()
+        val librarySongs = mutableListOf<TrackSummary>()
+        if (recentPlays.isEmpty()) {
+            // Saved genres are affinity, not evidence of a recent phase.
+            val matches = discover(taste.forgottenTags.ifEmpty { libraryArtists.take(3) }, used)
+            for (song in matches) if (YouTubeVideoId.isValid(song.videoId) && usedVideos.add(song.videoId)) librarySongs += song
+        }
+        val albums = linkedMapOf<String, AlbumSummary>()
+        val related = linkedMapOf<String, ArtistSummary>()
+        val releaseKeys = releases.map { identity(it.artist, it.title) }.toSet()
+        val rejected = feedback.rejectedVideoIds()
+        for (artist in libraryArtists.take(3)) {
+            val seed = attempt { youtube.resolveArtist(artist) }
+                ?.takeIf { it.id.isNotBlank() && same(it.name, artist) } ?: continue
+            val profile = attempt { youtube.getArtist(seed.id) }
+                ?.takeIf { same(it.name, artist) } ?: continue
+            for (album in profile.albums + profile.singles) {
+                val key = identity(album.artist, album.title)
+                if (albums.size < 10 && album.source == com.stash.data.ytmusic.model.AlbumSource.YOUTUBE &&
+                    album.id.isNotBlank() && album.title.isNotBlank() && same(album.artist, artist) &&
+                    key !in ownedAlbums && key !in releaseKeys) albums.putIfAbsent(key, album)
+            }
+            for (neighbor in profile.related) {
+                val key = neighbor.name.trim().lowercase()
+                if (related.size < 12 && neighbor.id.isNotBlank() && key.isNotBlank() &&
+                    key !in ownedArtists) related.putIfAbsent(key, neighbor)
+            }
+            if (current.isEmpty() && forgotten.isEmpty()) {
+                for (song in profile.popular) {
+                    val key = identity(song.artist, song.title)
+                    if (librarySongs.size >= 10 || librarySongs.count { same(it.artist, artist) } >= 3) break
+                    if (same(song.artist, artist) && song.title.isNotBlank() &&
+                        YouTubeVideoId.isValid(song.videoId) && song.videoId !in rejected &&
+                        key !in used && song.videoId !in usedVideos) {
+                        librarySongs += song
+                        used += key
+                        usedVideos += song.videoId
+                    }
+                }
+            }
+        }
+        return base.copy(
+            libraryRecommendations = librarySongs.take(10),
+            albumsToExplore = albums.values.toList(),
+            relatedArtists = related.values.toList(),
         ).also { cache.write(it, libraryFingerprint) }
     }
 
@@ -227,7 +301,7 @@ class SonoraWeeklyDiscoveryEngine @Inject constructor(
                 }
             val rejected = feedback.rejectedVideoIds()
             val verified = songs.firstOrNull {
-                it.videoId.isNotBlank() && it.videoId !in rejected &&
+                YouTubeVideoId.isValid(it.videoId) && it.videoId !in rejected &&
                     same(it.artist, artist) &&
                     same(it.title, candidate.name) && !it.thumbnailUrl.isNullOrBlank()
             } ?: continue

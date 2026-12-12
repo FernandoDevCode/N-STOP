@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
@@ -51,6 +52,11 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.CancellationException
+import com.stash.core.data.radio.RadioSeed
+import com.stash.core.model.RadioStartResult
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
@@ -103,24 +109,30 @@ class HomeViewModel @Inject constructor(
             .stateIn(viewModelScope, SharingStarted.Lazily, null)
 
     /** Weekly catalog snapshots plus immediate local rejection feedback. */
-    private val hiddenWeeklyVideoIds = MutableStateFlow<Set<String>>(emptySet())
     private val generatedWeeklyDiscovery: StateFlow<SonoraWeeklyDiscovery> =
-        flow { emit(weeklyDiscoveryEngine.generate { emit(it) }) }
+        flow {
+            // A receiver may open Home before the first library import commits.
+            // Wait for real saved music rather than freezing an empty weekly feed
+            // for the lifetime of this ViewModel. No polling or provider login.
+            musicRepository.getAllTracks().first { it.isNotEmpty() }
+            emit(weeklyDiscoveryEngine.generate { emit(it) })
+        }
+            .catch { emit(SonoraWeeklyDiscovery()) }
             .flowOn(Dispatchers.IO)
             .stateIn(viewModelScope, SharingStarted.Lazily, SonoraWeeklyDiscovery())
 
     val weeklyDiscovery: StateFlow<SonoraWeeklyDiscovery> =
-        combine(generatedWeeklyDiscovery, hiddenWeeklyVideoIds) { feed, hidden ->
+        combine(generatedWeeklyDiscovery, flow { emitAll(weeklyDiscoveryEngine.rejectedIds) }) { feed, hidden ->
             feed.copy(
                 current = feed.current.filterNot { it.videoId in hidden },
                 forgotten = feed.forgotten.filterNot { it.videoId in hidden },
+                libraryRecommendations = feed.libraryRecommendations.filterNot { it.videoId in hidden },
             )
         }.stateIn(viewModelScope, SharingStarted.Lazily, SonoraWeeklyDiscovery())
 
     fun rejectWeeklySong(track: com.stash.data.ytmusic.model.TrackSummary) {
         if (track.videoId.isBlank()) return
         weeklyDiscoveryEngine.reject(track.videoId)
-        hiddenWeeklyVideoIds.value = hiddenWeeklyVideoIds.value + track.videoId
     }
 
     /** Plays a verified YouTube Music recommendation through the shared player. */
@@ -136,6 +148,36 @@ class HomeViewModel @Inject constructor(
                 youtubeId = track.videoId,
                 albumArtUrl = track.thumbnailUrl,
             )))
+        }
+    }
+
+    /** Bounded, reactive seeds from the same saved music used by Library. */
+    val librarySeeds: StateFlow<LibraryDiscoverySeeds?> =
+        flow { emitAll(musicRepository.getAllTracks()) }
+            .map(::libraryDiscoverySeeds).catch { emit(LibraryDiscoverySeeds()) }
+            .distinctUntilChanged().flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private val _radioStarting = MutableStateFlow(false)
+    val radioStarting: StateFlow<Boolean> = _radioStarting
+
+    fun startLibraryRadio(seed: RadioSeed) {
+        if (!_radioStarting.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                val message = when (playerRepository.startRadio(seed)) {
+                    RadioStartResult.Started -> null
+                    RadioStartResult.NoStation -> R.string.sonora_radio_no_station
+                    RadioStartResult.PlayerNotReady -> R.string.sonora_radio_player_not_ready
+                }
+                if (message != null) _userMessages.emit(context.getString(message))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                _userMessages.emit(context.getString(R.string.sonora_radio_unavailable))
+            } finally {
+                _radioStarting.value = false
+            }
         }
     }
 
@@ -262,6 +304,8 @@ class HomeViewModel @Inject constructor(
         val yourMixes: List<HomeMix>,
         val customMixPlaylistIds: Set<Long>,
         val yourPlaylists: List<HomeMix>,
+        val libraryPlaylists: List<HomeMix>,
+        val hasLibraryContent: Boolean,
     )
 
     private val homePlaylistFlow: Flow<HomePlaylistData> = combine(
@@ -363,6 +407,8 @@ class HomeViewModel @Inject constructor(
             // Reads the raw `playlists` param, not the !hideFromHome loop
             // source above — pin-rail membership depends only on the stamp.
             yourPlaylists = yourPlaylistsRail(playlists).map { it.toHomeMix() },
+            libraryPlaylists = libraryHomePlaylists(playlists, recencyById).map { it.toHomeMix() },
+            hasLibraryContent = playlists.any { it.isActive && it.trackCount > 0 },
         )
     }
 
@@ -391,14 +437,13 @@ class HomeViewModel @Inject constructor(
                 ) { stash, external -> stash + external }
                     .flatMapLatest { likedPlaylists ->
                         if (likedPlaylists.isEmpty()) {
-                            flowOf(LikedCardState(trackCount = 0))
+                            flowOf(null)
                         } else {
                             combine(
                                 likedPlaylists.map { musicRepository.getTracksByPlaylist(it.id) },
                             ) { arrays ->
-                                LikedCardState(
-                                    trackCount = arrays.flatMap { it }.distinctBy { it.id }.size,
-                                )
+                                arrays.flatMap { it }.distinctBy { it.id }.size
+                                    .takeIf { it > 0 }?.let(::LikedCardState)
                             }
                         }
                     }
@@ -509,12 +554,14 @@ class HomeViewModel @Inject constructor(
 
     val uiState: StateFlow<HomeUiState> = combine(
         // Paired so uiState stays within the 5-flow typed combine overload.
-        combine(homePlaylistFlow, likedCardFlow) { home, liked -> home to liked },
+        combine(homePlaylistFlow, likedCardFlow, librarySeeds.filterNotNull()) { home, liked, seeds ->
+            Triple(home, liked, seeds.hasMusic)
+        },
         losslessBannersFlow,
         tipJarRepository.state,
         metadataBackfillBannerFlow,
         discoveryFlow,
-    ) { (home, likedCard), (losslessPrompt, showLosslessOffline), tipJar, metadataBackfillBanner, discovery ->
+    ) { (home, likedCard, hasMusic), (losslessPrompt, showLosslessOffline), tipJar, metadataBackfillBanner, discovery ->
         HomeUiState(
             hero = home.hero,
             heroBuilding = home.heroBuilding,
@@ -536,6 +583,8 @@ class HomeViewModel @Inject constructor(
             customMixPlaylistIds = home.customMixPlaylistIds,
             yourPlaylists = home.yourPlaylists,
             likedCard = likedCard,
+            libraryPlaylists = home.libraryPlaylists,
+            hasLibraryContent = hasMusic || home.hasLibraryContent || likedCard != null,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -732,17 +781,13 @@ class HomeViewModel @Inject constructor(
     }
 
     /**
-     * Pin/unpin a playlist on the "Your playlists" rail (Home-side unpin
-     * sheet). Goes through the repository — deliberately unlike
-     * [setHideFromHome]'s DAO-direct write above — because Library's sheet
-     * shares the same repository write path (it can't reach the DAO).
+     * Pin a real playlist or remove it from Home. Removal also hides it from
+     * the automatic library fallback, without changing library membership.
      */
     fun setPinnedToHome(playlistId: Long, pinned: Boolean) {
         viewModelScope.launch {
-            musicRepository.setPlaylistPinnedToHome(
-                playlistId,
-                if (pinned) System.currentTimeMillis() else null,
-            )
+            if (pinned) musicRepository.setPlaylistPinnedToHome(playlistId, System.currentTimeMillis())
+            else playlistDao.setHomeVisibility(playlistId, true, null)
         }
     }
 

@@ -94,7 +94,32 @@ data class HomeUiState(
     val yourPlaylists: List<HomeMix> = emptyList(),
     /** Merged Liked Songs card; null while the Settings toggle is off. */
     val likedCard: LikedCardState? = null,
+    /** Non-empty, active local collections available without a provider login. */
+    val libraryPlaylists: List<HomeMix> = emptyList(),
+    val hasLibraryContent: Boolean = false,
 ) {
+    // The library fallback is not a pin and never modifies stored preferences.
+    // Normal curated or pinned rails win; an explicitly hidden section stays hidden.
+    val fallbackPlaylists: List<HomeMix>
+        get() = if (com.stash.core.data.prefs.HomeSection.YOUR_PLAYLISTS in sections &&
+            yourPlaylists.isEmpty() && !hasDiscoverySpotlight(false) &&
+            !(com.stash.core.data.prefs.HomeSection.MADE_FOR_YOU in sections && madeForYou.isNotEmpty()) &&
+            !(com.stash.core.data.prefs.HomeSection.RADIOS in sections && radios.isNotEmpty()) &&
+            !(com.stash.core.data.prefs.HomeSection.MOOD_DECADES in sections && moodDecades.isNotEmpty())
+        ) libraryPlaylists else emptyList()
+
+    val displayedPlaylists: List<HomeMix>
+        get() = yourPlaylists.ifEmpty { fallbackPlaylists }
+
+    /** A populated library with all applicable content hidden needs a library link, not setup. */
+    val showLibraryReadyCard: Boolean
+        get() = hasLibraryContent && !hasDiscoverySpotlight(false) &&
+            !(com.stash.core.data.prefs.HomeSection.YOUR_PLAYLISTS in sections &&
+                (displayedPlaylists.isNotEmpty() || likedCard != null)) &&
+            !(com.stash.core.data.prefs.HomeSection.MADE_FOR_YOU in sections && madeForYou.isNotEmpty()) &&
+            !(com.stash.core.data.prefs.HomeSection.RADIOS in sections && radios.isNotEmpty()) &&
+            !(com.stash.core.data.prefs.HomeSection.MOOD_DECADES in sections && moodDecades.isNotEmpty())
+
     /** True before the Discover hero has materialized — drives the cold-start placeholder. */
     val isColdStart: Boolean get() = hero == null
 
@@ -107,7 +132,7 @@ data class HomeUiState(
      * empty hero slot simply collapses.
      */
     val showColdStartCard: Boolean
-        get() = hero == null && !heroBuilding && yourMixes.isEmpty() && madeForYou.isEmpty() &&
+        get() = !hasLibraryContent && libraryPlaylists.isEmpty() && hero == null && !heroBuilding && yourMixes.isEmpty() && madeForYou.isEmpty() &&
             radios.isEmpty() && moodDecades.isEmpty() && yourPlaylists.isEmpty() &&
             likedCard == null && newReleases.isEmpty() && topAlbums.isEmpty() && playlists.isEmpty()
 

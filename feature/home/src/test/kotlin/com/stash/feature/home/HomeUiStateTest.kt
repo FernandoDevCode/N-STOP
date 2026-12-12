@@ -72,6 +72,20 @@ class HomeUiStateTest {
         assertThat(state.copy(yourMixes = listOf(mix(2L, "Mix"))).hasDiscoverySpotlight(true)).isTrue()
     }
 
+    @Test fun `local fallback never overrides pins or hidden sections`() {
+        val state = HomeUiState(isLoading = false, hasLibraryContent = true,
+            libraryPlaylists = listOf(mix(9L, "Saved")))
+        assertThat(state.displayedPlaylists.map { it.id }).containsExactly(9L)
+        assertThat(state.showColdStartCard).isFalse()
+        assertThat(state.copy(yourPlaylists = listOf(mix(4L, "Pinned")))
+            .displayedPlaylists.map { it.id }).containsExactly(4L)
+        val hidden = state.copy(sections = emptyList())
+        assertThat(hidden.fallbackPlaylists).isEmpty()
+        assertThat(hidden.showColdStartCard).isFalse()
+        assertThat(hidden.showLibraryReadyCard).isTrue()
+        assertThat(state.copy(madeForYou = listOf(mix(7L, "Mix"))).fallbackPlaylists).isEmpty()
+    }
+
     private fun mix(id: Long, title: String) = HomeMix(
         id = id, title = title, artUrl = null, source = com.stash.core.model.MusicSource.SPOTIFY,
     )

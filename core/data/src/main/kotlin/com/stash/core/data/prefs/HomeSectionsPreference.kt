@@ -79,8 +79,8 @@ internal val Context.homeSectionsDataStore: DataStore<Preferences> by preference
  * User-arranged Home layout: [order] is a full permutation of
  * [HomeSection]; [hidden] removes sections from Home without forgetting
  * their position; [showLikedOnHome] adds the merged Liked Songs card to
- * the "Your playlists" section. Defaults preserve today's layout with
- * nothing hidden and no Liked card.
+ * the "Your playlists" section. Defaults show non-empty Likes; an explicit
+ * saved false still suppresses that card. No preferences are rewritten.
  */
 @Singleton
 class HomeSectionsPreference @Inject constructor(
@@ -96,8 +96,8 @@ class HomeSectionsPreference @Inject constructor(
      * merged and de-duped — leading the "Your playlists" rail.
      */
     val showLikedOnHome: Flow<Boolean> = context.homeSectionsDataStore.data.map { prefs ->
-        prefs[showLikedKey] ?: false
-    }.distinctUntilChanged().catch { emit(false) }
+        prefs[showLikedKey] ?: true
+    }.distinctUntilChanged().catch { emit(true) }
 
     val order: Flow<List<HomeSection>> = context.homeSectionsDataStore.data.map { prefs ->
         resolveHomeSectionOrder(prefs[orderKey].toKeys())

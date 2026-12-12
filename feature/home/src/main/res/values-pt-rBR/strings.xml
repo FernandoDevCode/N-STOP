@@ -89,4 +89,29 @@
     <!-- Sonora: localized active destinations. -->
     <string name="sonora_weekly_current">Na sua frequência</string>
     <string name="sonora_weekly_forgotten">Fora do radar</string>
+    <string name="sonora_home_from_library">Da sua biblioteca</string>
+    <string name="sonora_home_library_ready">Sua biblioteca está pronta</string>
+    <string name="sonora_home_library_ready_description">Acesse suas músicas salvas. Você pode ajustar as seções do início em Aparência.</string>
+    <string name="sonora_home_open_library">Abrir biblioteca →</string>
+    <string name="sonora_home_pin_playlist">Fixar no início</string>
+    <string name="sonora_discovery_releases">Lançamentos para você</string>
+    <string name="sonora_discovery_albums">Álbuns para explorar</string>
+    <string name="sonora_discovery_recommendations">Descobertas para você</string>
+    <string name="sonora_discovery_related">Artistas relacionados</string>
+    <string name="sonora_discovery_saved_artists">Artistas da sua biblioteca</string>
+    <string name="sonora_radio_artist">Rádio de artista</string>
+    <string name="sonora_radio_song">Rádio de música</string>
+    <string name="sonora_radio_stations">Suas estações</string>
+    <string name="sonora_discovery_mixes">Seus mixes</string>
+    <string name="sonora_discovery_moods">Redescobrir</string>
+    <string name="sonora_discovery_for_you">Para você</string>
+    <string name="sonora_discovery_empty">Salve músicas para personalizar suas descobertas.</string>
+    <string name="sonora_radio_empty">Salve músicas para iniciar uma rádio a partir delas.</string>
+    <string name="sonora_discovery_search">Buscar músicas</string>
+    <string name="sonora_discovery_building">Preparando…</string>
+    <string name="sonora_discovery_empty_mix">Mix vazio</string>
+    <string name="sonora_discovery_saved_affinity">Com base nas suas músicas salvas</string>
+    <string name="sonora_radio_no_station">Não encontramos músicas relacionadas para esta rádio.</string>
+    <string name="sonora_radio_player_not_ready">O player ainda está iniciando. Tente novamente.</string>
+    <string name="sonora_radio_unavailable">Não foi possível iniciar a rádio. Tente novamente.</string>
 </resources>

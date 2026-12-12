@@ -58,7 +58,7 @@ data class SettingsUiState(
         com.stash.core.data.prefs.HomeSection.entries.toList(),
     val homeSectionsHidden: Set<com.stash.core.data.prefs.HomeSection> = emptySet(),
     /** Merged Liked Songs card on Home's "Your playlists" rail. */
-    val showLikedOnHome: Boolean = false,
+    val showLikedOnHome: Boolean = true,
     /** Home's Community section (spec 2026-09-26 §3): its own switch, off by default. */
     val communityOn: Boolean = false,
     val ytHistoryHealth: YouTubeScrobblerHealth = YouTubeScrobblerHealth.DISABLED,

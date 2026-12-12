@@ -160,6 +160,17 @@ class SonoraHomeScreenTest {
         compose.onNodeWithText("Abrir playlist").assertDoesNotExist()
     }
 
+    @Test fun receivedLibraryShowsActualPlaylistAndRoutesTapWithoutSetup() {
+        state.value = HomeUiState(isLoading = false, hasLibraryContent = true,
+            libraryPlaylists = listOf(HomeMix(88L, "Received collection", null,
+                MusicSource.SPOTIFY, trackCount = 21)))
+        render()
+        compose.onNodeWithText("Da sua biblioteca").assertIsDisplayed()
+        compose.onNodeWithText("Personalize seu início").assertDoesNotExist()
+        compose.onNodeWithText("Received collection").performClick()
+        compose.runOnIdle { check(opened == 88L) }
+    }
+
     @Test fun realHeroOpensPlaysAndMinimizesWithoutAnEmptySlot() {
         state.value = HomeUiState(isLoading = false, hero = DiscoverHeroState("Daily available", "30 faixas", null, 7L))
         render()
