@@ -134,4 +134,22 @@ class DownloadFailureClassifierTest {
     @Test fun `isTerminal NONE is false`() {
         assertEquals(false, DownloadFailureClassifier.isTerminal(DownloadFailureType.NONE))
     }
+
+    @Test fun `a bare forbidden or gone response cannot prove expired authentication or a restriction`() {
+        for (code in listOf(403, 410)) {
+            val failure = classifier.classify(FailureContext(DownloadPhase.DOWNLOADING, "HTTP error $code", code))
+            assertEquals(DownloadFailureType.PROVIDER_UNAVAILABLE, failure)
+        }
+        assertEquals(DownloadFailureType.RESTRICTED,
+            classifier.classify(FailureContext(DownloadPhase.DOWNLOADING, "Private video", 403)))
+        assertEquals(DownloadFailureType.AUTH_EXPIRED,
+            classifier.classify(FailureContext(DownloadPhase.DOWNLOADING, "Login required", 403)))
+    }
+
+    @Test fun `file and database errors are separate from lookup`() {
+        assertEquals(DownloadFailureType.INVALID_FILE,
+            classifier.classify(FailureContext(DownloadPhase.DOWNLOADING, "Downloaded file failed validation")))
+        assertEquals(DownloadFailureType.PERSISTENCE_ERROR,
+            classifier.classify(FailureContext(DownloadPhase.DOWNLOADING, null, causeChain = listOf("SQLiteException"))))
+    }
 }

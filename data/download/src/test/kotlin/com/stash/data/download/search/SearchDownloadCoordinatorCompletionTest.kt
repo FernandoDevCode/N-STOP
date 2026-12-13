@@ -17,7 +17,6 @@ import com.stash.core.model.MusicSource
 import com.stash.core.model.QualityTier
 import com.stash.core.model.TrackItem
 import com.stash.data.download.DownloadExecutor
-import com.stash.data.download.jiosaavn.JioSaavnResolver
 import com.stash.data.download.DownloadResult
 import com.stash.data.download.files.FileOrganizer.CommittedTrack
 import com.stash.data.download.lossless.LosslessSourcePreferences
@@ -28,7 +27,6 @@ import com.stash.data.download.lyrics.LyricsFetchTrigger
 import com.stash.data.download.shared.TrackFinalizer
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
@@ -60,11 +58,8 @@ class SearchDownloadCoordinatorCompletionTest {
     private val musicRepository: MusicRepository = mockk(relaxed = true)
     private val blocklistGuard: BlocklistGuard = mockk(relaxed = true)
     private val context: Context = mockk(relaxed = true)
+    init { every { context.noBackupFilesDir } answers { context.cacheDir } }
     private val losslessPrefs: LosslessSourcePreferences = mockk(relaxed = true)
-    private val jioSaavnResolver: JioSaavnResolver = mockk {
-        coEvery { resolve(any(), any()) } returns null
-    }
-    private val losslessUrlDownloader: com.stash.data.download.lossless.LosslessUrlDownloader = mockk()
     private val audioDurationExtractor: com.stash.core.data.audio.AudioDurationExtractor = mockk()
     private val downloadQueueDao: DownloadQueueDao = mockk(relaxed = true)
     private val localFileOps: LocalFileOps = mockk()
@@ -89,8 +84,6 @@ class SearchDownloadCoordinatorCompletionTest {
         blocklistGuard = blocklistGuard,
         context = context,
         losslessPrefs = losslessPrefs,
-        jioSaavnResolver = jioSaavnResolver,
-        losslessUrlDownloader = losslessUrlDownloader,
         audioDurationExtractor = audioDurationExtractor,
         downloadQueueDao = downloadQueueDao,
         localFileOps = localFileOps,
@@ -103,6 +96,7 @@ class SearchDownloadCoordinatorCompletionTest {
     fun setUp() {
         every { context.cacheDir } returns tmpCacheDir
         every { localFileOps.acceptDownloadOrDelete(any()) } returns true
+        every { localFileOps.sizeBytes(any()) } returns 20_000L
     }
 
     private fun track() = TrackItem(
@@ -132,11 +126,11 @@ class SearchDownloadCoordinatorCompletionTest {
             downloadExecutor.download(any(), any(), any(), any(), any())
         } returns DownloadResult.Success(tempFile)
         coEvery {
-            trackFinalizer.finalizeFile(any(), any(), any(), any())
+            trackFinalizer.finalizeFile(any(), any(), any(), any(), any())
         } returns TrackFinalizer.FinalizeResult.Success(
             committed = CommittedTrack(
                 filePath = "/library/Sample Artist/Sample.opus",
-                sizeBytes = 4096L,
+                sizeBytes = 20_000L,
             ),
             meta = AudioMetadata(
                 durationMs = 200_000L,
@@ -148,80 +142,8 @@ class SearchDownloadCoordinatorCompletionTest {
         )
         coEvery { trackDao.findByYoutubeId("vid42abcdef") } returns existingTrack()
         coEvery {
-            trackDao.markAsDownloaded(any(), any(), any(), any(), any(), any())
+            trackDao.markExactDownload(any(), any(), any(), any(), any(), any())
         } returns 1
-    }
-
-    private fun arrangeFinalizedJioSaavnDownload() {
-        coEvery { losslessPrefs.enabledNow() } returns false
-        coEvery { jioSaavnResolver.resolve(any(), any()) } returns SourceResult(
-            sourceId = JioSaavnResolver.SOURCE_ID,
-            downloadUrl = "https://aac.saavncdn.com/song_320.mp4",
-            format = AudioFormat(
-                codec = "aac",
-                bitrateKbps = 320,
-                sampleRateHz = 44_100,
-                fileExtension = "m4a",
-            ),
-            confidence = 0.97f,
-        )
-        coEvery { losslessUrlDownloader.download(any(), any(), any()) } coAnswers {
-            Result.success(arg<File>(1))
-        }
-        coEvery { audioDurationExtractor.extract(any()) } returns AudioMetadata(
-            durationMs = 200_000L,
-            bitrateKbps = 313,
-            format = "aac",
-            sampleRateHz = 44_100,
-            bitsPerSample = 16,
-        )
-        coEvery { trackFinalizer.finalizeFile(any(), any(), any(), any()) } returns
-            TrackFinalizer.FinalizeResult.Success(
-                committed = CommittedTrack(
-                    filePath = "/library/Sample Artist/Sample.m4a",
-                    sizeBytes = 4096L,
-                ),
-                meta = AudioMetadata(
-                    durationMs = 200_000L,
-                    bitrateKbps = 313,
-                    format = "aac",
-                    sampleRateHz = 44_100,
-                    bitsPerSample = 16,
-                ),
-            )
-        coEvery { trackDao.findByYoutubeId("vid42abcdef") } returns existingTrack()
-        coEvery {
-            trackDao.markAsDownloaded(any(), any(), any(), any(), any(), any())
-        } returns 1
-    }
-
-    /**
-     * Lossless off and YouTube ready as the fallback; the user picked [tier];
-     * JioSaavn answers at whatever kbps it is asked for, and the fetched file
-     * measures [measuredKbps] over [durationMs].
-     */
-    private fun arrangeJioSaavnVariant(tier: QualityTier, measuredKbps: Int, durationMs: Long = 200_000L) {
-        arrangeFinalizedYtDlpDownload()
-        every { qualityPrefs.qualityTier } returns flowOf(tier)
-        coEvery { jioSaavnResolver.resolve(any(), any()) } coAnswers {
-            val kbps = secondArg<Int>()
-            SourceResult(
-                sourceId = JioSaavnResolver.SOURCE_ID,
-                downloadUrl = "https://aac.saavncdn.com/song_$kbps.mp4",
-                format = AudioFormat("aac", kbps, 44_100, fileExtension = "m4a"),
-                confidence = 0.97f,
-            )
-        }
-        coEvery { losslessUrlDownloader.download(any(), any(), any()) } coAnswers {
-            Result.success(arg<File>(1))
-        }
-        coEvery { audioDurationExtractor.extract(any()) } returns AudioMetadata(
-            durationMs = durationMs,
-            bitrateKbps = measuredKbps,
-            format = "aac",
-            sampleRateHz = 44_100,
-            bitsPerSample = 16,
-        )
     }
 
     private fun assertFailedNeverCompleted(statuses: List<SearchDownloadStatus>) {
@@ -232,103 +154,23 @@ class SearchDownloadCoordinatorCompletionTest {
     }
 
     @Test
-    fun `lossless disabled still tries JioSaavn before YouTube`() = runTest {
+    fun `the exact YouTube ID is the only active audio route`() = runTest {
         arrangeFinalizedYtDlpDownload()
-
         val statuses = newSubject().download(track()).toList()
-
         assertTrue(statuses.last() is SearchDownloadStatus.Completed)
-        coVerifyOrder {
-            jioSaavnResolver.resolve(any(), any())
-            downloadExecutor.download(any(), any(), any(), any(), any())
+        assertTrue(SearchDownloadStatus.Downloading(SearchDownloadStatus.Source.YOUTUBE) in statuses)
+        coVerify(exactly = 1) {
+            downloadExecutor.download("https://www.youtube.com/watch?v=vid42abcdef", any(), any(), any(), any())
         }
+        coVerify(exactly = 0) { registry.resolve(any()) }
     }
 
     @Test
-    fun `valid JioSaavn AAC commits and never starts YouTube`() = runTest {
-        arrangeFinalizedJioSaavnDownload()
-
-        val statuses = newSubject().download(track()).toList()
-
-        assertTrue(statuses.last() is SearchDownloadStatus.Completed)
-        assertTrue(
-            statuses.any {
-                it == SearchDownloadStatus.Downloading(SearchDownloadStatus.Source.JIOSAAVN)
-            },
-        )
-        coVerify(exactly = 0) { downloadExecutor.download(any(), any(), any(), any(), any()) }
-    }
-
-    @Test
-    fun `invalid JioSaavn media falls through to YouTube before commit`() = runTest {
+    fun `a changed final document length cannot be published`() = runTest {
         arrangeFinalizedYtDlpDownload()
-        coEvery { jioSaavnResolver.resolve(any(), any()) } returns SourceResult(
-            sourceId = JioSaavnResolver.SOURCE_ID,
-            downloadUrl = "https://aac.saavncdn.com/song_320.mp4",
-            format = AudioFormat("aac", 320, 44_100, fileExtension = "m4a"),
-            confidence = 0.97f,
-        )
-        coEvery { losslessUrlDownloader.download(any(), any(), any()) } coAnswers {
-            Result.success(arg<File>(1))
-        }
-        coEvery { audioDurationExtractor.extract(any()) } returns AudioMetadata(
-            durationMs = 200_000L,
-            bitrateKbps = 160,
-            format = "aac",
-            sampleRateHz = 44_100,
-            bitsPerSample = 16,
-        )
-
-        val statuses = newSubject().download(track()).toList()
-
-        assertTrue(statuses.last() is SearchDownloadStatus.Completed)
-        coVerify(exactly = 1) { downloadExecutor.download(any(), any(), any(), any(), any()) }
-        coVerify(exactly = 1) { trackFinalizer.finalizeFile(any(), any(), any(), any()) }
-    }
-
-    @Test
-    fun `Normal quality downloads JioSaavn's 96 kbps variant and keeps it`() = runTest {
-        arrangeJioSaavnVariant(QualityTier.NORMAL, measuredKbps = 97)
-
-        val statuses = newSubject().download(track()).toList()
-
-        assertTrue(statuses.last() is SearchDownloadStatus.Completed)
-        assertTrue(SearchDownloadStatus.Downloading(SearchDownloadStatus.Source.JIOSAAVN) in statuses)
-        coVerify { jioSaavnResolver.resolve(any(), 96) }
-        coVerify(exactly = 0) { downloadExecutor.download(any(), any(), any(), any(), any()) }
-    }
-
-    @Test
-    fun `a 96 kbps file fails a 320 request and falls through to YouTube`() = runTest {
-        arrangeJioSaavnVariant(QualityTier.MAX, measuredKbps = 97)
-
-        val statuses = newSubject().download(track()).toList()
-
-        assertTrue(SearchDownloadStatus.Downloading(SearchDownloadStatus.Source.YOUTUBE) in statuses)
-        coVerify(exactly = 1) { downloadExecutor.download(any(), any(), any(), any(), any()) }
-    }
-
-    @Test
-    fun `a 30 second preview falls through to YouTube even at the 96 kbps asked for`() = runTest {
-        arrangeJioSaavnVariant(QualityTier.NORMAL, measuredKbps = 97, durationMs = 30_000L)
-
-        val statuses = newSubject().download(track()).toList()
-
-        assertTrue(SearchDownloadStatus.Downloading(SearchDownloadStatus.Source.YOUTUBE) in statuses)
-        coVerify(exactly = 1) { downloadExecutor.download(any(), any(), any(), any(), any()) }
-    }
-
-    @Test
-    fun `JioSaavn persistence failure is terminal and never starts YouTube`() = runTest {
-        arrangeFinalizedJioSaavnDownload()
-        coEvery {
-            trackDao.markAsDownloaded(any(), any(), any(), any(), any(), any())
-        } throws IllegalStateException("database unavailable")
-
-        val statuses = newSubject().download(track()).toList()
-
-        assertFailedNeverCompleted(statuses)
-        coVerify(exactly = 0) { downloadExecutor.download(any(), any(), any(), any(), any()) }
+        every { localFileOps.sizeBytes(any()) } returns 22_000L
+        assertFailedNeverCompleted(newSubject().download(track()).toList())
+        coVerify(exactly = 0) { trackDao.markExactDownload(any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -336,10 +178,10 @@ class SearchDownloadCoordinatorCompletionTest {
         arrangeFinalizedYtDlpDownload()
         val resolverStarted = CompletableDeferred<Unit>()
         val releaseResolver = CompletableDeferred<Unit>()
-        coEvery { jioSaavnResolver.resolve(any(), any()) } coAnswers {
+        coEvery { losslessPrefs.enabledNow() } coAnswers {
             resolverStarted.complete(Unit)
             releaseResolver.await()
-            null
+            false
         }
         val subject = newSubject()
 
@@ -359,19 +201,18 @@ class SearchDownloadCoordinatorCompletionTest {
         val statuses = secondCollector.await()
 
         assertTrue(statuses.last() is SearchDownloadStatus.Completed)
-        coVerify(exactly = 1) { jioSaavnResolver.resolve(any(), any()) }
         coVerify(exactly = 1) { downloadExecutor.download(any(), any(), any(), any(), any()) }
     }
 
     @Test
     fun `invalid committed file fails instead of completing`() = runTest {
         arrangeFinalizedYtDlpDownload()
-        every { localFileOps.acceptDownloadOrDelete(any()) } returns false
+        every { localFileOps.sizeBytes(any()) } returns 0L
 
         val statuses = newSubject().download(track()).toList()
 
         assertFailedNeverCompleted(statuses)
-        coVerify(exactly = 0) { trackDao.markAsDownloaded(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { trackDao.markExactDownload(any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { musicRepository.linkTrackToDownloadsMix(any()) }
     }
 
@@ -384,7 +225,7 @@ class SearchDownloadCoordinatorCompletionTest {
         val statuses = newSubject().download(track()).toList()
 
         assertFailedNeverCompleted(statuses)
-        coVerify(exactly = 0) { trackFinalizer.finalizeFile(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { trackFinalizer.finalizeFile(any(), any(), any(), any(), any()) }
     }
 
     /** The upsert's check alone ran after the whole file was fetched and committed. */
@@ -396,16 +237,15 @@ class SearchDownloadCoordinatorCompletionTest {
         val statuses = newSubject().download(track()).toList()
 
         assertFailedNeverCompleted(statuses)
-        coVerify(exactly = 0) { jioSaavnResolver.resolve(any(), any()) }
         coVerify(exactly = 0) { downloadExecutor.download(any(), any(), any(), any(), any()) }
-        coVerify(exactly = 0) { trackFinalizer.finalizeFile(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { trackFinalizer.finalizeFile(any(), any(), any(), any(), any()) }
     }
 
     @Test
     fun `markAsDownloaded failure fails instead of completing`() = runTest {
         arrangeFinalizedYtDlpDownload()
         coEvery {
-            trackDao.markAsDownloaded(any(), any(), any(), any(), any(), any())
+            trackDao.markExactDownload(any(), any(), any(), any(), any(), any())
         } throws IllegalStateException("database unavailable")
 
         val statuses = newSubject().download(track()).toList()
@@ -417,7 +257,7 @@ class SearchDownloadCoordinatorCompletionTest {
     fun `zero-row markAsDownloaded fails instead of completing`() = runTest {
         arrangeFinalizedYtDlpDownload()
         coEvery {
-            trackDao.markAsDownloaded(any(), any(), any(), any(), any(), any())
+            trackDao.markExactDownload(any(), any(), any(), any(), any(), any())
         } returns 0
 
         val statuses = newSubject().download(track()).toList()
@@ -435,14 +275,14 @@ class SearchDownloadCoordinatorCompletionTest {
         val statuses = newSubject().download(track()).toList()
 
         assertFailedNeverCompleted(statuses)
-        coVerify(exactly = 0) { trackDao.markAsDownloaded(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { trackDao.markExactDownload(any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
     fun `persistence cancellation is propagated`() = runTest {
         arrangeFinalizedYtDlpDownload()
         coEvery {
-            trackDao.markAsDownloaded(any(), any(), any(), any(), any(), any())
+            trackDao.markExactDownload(any(), any(), any(), any(), any(), any())
         } throws CancellationException("cancelled")
 
         var cancellationPropagated = false
@@ -469,4 +309,31 @@ class SearchDownloadCoordinatorCompletionTest {
         assertTrue(cancellationPropagated)
     }
 
+
+    @Test
+    fun `explicit retry after rename recovers only that video without another transfer`() = runTest {
+        arrangeFinalizedYtDlpDownload()
+        val saved = File(tmpCacheDir, "saved.opus")
+        val metadata = AudioMetadata(durationMs = 200_000L, bitrateKbps = 128, format = "opus")
+        coEvery { trackFinalizer.finalizeFile(any(), any(), any(), any(), any()) } answers {
+            val source = firstArg<File>().apply { writeBytes(ByteArray(20_000) { 7 }) }
+            arg<(String) -> Unit>(4).invoke(saved.absolutePath)
+            source.copyTo(saved)
+            TrackFinalizer.FinalizeResult.Success(CommittedTrack(saved.absolutePath, saved.length()), metadata)
+        }
+        coEvery { trackDao.markExactDownload(any(), any(), any(), any(), any(), any()) } returnsMany listOf(0, 1)
+        every { audioDurationExtractor.extract(saved.absolutePath) } returns metadata
+        assertFailedNeverCompleted(newSubject().download(track()).toList())
+        val receipts = File(tmpCacheDir, "pending-audio")
+        assertTrue(receipts.listFiles()?.size == 1)
+
+        // A new coordinator has no reference to the first producer's in-memory state.
+        assertTrue(newSubject().download(track()).toList().last() is SearchDownloadStatus.Completed)
+        assertTrue(receipts.listFiles()?.isEmpty() == true)
+        coVerify(exactly = 1) { downloadExecutor.download(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { trackFinalizer.finalizeFile(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 2) {
+            trackDao.markExactDownload(7L, "vid42abcdef", saved.absolutePath, 20_000L, any(), any())
+        }
+    }
 }

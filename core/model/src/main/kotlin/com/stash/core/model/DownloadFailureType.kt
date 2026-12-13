@@ -1,7 +1,7 @@
 package com.stash.core.model
 
 /**
- * Why a download failed. NONE for not-yet-failed rows; NO_MATCH owned by the
+ * NONE for unfailed rows. Absent, ambiguous and insufficient matches go to the
  * matching layer and surfaced in FailedMatchesScreen. The remaining buckets
  * are produced by [DownloadFailureClassifier] in the data/download module and
  * surfaced in FailedDownloadsScreen.
@@ -16,4 +16,10 @@ enum class DownloadFailureType {
     STORAGE_ERROR,
     UNKNOWN,
     LOOKUP_INCOMPLETE,
+    AMBIGUOUS,
+    INSUFFICIENT_EVIDENCE,
+    RESTRICTED,
+    INVALID_FILE,
+    TARGET_CHANGED,
+    PERSISTENCE_ERROR,
 }

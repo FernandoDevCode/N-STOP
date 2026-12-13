@@ -1,6 +1,10 @@
 package com.stash.core.media.streaming
 
-import android.util.Log
+import com.stash.core.data.recording.knownRecordingVideoId
+import com.stash.core.data.recording.recordingTarget
+import com.stash.data.download.preview.StreamAccessException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import com.stash.core.common.ArtUrlUpgrader
 import com.stash.core.data.db.entity.TrackEntity
 import com.stash.core.model.YouTubeVideoId
@@ -17,67 +21,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Last-resort stream-URL resolver that pulls an audio stream URL from
- * YouTube via [PreviewUrlExtractor]. Reached only when Kennyy AND
- * squid both miss the track in the Qobuz catalog — i.e. the track
- * genuinely isn't lossless-available.
- *
- * **Why this exists.** Qobuz has gaps: underground / independent
- * releases (Bandcamp re-uploads, label-less artists, region-exclusive
- * tracks) aren't in the catalog. For users with large libraries —
- * Liked Songs at ~2.5k tracks — even a 1-2% catalog gap means dozens
- * of tracks silently dropping out of the queue in streaming mode.
- * YouTube has effectively complete coverage; falling back to it
- * trades lossless fidelity for actually playing the music.
- *
- * **Both lanes race ([PreviewUrlExtractor.extractStreamUrl]).** InnerTube
- * returns audio URLs in ~200-500 ms against yt-dlp's ~3.6-15 s, and the
- * first success wins.
- *
- * History worth keeping: on-device verification (2026-06-08) found the
- * InnerTube URLs of the day were PO-token-gated to a ~1 MB preview and
- * 403'd on any full-file request, so playback was pinned to yt-dlp
- * DIRECT. That pinning outlived its cause. yt-dlp itself now extracts by
- * pinning `player_client=android_vr` — the same client [InnerTubeClient]
- * can query directly — so the slow lane was spawning Python to make one
- * HTTPS request. Playback races again, and
- * [com.stash.data.download.preview.AudioUrlTailProbe] is what makes that
- * safe: a URL that can't serve its final byte is rejected before it
- * reaches ExoPlayer and falls through to yt-dlp.
- *
- * `allowYtDlp = false` remains the fast-lane-only contract (InnerTube
- * alone, never the serialized cap-1 yt-dlp slot) for speculative callers.
- * No caller passes it today; the background queue-fill that did was
- * refactored away.
- *
- * The whole call is bound to [YT_RESOLVE_TIMEOUT_MS]; on timeout we treat
- * the track as unavailable.
- *
- * **VideoId resolution.** If the track already has a `youtubeId` with the
- * YouTube video-id shape (YT-synced rows, or Spotify rows that were
- * cross-matched during sync), we use it directly. Otherwise — pure-Spotify rows with no
- * cross-match, like underground techno releases not on YT Music's
- * curated catalog — we do a fall-back YT search by `"$artist $title"`
- * and take the top Songs-shelf hit. Top-result fuzzy match accepts
- * small wrong-version risk in exchange for actually playing tracks
- * that would otherwise drop.
- *
- * **Returns null when:**
- * - Neither path produces a videoId (search returned no Songs hits).
- * - The extractor returns no URL (video deleted, region-blocked,
- *   private, age-gated, etc).
- * - Either step times out.
- *
- * **Cancellation:** foreign [CancellationException] (parent scope cancelled
- * by a newer tap, etc.) propagates to the caller — only the internal
- * [YT_RESOLVE_TIMEOUT_MS] / [YT_SEARCH_TIMEOUT_MS] timeouts map to null.
- * This is what stops a tap-supersede from misfiring as "Couldn't find this
- * track" upstream.
- *
- * **URL expiry.** YouTube signed URLs carry an `expire=<unix-seconds>`
- * query param. We parse it for the StreamUrl TTL; on miss we use a
- * conservative 1-hour default, then [RefreshingDataSourceFactory]
- * handles mid-stream 403s by re-resolving via the registry.
+ * Selects an effective recording before requesting temporary access. Explicit video
+ * choices and stored proofs bypass catalog lookup. A failed extraction is terminal
+ * for that recording and never falls back to another title match.
  */
 @Singleton
 class YouTubeStreamResolver @Inject constructor(
@@ -96,137 +42,81 @@ class YouTubeStreamResolver @Inject constructor(
         allowYtDlp: Boolean = true,
         selectedTarget: RecordingTarget? = null,
     ): StreamUrl? {
-        // Prefer the existing youtubeId when present (YT-synced rows
-        // and cross-matched Spotify rows already have one). Otherwise
-        // fall through to a YT Music search by metadata — covers the
-        // pure-Spotify case where the original sync never linked to YT.
-        // The extractor takes only ids with the YouTube video-id shape, so a
-        // stored id without it gets the same metadata search.
-        val isSpotifyTrack = track.spotifyUri?.matches(Regex("spotify:track:[A-Za-z0-9]{22}")) == true
-        // Fixed reason codes, local numeric track ID only. No URL, title or credentials.
-        fun unavailable(reason: String): StreamUrl? {
-            if (isSpotifyTrack) {
-                Log.d("SpotifyPlaybackDiag", "stage=stream_resolver track=${track.id} outcome=$reason")
+        val spotifyUri = track.spotifyUri
+        if (selectedTarget != null && (spotifyUri == null || selectedTarget.spotifyUri != spotifyUri ||
+                !YouTubeVideoId.isValid(track.youtubeId))) return null
+        val videoId = when {
+            spotifyUri != null -> {
+                if (!spotifyUri.matches(Regex("spotify:track:[A-Za-z0-9]{22}")) ||
+                    track.matchFlagged || track.matchDismissed) return null
+                val target = selectedTarget ?: track.recordingTarget()
+                track.knownRecordingVideoId(target) ?: run {
+                    if (track.matchPickedAt != null) return null
+                    val resolver = recordingResolver ?: return null
+                    val matched = try {
+                        withTimeoutOrNull(20_000L) { resolver.resolve(target) }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        null
+                    } ?: return null
+                    if (track.youtubeId != null && track.youtubeId != matched.videoId) return null
+                    if (track.id > 0 && selectedTarget == null) {
+                        val dao = trackDao ?: return null
+                        currentCoroutineContext().ensureActive()
+                        if (!dao.persistRecordingBinding(track, matched)) return null
+                    }
+                    matched.videoId
+                }
             }
-            return null
+            else -> track.youtubeId?.takeIf(YouTubeVideoId::isValid)
+                ?: searchYouTubeForVideoId(track)
+        } ?: return null
+        if (selectedTarget != null && videoId != track.youtubeId) return null
+        val stream = access(videoId, allowYtDlp) ?: return null
+        if (spotifyUri != null && selectedTarget == null && track.id > 0 && trackDao != null) {
+            val current = trackDao.getById(track.id) ?: return null
+            if (current.spotifyUri != spotifyUri || current.knownRecordingVideoId() != videoId) return null
         }
-        // A fresh Search target is only valid for the same persisted Spotify identity
-        // and exact audio binding. Never route a mismatched target through fuzzy search.
-        if (selectedTarget != null && (!isSpotifyTrack || selectedTarget.spotifyUri != track.spotifyUri ||
-                !YouTubeVideoId.isValid(track.youtubeId))) return unavailable("selected_target_identity_mismatch")
-        val verified = if (isSpotifyTrack) {
-            if (track.matchFlagged || track.matchDismissed) return unavailable("match_flagged_or_dismissed")
-            if (track.matchPickedAt != null) {
-                track.youtubeId?.takeIf(YouTubeVideoId::isValid) ?: return unavailable("manual_binding_invalid")
-            } else {
-                val resolver = recordingResolver ?: return unavailable("recording_resolver_missing")
-                val target = selectedTarget ?: RecordingTarget(track.title, track.artist, track.album,
-                    track.durationMs, track.explicit, spotifyUri = track.spotifyUri)
-                val matched = try {
-                    withTimeoutOrNull(20_000L) { resolver.resolve(target) }
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (_: Exception) {
-                    return unavailable("recording_lookup_exception")
-                } ?: return unavailable("recording_lookup_no_match_or_timeout")
-                // Never replace a historical or manually chosen binding silently.
-                if (track.youtubeId != null && track.youtubeId != matched.videoId) return unavailable("historical_binding_conflict")
-                if (track.id > 0 && track.youtubeId == null) {
-                    val dao = trackDao ?: return unavailable("track_dao_missing")
-                    val current = dao.getById(track.id)?.takeIf { it.spotifyUri == track.spotifyUri }
-                        ?: return unavailable("stored_catalog_identity_mismatch")
-                    if (dao.persistVerifiedSpotifyTrack(current.copy(youtubeId = matched.videoId)) != track.id) return unavailable("binding_persist_rejected")
-                }
-                matched.videoId
+        return stream
+    }
+
+    internal suspend fun renew(videoId: String, rejected: String, saveData: Boolean?): StreamUrl? =
+        access(videoId, allowYtDlp = true, rejected = rejected, variant = saveData)
+
+    /** Extract only after the caller has fixed a recording. No title or catalog fallback here. */
+    internal suspend fun access(
+        videoId: String,
+        allowYtDlp: Boolean,
+        rejected: String? = null,
+        variant: Boolean? = null,
+    ): StreamUrl? {
+        if (!YouTubeVideoId.isValid(videoId)) return null
+        val saveData = variant ?: qualityPolicy.saveData()
+        val url = try {
+            withTimeoutOrNull(YT_RESOLVE_TIMEOUT_MS) {
+                if (rejected != null) urlExtractor.renewStreamUrl(videoId, rejected, saveData)
+                else urlExtractor.extractStreamUrl(videoId, allowYtDlp = allowYtDlp, lowestQuality = saveData)
             }
-        } else null
-        val videoId = verified ?: track.youtubeId?.takeIf(YouTubeVideoId::isValid)
-            ?: searchYouTubeForVideoId(track)
-            ?: return unavailable("no_video_id")
-
-        val url = withTimeoutOrNull(YT_RESOLVE_TIMEOUT_MS) {
-            // Playback resolution (allowYtDlp=true: tap / prefetch / 403-refresh)
-            // goes straight to yt-dlp. The InnerTube fast lane returns
-            // PO-token-gated URLs that serve only ~1 MB then 403 on full
-            // playback (proven on-device 2026-06-08), so they must never reach
-            // ExoPlayer. Background fill (allowYtDlp=false) keeps the cheap
-            // InnerTube fast lane to seed the deep in-order timeline — those
-            // placeholders never actually stream audio (prefetch / 403-refresh
-            // swap them to a yt-dlp URL before playback).
-            runCatching {
-                // Race both lanes: InnerTube (ANDROID_VR, ~200-500ms) against
-                // yt-dlp, first success wins. This used to call
-                // extractStreamUrlViaYtDlp directly whenever allowYtDlp was true —
-                // i.e. on every real playback — which put a Python process spawn on
-                // the critical path of every YouTube-fallback tap and left the race
-                // as dead code, since nothing passes allowYtDlp = false any more.
-                //
-                // Racing again is safe now that AudioUrlTailProbe rejects the
-                // PO-token-gated URLs that forced the 2026-06-08 bypass: a gated
-                // URL never reaches ExoPlayer, it just falls through to yt-dlp.
-                // Save Data on the lossy path: the lowest audio quality YouTube has (Opus 250/249).
-                urlExtractor.extractStreamUrl(videoId, allowYtDlp = allowYtDlp, lowestQuality = qualityPolicy.saveData())
-            }
-                .onFailure { t ->
-                    // CancellationException MUST propagate — swallowing it would
-                    // surface as StreamRoutingResult.NotAvailable upstream, firing
-                    // a "Couldn't find this track" snackbar for a track that was
-                    // simply preempted by a newer tap or queue change.
-                    if (t is CancellationException) throw t
-                    Log.d(TAG, "extraction failed for $videoId: ${t.message}")
-                }
-                .getOrNull()
-        } ?: return unavailable("extraction_failed_or_timeout")
-
-        val expiresAtMs = parseExpireMs(url) ?: (System.currentTimeMillis() + DEFAULT_TTL_MS)
-
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (known: StreamAccessException) {
+            throw known
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        if (url == rejected) return null
         return StreamUrl(
             url = url,
-            expiresAtMs = expiresAtMs,
-            // The codec the extractor ACTUALLY served, not a guess.
-            //
-            // This was hardcoded `"aac"`, on the reasoning that the extractor
-            // "just hands us a URL" and AAC was right for most YT Music
-            // tracks. Both halves stopped holding: PreviewUrlExtractor prints
-            // the format and now records it, and since the client chain
-            // settled on itag 251 the answer is Opus essentially every time —
-            // so the badge read "AAC · via YT" over a stream that was Opus,
-            // for every YouTube track. A quality badge that is always wrong is
-            // worse than no badge.
-            //
-            // Falls back to "opus" only when nothing was recorded (e.g. a
-            // cached URL reused across a process restart), because that is
-            // what the format selector asks for first.
+            expiresAtMs = parseExpireMs(url) ?: (System.currentTimeMillis() + DEFAULT_TTL_MS),
             codec = urlExtractor.observedCodec(videoId) ?: "opus",
-            bitsPerSample = null,
-            sampleRateHz = null,
-            bitrateKbps = null,
-            // The video's thumbnail, as the lossless resolvers bring Qobuz's cover. The player only
-            // uses it for a row with no art or a YouTube thumbnail, so real covers are untouched; but
-            // without it a song only YouTube plays (not on Qobuz, often not on Last.fm either) was
-            // blank for good, since nothing else fills art for a row with no stored video id.
-            // Built only from an id with the YouTube video-id shape.
-            coverArtUrl = videoId.takeIf(YouTubeVideoId::isValid)?.let(ArtUrlUpgrader::youTubeThumbnail),
+            coverArtUrl = ArtUrlUpgrader.youTubeThumbnail(videoId),
             origin = ORIGIN,
+            videoId = videoId,
+            saveData = saveData,
         )
     }
 
-    /**
-     * Falls back to a YT Music search when the track has no stored
-     * youtubeId, or one without the YouTube video-id shape. Uses
-     * `"$artist $title"` as the query (no extra normalisation — the
-     * InnerTube search is already tolerant). Picks the top Songs-shelf
-     * hit and returns its videoId. Null when:
-     *  - The artist/title combo is blank (defensive — shouldn't happen).
-     *  - The search timed out.
-     *  - The search returned no Songs section, or the section was empty.
-     *
-     * We don't do a confidence-score gate here: when this path runs, the
-     * alternative is silent failure. A loosely-matching top result is
-     * better than no audio at all. Wrong-version risk is the same risk
-     * the user accepts when they originally added a non-cross-matched
-     * Spotify track.
-     */
     private suspend fun searchYouTubeForVideoId(track: TrackEntity): String? {
         val artist = track.artist.trim()
         val title = track.title.trim()
@@ -243,12 +133,10 @@ class YouTubeStreamResolver @Inject constructor(
             runCatching { ytMusicApiClient.searchCanonicalVideoId(artist, title) }
                 .onFailure { t ->
                     if (t is CancellationException) throw t
-                    Log.d(TAG, "canonical search failed for '$artist $title': ${t.message}")
                 }
                 .getOrNull()
         }
-        if (!canonical.isNullOrBlank()) {
-            Log.d(TAG, "canonical search hit '$artist $title' -> $canonical")
+        if (YouTubeVideoId.isValid(canonical)) {
             return canonical
         }
 
@@ -263,7 +151,6 @@ class YouTubeStreamResolver @Inject constructor(
                     // above for the rationale (NotAvailable snackbar on a
                     // tap-supersede would be wrong).
                     if (t is CancellationException) throw t
-                    Log.d(TAG, "search failed for '$query': ${t.message}")
                 }
                 .getOrNull() ?: return@withTimeoutOrNull null
 
@@ -285,9 +172,8 @@ class YouTubeStreamResolver @Inject constructor(
                 .firstOrNull()
                 ?.tracks?.firstOrNull()
                 ?.videoId
-                ?.takeIf { it.isNotBlank() }
+                ?.takeIf(YouTubeVideoId::isValid)
             if (songFirst != null) {
-                Log.d(TAG, "search hit '$query' -> $songFirst (Songs)")
                 return@withTimeoutOrNull songFirst
             }
 
@@ -298,20 +184,14 @@ class YouTubeStreamResolver @Inject constructor(
                 ?.let { it as? TopResultItem.TrackTop }
                 ?.track
                 ?.videoId
-                ?.takeIf { it.isNotBlank() }
+                ?.takeIf(YouTubeVideoId::isValid)
             if (topVideoId != null) {
-                Log.d(TAG, "search hit '$query' -> $topVideoId (Top)")
                 return@withTimeoutOrNull topVideoId
             }
 
             // Last resort: scan every section type for a TrackSummary-
             // shaped item. Defensive against future shelf variants we
             // haven't enumerated above.
-            Log.d(
-                TAG,
-                "search for '$query' returned ${results.sections.size} section(s) " +
-                    "but no Songs/Top videoId — sections=${results.sections.map { it::class.simpleName }}",
-            )
             null
         }
     }
@@ -323,7 +203,6 @@ class YouTubeStreamResolver @Inject constructor(
     }
 
     companion object {
-        private const val TAG = "YouTubeStreamResolver"
 
         /**
          * `StreamUrl.origin` stamp for YouTube-extracted (lossy) results.

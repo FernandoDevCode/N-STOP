@@ -524,7 +524,7 @@ class YTMusicApiClient @Inject constructor(
         val outcome = innerTubeClient.searchWithStatus(query)
         val response = outcome.body ?: throw SearchUnavailableException(outcome.statusCode)
         return parseSearchAll(response)
-            .also { Log.d(TAG, "searchAll('$query'): ${it.sections.size} sections") }
+            .also { Log.d(TAG, "searchAll sections=" + it.sections.size) }
     }
 
     /** Reads a search response into Search's sections, plus [SearchAllResults.topAlbum]. */
@@ -539,19 +539,26 @@ class YTMusicApiClient @Inject constructor(
      * didn't answer" ([AlbumSearch.Failed]: no connection, timeout, 429, 5xx), which
      * is worth a retry. A cancellation propagates.
      */
-    suspend fun searchAlbums(album: String, artist: String): AlbumSearch {
+    suspend fun searchAlbums(album: String, artist: String): AlbumSearch =
+        searchAlbums(album, artist, recording = false)
+
+    internal suspend fun searchRecordingAlbums(album: String, artist: String): AlbumSearch =
+        searchAlbums(album, artist, recording = true)
+
+    private suspend fun searchAlbums(album: String, artist: String, recording: Boolean): AlbumSearch {
         if (album.isBlank()) return AlbumSearch.Answered(topAlbum = null, shelf = emptyList())
         val query = if (artist.isBlank()) album else "$album $artist"
-        val response = innerTubeClient.searchWithStatus(query).body
+        val response = if (recording) innerTubeClient.searchCatalogWithStatus(query).body
+            else innerTubeClient.searchWithStatus(query).body
         if (response == null) {
-            Log.w(TAG, "searchAlbums: no answer for '$query'")
+            Log.w(TAG, "searchAlbums outcome=unavailable")
             return AlbumSearch.Failed
         }
         val results = try {
             parseSearchAll(response)
         } catch (e: Exception) {
-            Log.w(TAG, "searchAlbums: unreadable answer for '$query'", e)
-            return AlbumSearch.Answered(topAlbum = null, shelf = emptyList())
+            Log.w(TAG, "searchAlbums outcome=unrecognized")
+            return AlbumSearch.Failed
         }
         return AlbumSearch.Answered(
             topAlbum = results.topAlbum,
@@ -899,6 +906,11 @@ class YTMusicApiClient @Inject constructor(
      * @return A populated [AlbumDetail]; shelves the real response lacks are
      *   returned as empty lists.
      */
+    /** A missing header or an absent response cannot establish a catalog miss. */
+    internal suspend fun getRecordingAlbum(browseId: String): AlbumDetail? =
+        innerTubeClient.browseRecording(browseId)?.let { AlbumResponseParser.parse(browseId, it) }
+            ?.takeIf { it.title.isNotBlank() && it.title != "Unknown album" && it.artist != "Unknown artist" }
+
     suspend fun getAlbum(browseId: String): AlbumDetail {
         val response = innerTubeClient.browse(browseId)
             ?: return AlbumDetail(

@@ -55,9 +55,6 @@ import javax.inject.Inject
  *  - Subscribe to [ArtistCache.get] for the full profile and fold each
  *    [CachedProfile] emission into the state, flipping `status` between
  *    [ArtistProfileStatus.Fresh] and [ArtistProfileStatus.Stale].
- *  - Kick [PreviewPrefetcher.prefetch] exactly once with the Popular
- *    `videoId`s on the first emission that has a non-empty Popular list,
- *    so a tap on a Popular row hits a warm preview-URL cache.
  *  - On a [CachedProfile.Stale] with `refreshFailed = true`, emit a
  *    one-shot snackbar message via [userMessages] WITHOUT flipping status
  *    to [ArtistProfileStatus.Error] — the cached data keeps rendering.
@@ -80,7 +77,6 @@ class ArtistProfileViewModel @Inject constructor(
     private val albumCache: AlbumCache,
     private val musicBrainz: MusicBrainzClient,
     private val ytMusic: YTMusicApiClient,
-    private val prefetcher: PreviewPrefetcher,
     private val playerRepository: PlayerRepository,
     private val musicRepository: MusicRepository,
     private val streamingPreference: com.stash.core.data.prefs.StreamingPreference,
@@ -88,6 +84,7 @@ class ArtistProfileViewModel @Inject constructor(
     val losslessPrefetcher: LosslessUrlPrefetcher,
 ) : ViewModel() {
 
+    private val fromMusicSearch = savedStateHandle.get<Boolean>("fromMusicSearch") == true
     private val artistId: String = requireNotNull(savedStateHandle["artistId"]) {
         "SearchArtistRoute requires a non-null artistId nav arg"
     }
@@ -294,12 +291,7 @@ class ArtistProfileViewModel @Inject constructor(
         _playlistSheetItem.value = null
     }
 
-    /**
-     * Guards against kicking the prefetcher more than once per screen
-     * lifetime — a `Stale -> Fresh` transition should NOT fire prefetch
-     * a second time (the first emission already warmed the cache).
-     */
-    private var prefetchKicked = false
+    private var lastPopularIds = emptyList<String>()
     private var appleMetadataJob: Job? = null
     private var appleMetadata: Map<String, AppleAlbumMetadata> = emptyMap()
 
@@ -326,7 +318,7 @@ class ArtistProfileViewModel @Inject constructor(
         }
     }
 
-    /** Only opening this profile performs Spotify revalidation and image search. */
+    /** Saved portraits remain available. Search only requests a Spotify portrait on explicit restore. */
     private fun maybeLoadPhoto(name: String) {
         if (name.isBlank() || photoJob != null ||
             (customPhotoUrl != null && customPhotoUrl != failedCustomPhotoUrl)) return
@@ -462,9 +454,7 @@ class ArtistProfileViewModel @Inject constructor(
             selectedArtistPhotos.restoreAutomatic(artistId)
         }
         updateHeroPhoto()
-        // Start the official Spotify portrait lookup immediately: no need to
-        // wait for the (potentially slow) YTM artist profile/cache refresh.
-        maybeLoadPhoto(initialName)
+        if (!fromMusicSearch) maybeLoadPhoto(initialName)
 
         // Nav-args hero already painted by the MutableStateFlow seed above —
         // this bookend marks the "first-frame" moment so latency verification
@@ -725,10 +715,6 @@ class ArtistProfileViewModel @Inject constructor(
         isStreamable = true,
     )
 
-    /**
-     * Fold a freshly-arrived profile into the UI state and kick the preview
-     * prefetcher on the first non-empty Popular list we see.
-     */
     private fun apply(
         profile: ArtistProfile,
         status: ArtistProfileStatus,
@@ -757,15 +743,12 @@ class ArtistProfileViewModel @Inject constructor(
             status = status,
             about = profile.about,
         )
-        maybeLoadPhoto(profile.name)
+        if (!fromMusicSearch) maybeLoadPhoto(profile.name)
         maybeLoadAppleCatalog(profile.name)
-        if (!prefetchKicked && profile.popular.isNotEmpty()) {
-            prefetchKicked = true
-            val videoIds = profile.popular.map { it.videoId }
-            prefetcher.prefetch(videoIds)
-            // Cross-reference Popular against the local DB so already-downloaded
-            // rows paint with the green checkmark — mirrors SearchViewModel's
-            // refreshDownloadedIds path for the sectioned results list.
+        // Populate download badges locally, including after a stale profile refresh.
+        val videoIds = profile.popular.map { it.videoId }
+        if (videoIds.isNotEmpty() && videoIds != lastPopularIds) {
+            lastPopularIds = videoIds
             viewModelScope.launch { delegate.refreshDownloadedIds(videoIds) }
         }
         PerfLog.d {
@@ -776,7 +759,6 @@ class ArtistProfileViewModel @Inject constructor(
     override fun onCleared() {
         super.onCleared()
         delegate.onOwnerCleared()
-        prefetcher.cancelAll()
     }
 
     companion object {

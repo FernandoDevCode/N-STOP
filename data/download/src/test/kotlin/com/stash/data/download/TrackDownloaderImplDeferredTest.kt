@@ -58,6 +58,15 @@ class TrackDownloaderImplDeferredTest {
     }
 
     @Test
+    fun `a short read at an existing path never deletes the retained recording`() = runTest {
+        val previous = File.createTempFile("prior", ".opus").apply { writeBytes(ByteArray(274)); deleteOnExit() }
+        coEvery { downloadManager.downloadTrack(any(), any()) } returns TrackDownloadResult.Success(previous.absolutePath)
+        val outcome = newSubject().downloadTrack(stubTrack().copy(filePath = previous.absolutePath))
+        assertTrue(outcome is TrackDownloadOutcome.Failed)
+        assertTrue(previous.exists())
+    }
+
+    @Test
     fun `real-sized download is accepted and kept`() = runTest {
         val real = File.createTempFile("stash-real", ".flac").apply {
             writeBytes(ByteArray(20_000)) // well above the 16 KiB floor

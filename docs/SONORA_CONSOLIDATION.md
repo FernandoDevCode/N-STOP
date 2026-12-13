@@ -80,3 +80,7 @@
 - A notificação calcula ritmo médio de processamento e ETA do lote atual somente com amostras reais; não promete sucesso de todas as faixas nem mede MB/s. A fila e o histórico continuam nas telas existentes.
 - Reutiliza o classificador de falhas; busca de gravação incompleta não vira NO_MATCH automaticamente. Acertos do cache persistente são promovidos sem estender sua validade. Mantém o critério de áudio verificado e o cache versionado; não persiste falhas de busca. Todas as tentativas yt-dlp compartilham o teto de dez minutos por execução de download; arquivos temporários malsucedidos são removidos.
 - Sem mudança de esquema do banco, player, qualidade, autenticação, IDs ou assinatura. Testes de concorrência, áudio ativo, ordem, duplicatas, estimativa e classificação. CI e medições de throughput e compatibilidade no Redmi são gates separados; não há ganho medido antes de teste real.
+
+## Revisão do motor musical · 12/12/2026
+
+A revisão começa na v249 e segue a aprovação registrada em [Plano técnico](sonora/motor-musical-v249/PLANO.md). [Implementação e validação](sonora/motor-musical-v249/IMPLEMENTACAO.md) registra a comparação e os pontos pendentes. A atualização do estado integrado depende da auditoria e da autorização de integração.

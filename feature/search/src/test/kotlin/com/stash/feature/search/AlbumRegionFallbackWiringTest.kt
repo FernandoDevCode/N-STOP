@@ -68,7 +68,6 @@ class AlbumRegionFallbackWiringTest {
             ),
             albumCache = AlbumCache(yt, QobuzAlbumFetcherImpl(retiredQobuzClient)),
             ytMusicApiClient = yt,
-            prefetcher = mock(),
             playerRepository = mock(),
             musicRepository = mock(),
             streamingPreference = mock(),

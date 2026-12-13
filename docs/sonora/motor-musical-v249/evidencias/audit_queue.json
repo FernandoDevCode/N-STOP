@@ -1,0 +1,155 @@
+{
+  "base": "7097ba132c82880d570a6eb96a0b58313fd00716",
+  "python": "3.14.0",
+  "sqlite": "3.50.4",
+  "room": 56,
+  "sha256_lf": {
+    "core/data/src/main/kotlin/com/stash/core/data/db/dao/DownloadQueueDao.kt": "ba871d4c419ea407760785f75677e8497fcd42a1c5196dfcd6c146f6ba4a20c4",
+    "core/data/src/main/kotlin/com/stash/core/data/db/dao/TrackDao.kt": "5747203af3b386d5173614cf1a12fdd9747cc5dc70afebc3cb5c4c1b8733368e",
+    "core/data/schemas/com.stash.core.data.db.StashDatabase/56.json": "0c726c777636f7b59b4d4dab49dc8e983b2fd0971e8c55e1a3ed3b3c422f9a4b",
+    "feature/sync/src/main/kotlin/com/stash/feature/sync/FailedMatchesViewModel.kt": "ad204444cbcd180bbc2e14dd2dfc1fbbffa3e3cd219cfe48dcb164fdd060a2fb"
+  },
+  "escopo": "Quatro linhas sintéticas sem sync_id ou playlists. SQL dos DAOs em memória. Sem Android, I/O de áudio, trabalho agendado ou dados reais.",
+  "limites": "A seleção SQL não é ordem de execução. O segundo caso interrompe a sequência antes da transferência e testa apenas resetStaleInProgress. Não prova ocorrência no Xiaomi.",
+  "reset_e_claim": {
+    "antes": {
+      "rows": [
+        {
+          "id": 1,
+          "status": "FAILED",
+          "failure_type": "NO_MATCH",
+          "retry_count": 3,
+          "error_message": "legacy",
+          "user_requested": 1,
+          "is_downloaded": 0,
+          "file_path": null,
+          "match_picked_at": null,
+          "has_video": 0
+        },
+        {
+          "id": 2,
+          "status": "FAILED",
+          "failure_type": "UNKNOWN",
+          "retry_count": 4,
+          "error_message": "legacy",
+          "user_requested": 0,
+          "is_downloaded": 0,
+          "file_path": null,
+          "match_picked_at": null,
+          "has_video": 0
+        }
+      ],
+      "hasPendingDiscoveryDownload": false,
+      "pendingDiscoveryDownloads": []
+    },
+    "apos_reset": {
+      "rows": [
+        {
+          "id": 1,
+          "status": "FAILED",
+          "failure_type": "NO_MATCH",
+          "retry_count": 0,
+          "error_message": "legacy",
+          "user_requested": 1,
+          "is_downloaded": 0,
+          "file_path": null,
+          "match_picked_at": null,
+          "has_video": 0
+        },
+        {
+          "id": 2,
+          "status": "FAILED",
+          "failure_type": "UNKNOWN",
+          "retry_count": 0,
+          "error_message": "legacy",
+          "user_requested": 0,
+          "is_downloaded": 0,
+          "file_path": null,
+          "match_picked_at": null,
+          "has_video": 0
+        }
+      ],
+      "hasPendingDiscoveryDownload": false,
+      "pendingDiscoveryDownloads": [
+        1
+      ]
+    },
+    "com_nova_demanda": {
+      "row": {
+        "id": 3,
+        "status": "PENDING",
+        "failure_type": "NONE",
+        "retry_count": 0,
+        "error_message": null,
+        "user_requested": 1,
+        "is_downloaded": 0,
+        "file_path": null,
+        "match_picked_at": null,
+        "has_video": 0
+      },
+      "hasPendingDiscoveryDownload": true,
+      "pendingDiscoveryDownloads": [
+        1,
+        3
+      ]
+    },
+    "apos_claim_1": {
+      "id": 1,
+      "status": "IN_PROGRESS",
+      "failure_type": "NONE",
+      "retry_count": 0,
+      "error_message": null,
+      "user_requested": 1,
+      "is_downloaded": 0,
+      "file_path": null,
+      "match_picked_at": null,
+      "has_video": 0
+    }
+  },
+  "aprovacao_manual": {
+    "antes": {
+      "id": 4,
+      "status": "FAILED",
+      "failure_type": "NO_MATCH",
+      "retry_count": 1,
+      "error_message": "legacy",
+      "user_requested": 1,
+      "is_downloaded": 0,
+      "file_path": null,
+      "match_picked_at": null,
+      "has_video": 0
+    },
+    "antes_da_transferencia": {
+      "id": 4,
+      "status": "COMPLETED",
+      "failure_type": "NONE",
+      "retry_count": 1,
+      "error_message": null,
+      "user_requested": 1,
+      "is_downloaded": 0,
+      "file_path": null,
+      "match_picked_at": null,
+      "has_video": 1
+    },
+    "apos_reset_de_in_progress": {
+      "row": {
+        "id": 4,
+        "status": "COMPLETED",
+        "failure_type": "NONE",
+        "retry_count": 1,
+        "error_message": null,
+        "user_requested": 1,
+        "is_downloaded": 0,
+        "file_path": null,
+        "match_picked_at": null,
+        "has_video": 1
+      },
+      "hasPendingDiscoveryDownload": true,
+      "pendingDiscoveryDownloads": [
+        1,
+        3
+      ]
+    }
+  },
+  "violacoes_fk": 0
+}

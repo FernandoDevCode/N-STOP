@@ -36,6 +36,16 @@ class SpotifyWebCatalogParserTest {
         assertFalse(results.single { it.identity.catalogId.startsWith("B") }.explicitKnown)
     }
 
+    @Test fun `optional ISRC belongs to its exact track and must be well formed`() {
+        val raw = JSONObject(fixture)
+        val groups = raw.getJSONArray("results")
+        groups.getJSONObject(0).getJSONArray("rows").getJSONObject(0).put("isrc", "usabc1234567")
+        groups.getJSONObject(0).getJSONArray("rows").getJSONObject(1).put("isrc", "invalid")
+        groups.getJSONObject(2).getJSONArray("rows").getJSONObject(0).put("isrc", "USCCC1234567")
+        val results = SpotifyWebCatalogParser.parse(raw)
+        assertEquals(listOf("USABC1234567", null, null), results.map { it.isrc })
+    }
+
     @Test fun `missing Top cannot manufacture a best match`() {
         val raw = JSONObject(fixture)
         raw.getJSONArray("results").getJSONObject(3).put("error", "template_unavailable")

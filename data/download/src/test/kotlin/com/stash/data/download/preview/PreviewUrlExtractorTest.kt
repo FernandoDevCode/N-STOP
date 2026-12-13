@@ -465,4 +465,47 @@ class PreviewUrlExtractorTest {
         assertThat(secondErr?.message).isEqualTo("boom 2")
         assertThat(invocations.get()).isEqualTo(2)
     }
+
+    @Test fun `last listener cancels the shared extraction and a successor starts fresh`() = runTest {
+        val extractor = PreviewUrlExtractor(mockk(), mockk(), mockk(), mockk(), mockk())
+        val entered = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        val hooks = TestableExtractor(
+            innertube = {
+                try {
+                    entered.complete(Unit)
+                    kotlinx.coroutines.awaitCancellation()
+                } finally {
+                    stopped.complete(Unit)
+                }
+            },
+            ytdlp = { error("unexpected fallback") },
+        )
+        val caller = async { extractor.extractStreamUrlForTest(hooks, "one") }
+        entered.await()
+        caller.cancel()
+        caller.join()
+        stopped.await()
+        val next = TestableExtractor(innertube = { "fresh" }, ytdlp = { error("unexpected fallback") })
+        assertEquals("fresh", extractor.extractStreamUrlForTest(next, "one"))
+    }
+
+    @Test fun `explicit restrictions abort the race before fallback`() = runTest {
+        for (reason in listOf(StreamAccessReason.RESTRICTED, StreamAccessReason.AUTHENTICATION)) {
+            val fallback = AtomicBoolean(false)
+            val hooks = TestableExtractor(
+                innertube = { throw StreamAccessException(reason) },
+                ytdlp = { fallback.set(true); "unexpected" },
+            )
+            val error = runCatching { PreviewUrlExtractor.raceForTest(hooks, "one") }.exceptionOrNull()
+            assertEquals(reason, (error as StreamAccessException).reason)
+            assertThat(fallback.get()).isFalse()
+        }
+    }
+
+    @Test fun `rejected access cannot be returned as fresh`() {
+        val error = runCatching { rejectRepeatedAccess("old", "old") }.exceptionOrNull()
+        assertEquals(StreamAccessReason.UNCHANGED, (error as StreamAccessException).reason)
+        assertEquals("fresh", rejectRepeatedAccess("fresh", "old"))
+    }
 }

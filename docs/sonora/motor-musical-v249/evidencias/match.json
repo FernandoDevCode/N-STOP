@@ -1,0 +1,143 @@
+{
+  "all": {
+    "available": 44,
+    "neg": 526,
+    "pos": 52,
+    "uncertain": 191,
+    "without": 3,
+    "ambiguous": 0,
+    "nonAtvPositive": 13,
+    "n": 110,
+    "determinateTargets": 105,
+    "early": {
+      "abstain": 95,
+      "positive": 14,
+      "unsure": 1
+    },
+    "relax": {
+      "abstain": 55,
+      "negative": 17,
+      "positive": 27,
+      "unsure": 11
+    },
+    "raw": {
+      "abstain": 90,
+      "positive": 18,
+      "unsure": 2
+    },
+    "pooled": {
+      "abstain": 85,
+      "positive": 22,
+      "unsure": 3
+    }
+  },
+  "development": {
+    "available": 34,
+    "neg": 180,
+    "pos": 42,
+    "uncertain": 122,
+    "without": 3,
+    "ambiguous": 0,
+    "nonAtvPositive": 7,
+    "n": 88,
+    "determinateTargets": 83,
+    "early": {
+      "abstain": 75,
+      "positive": 12,
+      "unsure": 1
+    },
+    "relax": {
+      "abstain": 45,
+      "negative": 17,
+      "positive": 19,
+      "unsure": 7
+    },
+    "raw": {
+      "abstain": 73,
+      "positive": 15
+    },
+    "pooled": {
+      "abstain": 68,
+      "positive": 19,
+      "unsure": 1
+    }
+  },
+  "validation": {
+    "available": 10,
+    "neg": 346,
+    "pos": 10,
+    "uncertain": 69,
+    "without": 0,
+    "ambiguous": 0,
+    "nonAtvPositive": 6,
+    "n": 22,
+    "determinateTargets": 22,
+    "early": {
+      "abstain": 20,
+      "positive": 2
+    },
+    "relax": {
+      "positive": 8,
+      "abstain": 10,
+      "unsure": 4
+    },
+    "raw": {
+      "abstain": 17,
+      "positive": 3,
+      "unsure": 2
+    },
+    "pooled": {
+      "abstain": 17,
+      "positive": 3,
+      "unsure": 2
+    }
+  },
+  "raw": {
+    "video": 535,
+    "track": 588,
+    "atv": 588,
+    "duration": 38,
+    "album": 0,
+    "explicit": 129,
+    "missingHeaders": 8,
+    "detailRead": 97,
+    "albumN": 1211,
+    "albumVerified": 559,
+    "noReply": 0,
+    "isrc": 0
+  },
+  "stage": {
+    "music": 588,
+    "head": 57,
+    "detail": 57,
+    "albumRows": 678,
+    "albumAtv": 376,
+    "multiUsable": 2,
+    "firstWouldSelect": 20,
+    "firstExits": 0
+  },
+  "reasons": {
+    "TRACK.missing_duration": 550,
+    "ALBUM.title_or_version": 361,
+    "TRACK.edition_album": 4,
+    "ALBUM.same_release": 15,
+    "TRACK.title_or_version": 11,
+    "TRACK.cross_release": 20,
+    "TRACK.artist": 2,
+    "TRACK.weak_cross_release": 1
+  },
+  "httpMs": {
+    "n": 110,
+    "p50": 677.0,
+    "p95": 851,
+    "min": 583,
+    "max": 1463
+  },
+  "parseMs": {
+    "n": 110,
+    "p50": 3.0,
+    "p95": 13,
+    "min": 2,
+    "max": 19
+  }
+}

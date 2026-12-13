@@ -1,13 +1,16 @@
 package com.stash.core.media.streaming
 
 import android.net.Uri
-import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.C
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import com.stash.core.data.db.dao.TrackDao
+import com.stash.core.data.recording.knownRecordingVideoId
 import com.stash.core.data.db.entity.TrackEntity
 import com.stash.core.data.db.entity.acceptsVerifiedSpotifySelection
 import com.stash.data.ytmusic.RecordingTarget
@@ -15,43 +18,32 @@ import com.stash.core.model.YouTubeVideoId
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * HTTP response codes that signal a stale signed-URL and trigger a
- * re-resolve. 403 is what the Qobuz/Akamai CDN returns past `etsp`; 410
- * is the spec-compliant "gone" code some upstreams emit. Other non-2xx
- * codes (404, 5xx) propagate as fatal so the player surfaces them.
- */
+/** An explicit restriction or backoff always takes priority over an expiry hint. */
 private val REFRESH_TRIGGERS = setOf(403, 410)
 
+@OptIn(UnstableApi::class)
+internal fun HttpDataSource.InvalidResponseCodeException.eligibleForRenewal(): Boolean {
+    if (responseCode !in REFRESH_TRIGGERS) return false
+    if (headerFields.keys.any { it.equals("WWW-Authenticate", true) || it.equals("Retry-After", true) }) return false
+    val body = responseBody.take(4096).toByteArray().toString(Charsets.UTF_8)
+    return !RESTRICTION.containsMatchIn(body)
+}
+
+private val RESTRICTION = Regex(
+    "LOGIN_REQUIRED|AGE_CHECK_REQUIRED|AGE_VERIFICATION_REQUIRED|sign in|restricted|not available in your country|private video|members.only",
+    RegexOption.IGNORE_CASE,
+)
+
+internal fun StreamUrl.continues(expectedVideo: String, rejected: String): Boolean =
+    videoId == expectedVideo && origin == YouTubeStreamResolver.ORIGIN && url != rejected &&
+        sameYouTubeFile(rejected, url)
+
+
 /**
- * Per-track [DataSource] wrapper that transparently re-resolves the
- * upstream signed URL when the CDN returns 403/410 mid-stream. This is
- * the seam that makes pause-and-resume-hours-later work: if the user
- * pauses a streamed track and resumes past `etsp`, the next HTTP read
- * here catches the 403, re-resolves the same YouTube file, and re-opens at
- * the same byte offset.
- *
- * Kotlin delegation (`DataSource by inner`) forwards every member to
- * the wrapped HTTP source except [open], which we override to install
- * the refresh logic.
- *
- * `setPosition(N)` on [DataSpec.Builder] is the byte offset (used by
- * Media3 for HTTP `Range:` requests, not the time offset). The retry
- * preserves it implicitly via `spec.buildUpon().setUri(...)` so the
- * fresh URL resumes at exactly the byte we failed on.
- *
- * **Construction:** This class is NOT Hilt-injected — it's instantiated
- * per-track inside a `StreamingMediaSourceFactory` (Task 7) which IS
- * a Hilt singleton and threads through the injected `resolver` /
- * `cache` / `trackDao` here.
- *
- * **Re-entrance / runBlocking safety:** Media3 calls [open] from its
- * own loader thread (never main), so [runBlocking] is safe here. We
- * use **one** [runBlocking] for both the DAO lookup and the resolver
- * call — splitting it into two could re-enter Room's connection pool
- * or Kennyy's [com.stash.data.download.lossless.AggregatorRateLimiter]
- * and deadlock.
+ * One retry per MediaSource, pinned to the selected video and file format.
+ * Reopens retain the original position, length and headers through DataSpec.buildUpon.
  */
 @OptIn(UnstableApi::class)
 class RefreshingDataSource(
@@ -67,115 +59,79 @@ class RefreshingDataSource(
     private val lastRefreshed: AtomicReference<String?> = AtomicReference(null),
     private val exactYouTubeId: String? = null,
     private val spotifySearchTarget: RecordingTarget? = null,
+    private val attempted: AtomicBoolean = AtomicBoolean(),
+    private val totalLength: AtomicLong = AtomicLong(C.LENGTH_UNSET.toLong()),
 ) : DataSource by inner {
 
-    private val exactSelection = exactYouTubeId != null || spotifySearchTarget != null
+    // Do not let CacheDataSource persist redirected signed URLs as cache metadata.
+    private var original: Uri? = null
+    override fun getUri(): Uri? = original
+    override fun close() {
+        original = null
+        inner.close()
+    }
 
-    /**
-     * Opens [spec], refreshing a dead signed URL in place.
-     *
-     * The first attempt goes to the URL an earlier refresh produced, when there is
-     * one, not to [DataSpec.uri]. The MediaItem keeps its baked URL for life, so
-     * without that every later open — each uncached seek, and every HTTP request
-     * the cast server makes (it builds a fresh source per request) — retried the
-     * dead URL, took the 403 again and walked the whole resolver chain again: up to
-     * 45 s and a qbdlx lookup per seek, long enough for a speaker to give up on
-     * the load.
-     *
-     * A 403/410 then tries, in order: a URL already in [StreamUrlCache] for this
-     * track (someone else refreshed it), then a YouTube-only re-resolve. Either is
-     * used only when it is the SAME file as [DataSpec.uri] ([sameUrlFileParams]):
-     * the bytes from this offset join an extractor, and a stream-cache entry keyed
-     * by the baked URL, that were set up from that file. Anything else fails with
-     * the original error, so the player's error path takes over rather than
-     * splicing two files together.
-     */
+    private fun openChecked(spec: DataSpec): Long {
+        val length = inner.open(spec)
+        val unknown = C.LENGTH_UNSET.toLong()
+        if (spec.length == unknown && length != unknown) {
+            val total = spec.position + length
+            totalLength.compareAndSet(unknown, total)
+            if (totalLength.get() != total) {
+                close()
+                throw IOException("stream length changed")
+            }
+        }
+        return length
+    }
+
     override fun open(spec: DataSpec): Long {
+        original = spec.uri
         val first = lastRefreshed.get()?.let(Uri::parse) ?: spec.uri
         val dead = try {
-            return inner.open(spec.withUri(first))
+            return openChecked(spec.withUri(first))
         } catch (e: HttpDataSource.InvalidResponseCodeException) {
-            if (e.responseCode !in REFRESH_TRIGGERS) throw e
+            if (!e.eligibleForRenewal()) throw e
             e
         }
-
-        // A URL another open already refreshed (the cast server's previous request,
-        // the next-up prefetch) costs nothing to try. Same origin and file only: the
-        // cache is keyed by track id alone and may hold another source's URL.
-        val cached = if (!exactSelection) cache.get(trackId)?.takeIf {
-            it.origin == YouTubeStreamResolver.ORIGIN &&
-                it.url != first.toString() &&
-                sameUrlFileParams(spec.uri.toString(), it.url)
-        } else null
-        if (cached != null) {
-            try {
-                return openRefreshed(spec, cached.url)
-            } catch (e: HttpDataSource.InvalidResponseCodeException) {
-                if (e.responseCode !in REFRESH_TRIGGERS) throw e
-            }
-        }
-
-        val fresh = refresh(dead) ?: throw dead
-        if (!sameUrlFileParams(spec.uri.toString(), fresh.url)) {
-            // Another itag or length (Save Data toggled, another client's format
-            // list): not the file the extractor and the cache key belong to.
-            Log.w(TAG, "refresh for track $trackId returned a different file; failing the load")
-            throw dead
-        }
-        if (!exactSelection) cache.put(trackId, fresh)
-        return openRefreshed(spec, fresh.url)
-    }
-
-    private fun openRefreshed(spec: DataSpec, url: String): Long {
-        lastRefreshed.set(url)
-        return inner.open(spec.withUri(Uri.parse(url)))
-    }
-
-    /**
-     * Single coroutine scope for both lookups — avoids re-entrance hazards from two
-     * independent runBlocking calls sharing the loader thread with Room's connection
-     * pool + the aggregator rate-limiter.
-     *
-     * Bounded, and every failure reads as "no refresh". The loader thread is not a
-     * coroutine, so a timeout escaping as a CancellationException (not an
-     * IOException) became Media3's UnexpectedLoaderException, which is never
-     * retried; rethrowing [dead] keeps the failure an ordinary HTTP error.
-     */
-    private fun refresh(dead: HttpDataSource.InvalidResponseCodeException): StreamUrl? = try {
-        runBlocking {
-            withTimeoutOrNull(LazyResolvingDataSource.RESOLVE_DEADLINE_MS) {
-                val track = trackDao.getById(trackId) ?: return@withTimeoutOrNull null
-                val target = spotifySearchTarget
-                if (target == null) {
-                    if (exactYouTubeId != null && (!YouTubeVideoId.isValid(exactYouTubeId) || track.youtubeId != exactYouTubeId)) {
-                        return@withTimeoutOrNull null
-                    }
-                    resolver.resolveYouTubeRefresh(track)
-                } else {
-                    // The current item was approved with fresh Spotify catalog evidence.
-                    // Never re-match it against stale library metadata or another Spotify row.
-                    if (!matchesSpotifySelection(track, target)) return@withTimeoutOrNull null
-                    val fresh = resolver.resolveVerifiedSpotifySearch(track.copy(youtubeId = exactYouTubeId), target) ?: return@withTimeoutOrNull null
-                    val current = trackDao.getById(trackId) ?: return@withTimeoutOrNull null
-                    fresh.takeIf { matchesSpotifySelection(current, target) }
+        val videoId = exactYouTubeId?.takeIf(YouTubeVideoId::isValid) ?: throw dead
+        cache.reject(first.toString())
+        // Shared by all reopens of this MediaSource. A failed replacement is terminal.
+        if (!attempted.compareAndSet(false, true)) throw dead
+        inner.close()
+        val fresh = try {
+            runBlocking {
+                withTimeoutOrNull(LazyResolvingDataSource.RESOLVE_DEADLINE_MS) {
+                    if (!stillSelected(videoId)) return@withTimeoutOrNull null
+                    val result = resolver.renew(videoId, first.toString()) ?: return@withTimeoutOrNull null
+                    result.takeIf { stillSelected(videoId) }
                 }
             }
-        }
-    } catch (e: Exception) {
-        dead.addSuppressed(e)
-        null
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw java.io.InterruptedIOException("stream access interrupted")
+        } catch (_: Exception) {
+            null
+        } ?: throw dead
+        if (!fresh.continues(videoId, first.toString())) throw dead
+        val length = openChecked(spec.withUri(Uri.parse(fresh.url)))
+        lastRefreshed.set(fresh.url)
+        return length
     }
 
-    private fun matchesSpotifySelection(track: TrackEntity, target: RecordingTarget): Boolean =
-        exactYouTubeId != null && YouTubeVideoId.isValid(exactYouTubeId) &&
-            target.spotifyUri?.let { track.acceptsVerifiedSpotifySelection(it, exactYouTubeId) } == true
+    private suspend fun stillSelected(videoId: String): Boolean {
+        if (trackId <= 0) return spotifySearchTarget == null
+        val row = trackDao.getById(trackId) ?: return false
+        val target = spotifySearchTarget
+        if (target == null) return row.youtubeId == videoId
+        val uri = target.spotifyUri ?: return false
+        if (!row.acceptsVerifiedSpotifySelection(uri, videoId)) return false
+        return row.knownRecordingVideoId(target)?.let { it == videoId } ?: (row.matchPickedAt == null)
+    }
 
     private fun DataSpec.withUri(uri: Uri): DataSpec =
         if (uri == this.uri) this else buildUpon().setUri(uri).build()
 
-    private companion object {
-        private const val TAG = "RefreshingDataSource"
-    }
 }
 
 /**
@@ -200,6 +156,8 @@ class RefreshingDataSourceFactory(
 
     /** One per item: every source for it starts from the last refreshed URL. */
     private val lastRefreshed = AtomicReference<String?>(null)
+    private val attempted = AtomicBoolean()
+    private val totalLength = AtomicLong(C.LENGTH_UNSET.toLong())
 
     override fun createDataSource(): DataSource = RefreshingDataSource(
         inner = innerFactory.createDataSource(),
@@ -208,6 +166,8 @@ class RefreshingDataSourceFactory(
         trackId = trackId,
         trackDao = trackDao,
         lastRefreshed = lastRefreshed,
+        attempted = attempted,
+        totalLength = totalLength,
         exactYouTubeId = exactYouTubeId,
         spotifySearchTarget = spotifySearchTarget,
     )

@@ -20,6 +20,8 @@ package com.stash.core.media.streaming
  */
 internal fun StreamUrl.isSameFileAs(other: StreamUrl): Boolean =
     origin == other.origin &&
+        videoId == other.videoId &&
+        saveData == other.saveData &&
         codec == other.codec &&
         bitsPerSample == other.bitsPerSample &&
         sampleRateHz == other.sampleRateHz &&
@@ -55,3 +57,10 @@ private fun fileParams(url: String): Map<String, String> =
         }
         .filter { it.first in FILE_IDENTITY_PARAMS }
         .toMap()
+
+/** New signed URLs must prove format continuity. Never splice if evidence was lost. */
+internal fun sameYouTubeFile(before: String, after: String): Boolean {
+    val first = fileParams(before)
+    val next = fileParams(after)
+    return !first["itag"].isNullOrBlank() && first == next
+}

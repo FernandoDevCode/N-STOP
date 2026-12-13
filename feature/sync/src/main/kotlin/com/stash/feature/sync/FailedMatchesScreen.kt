@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,6 +87,7 @@ fun FailedMatchesScreen(
     // Track pending dismiss confirmation dialog.
     var trackToDismiss by remember { mutableStateOf<UnmatchedTrackView?>(null) }
 
+    var approvals by remember { mutableStateOf<List<Pair<UnmatchedTrackView, ResyncCandidate>>>(emptyList()) }
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
         viewModel.userMessages.collect { snackbarHostState.showSnackbar(it) }
@@ -187,7 +189,11 @@ fun FailedMatchesScreen(
                             resyncCandidateCount = state.resyncCandidates.size,
                             onBack = onBack,
                             onResync = { viewModel.resync() },
-                            onApproveAll = { viewModel.approveAll() },
+                            onApproveAll = {
+                                approvals = state.tracks.mapNotNull { row ->
+                                    state.resyncCandidates[row.trackId]?.let { row to it }
+                                }
+                            },
                             onDismissAll = { viewModel.dismissAll() },
                         )
                     }
@@ -222,7 +228,7 @@ fun FailedMatchesScreen(
                             onStopPreview = { viewModel.stopPreview() },
                             onApprove = {
                                 candidate?.let {
-                                    viewModel.approveMatch(track.trackId, track.id, it)
+                                    approvals = listOf(track to it)
                                 }
                             },
                             onDismiss = { trackToDismiss = track },
@@ -304,6 +310,28 @@ fun FailedMatchesScreen(
             hostState = snackbarHostState,
             modifier = Modifier.align(Alignment.BottomCenter),
         ) { data -> Snackbar(snackbarData = data) }
+    }
+
+    if (approvals.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { approvals = emptyList() },
+            title = { Text(stringResource(R.string.review_download_title)) },
+            text = { Text(stringResource(R.string.review_download_body, approvals.size)) },
+            confirmButton = {
+                Button(onClick = {
+                    approvals.forEach { (row, candidate) ->
+                        viewModel.approveMatch(row.trackId, row.id, candidate)
+                    }
+                    approvals = emptyList()
+                }) { Text(stringResource(R.string.review_download_confirm)) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { approvals = emptyList() }) {
+                    Text(stringResource(R.string.review_download_cancel))
+                }
+            },
+            containerColor = extendedColors.elevatedSurface,
+        )
     }
 
     // -- Dismiss confirmation dialog --
@@ -651,7 +679,7 @@ private fun UnmatchedTrackRow(
             ) {
                 Icon(
                     imageVector = Icons.Default.Check,
-                    contentDescription = "Approve match",
+                    contentDescription = stringResource(R.string.review_download_confirm),
                     tint = Color(0xFF4CAF50),
                 )
             }

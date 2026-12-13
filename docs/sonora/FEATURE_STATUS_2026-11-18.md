@@ -45,7 +45,7 @@
 - **S-02 — implementado.** Texto TalkBack do switch de seções da Home em EN/PT-BR, gerado fora da lambda semântica.
 - **S-03 — implementado.** Diálogos de edição da fotografia do artista e dois rótulos dos rails semanais localizados em EN/PT-BR; sem mudar fotografia, histórico ou algoritmo.
 - **S-04 — implementado no fallback produtivo.** Somente o gradiente de capa ausente em `VisualCover` tornou-se neutro; `V8PlayerSurface` utiliza `VisualCover(null)`. **Não** redesenhar `VisualMiniPlayer` ou `LikedArtwork` sem confirmar call site de produção.
-- **S-05 — continua decisão funcional fora da v215.** A retomada fria da Busca ainda não preserva contrato completo de reprodução exata após encerramento do processo.
+- **S-05 — decisão funcional fora da v215, incluída no plano de 12/12/2026.** A retomada fria da Busca ainda não preserva contrato completo de reprodução exata após encerramento do processo.
 - **S-06 — continua ideia não aprovada.** Seguir artistas localmente e hero separado não devem ser implementados por reaproveitamento de #55/#56.
 - **S-07 — higiene condicionada.** Não limpar nomes de compatibilidade, branches ou fluxos inativos sem encontrar efeito visível real.
 
@@ -94,3 +94,7 @@
 - [Histórico de commits `nonstop`](https://github.com/FernandoDevCode/N-STOP/commits/nonstop/) e [PR #98](https://github.com/FernandoDevCode/N-STOP/pull/98).
 - [Busca](https://github.com/FernandoDevCode/N-STOP/tree/nonstop/feature/search), [Home](https://github.com/FernandoDevCode/N-STOP/tree/nonstop/feature/home), [Settings](https://github.com/FernandoDevCode/N-STOP/tree/nonstop/feature/settings), [Now Playing](https://github.com/FernandoDevCode/N-STOP/tree/nonstop/feature/nowplaying).
 - [Gate de identidade](https://github.com/FernandoDevCode/N-STOP/blob/nonstop/docs/sonora/IDENTITY_PROVIDERS_GATE.md) e [última pré-release v214](https://github.com/FernandoDevCode/N-STOP/releases/tag/sonora-preview-v214-30838d8949c8).
+
+## Acompanhamento de 12/12/2026
+
+A revisão do motor musical inclui retomada exata por ocorrência após recriação do processo. O [relatório da revisão](motor-musical-v249/IMPLEMENTACAO.md) acompanha a implementação e validação no worktree dedicado. As observações deste inventário descrevem o estado histórico.

@@ -7,13 +7,10 @@ import com.stash.core.media.preview.PreviewErrorEvent
 import com.stash.core.data.sync.TrackIdentityEvents
 import com.stash.core.media.preview.PreviewPlayer
 import com.stash.core.media.preview.PreviewState
-import com.stash.data.download.DownloadExecutor
-import com.stash.data.download.files.FileOrganizer
 import com.stash.data.download.files.SwapCoordinator
 import com.stash.data.download.files.SwapOutcome
 import com.stash.data.download.matching.AlbumMatchExecutor
 import com.stash.data.download.matching.HybridSearchExecutor
-import com.stash.data.download.prefs.QualityPreferencesManager
 import com.stash.data.download.preview.PreviewUrlExtractor
 import com.stash.data.download.ytdlp.YtDlpSearchResult
 import io.mockk.coEvery
@@ -57,9 +54,6 @@ class FailedMatchesResyncFeedbackTest {
     private val previewPlayer: PreviewPlayer = mockk(relaxed = true)
     private val previewUrlExtractor: PreviewUrlExtractor = mockk(relaxed = true)
     private val searchExecutor: HybridSearchExecutor = mockk(relaxed = true)
-    private val downloadExecutor: DownloadExecutor = mockk(relaxed = true)
-    private val fileOrganizer: FileOrganizer = mockk(relaxed = true)
-    private val qualityPrefs: QualityPreferencesManager = mockk(relaxed = true)
     private val trackDao = mockk<com.stash.core.data.db.dao.TrackDao>(relaxed = true)
     private val downloadQueueDao = mockk<com.stash.core.data.db.dao.DownloadQueueDao>(relaxed = true)
     private val swapCoordinator: SwapCoordinator = mockk(relaxed = true)
@@ -121,9 +115,8 @@ class FailedMatchesResyncFeedbackTest {
         every { musicRepository.getFlaggedTracks() } returns flowOf(flagged)
         return FailedMatchesViewModel(
             musicRepository, previewPlayer, previewUrlExtractor, searchExecutor,
-            downloadExecutor, fileOrganizer, qualityPrefs, trackDao,
+            mockk(relaxed = true), mockk(relaxed = true), trackDao,
             downloadQueueDao, swapCoordinator, blocklistGuard,
-            mockk(relaxed = true) { every { acceptDownloadOrDelete(any()) } returns true },
             trackIdentityEvents, albumMatchExecutor,
         )
     }

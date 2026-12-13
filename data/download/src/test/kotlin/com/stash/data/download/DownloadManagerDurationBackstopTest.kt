@@ -2,13 +2,11 @@ package com.stash.data.download
 
 import com.google.common.truth.Truth.assertThat
 import com.stash.core.data.audio.AudioDurationExtractor
-import com.stash.core.data.db.dao.PlaylistDao
 import com.stash.core.data.db.dao.TrackDao
 import com.stash.core.model.Track
 import com.stash.data.download.files.AlbumArtCache
 import com.stash.data.download.files.FileOrganizer
 import com.stash.data.download.files.MetadataEmbedder
-import com.stash.data.download.jiosaavn.JioSaavnResolver
 import com.stash.data.download.lossless.AudioFormat
 import com.stash.data.download.lossless.LosslessSourceHealthGate
 import com.stash.data.download.lossless.LosslessSourcePreferences
@@ -16,11 +14,6 @@ import com.stash.data.download.lossless.LosslessSourceRegistry
 import com.stash.data.download.lossless.LosslessUrlDownloader
 import com.stash.data.download.lossless.SourceResult
 import com.stash.data.download.lyrics.LyricsFetchTrigger
-import com.stash.data.download.matching.AlbumMatchExecutor
-import com.stash.data.download.matching.DuplicateDetectionService
-import com.stash.data.download.matching.HybridSearchExecutor
-import com.stash.data.download.matching.MatchScorer
-import com.stash.data.download.matching.YtLibraryCanonicalizer
 import com.stash.data.download.prefs.QualityPreferencesManager
 import com.stash.data.download.shared.TrackFinalizer
 import io.mockk.coEvery
@@ -65,21 +58,12 @@ class DownloadManagerDurationBackstopTest {
     // ── Integration: backstop triggers failover ─────────────────────────
 
     private val downloadExecutor: DownloadExecutor = mockk(relaxed = true)
-    private val searchExecutor: HybridSearchExecutor = mockk(relaxed = true)
-    private val albumMatchExecutor: AlbumMatchExecutor = mockk(relaxed = true)
-    private val matchScorer: MatchScorer = mockk(relaxed = true)
-    private val duplicateDetection: DuplicateDetectionService = mockk(relaxed = true)
     private val fileOrganizer: FileOrganizer = mockk(relaxed = true)
     private val qualityPrefs: QualityPreferencesManager = mockk(relaxed = true)
-    private val ytLibraryCanonicalizer: YtLibraryCanonicalizer = mockk(relaxed = true)
     private val trackDao: TrackDao = mockk(relaxed = true)
-    private val playlistDao: PlaylistDao = mockk(relaxed = true)
     private val losslessRegistry: LosslessSourceRegistry = mockk()
     private val losslessUrlDownloader: LosslessUrlDownloader = mockk()
     private val losslessPrefs: LosslessSourcePreferences = mockk(relaxed = true)
-    private val jioSaavnResolver: JioSaavnResolver = mockk {
-        coEvery { resolve(any(), any()) } returns null
-    }
     private val trackFinalizer: TrackFinalizer = mockk()
     private val loudnessMeasurer: com.stash.core.data.audio.LoudnessMeasurer = mockk(relaxed = true)
     private val metadataEmbedder: MetadataEmbedder = mockk(relaxed = true)
@@ -89,20 +73,14 @@ class DownloadManagerDurationBackstopTest {
     private val losslessHealthGate: LosslessSourceHealthGate = mockk(relaxed = true)
 
     private fun newSubject(): DownloadManager = DownloadManager(
+        pendingFiles = mockk { io.mockk.every { recover(any(), any()) } returns null },
         downloadExecutor = downloadExecutor,
-        searchExecutor = searchExecutor,
-        albumMatchExecutor = albumMatchExecutor,
-        matchScorer = matchScorer,
-        duplicateDetection = duplicateDetection,
         fileOrganizer = fileOrganizer,
         qualityPrefs = qualityPrefs,
-        ytLibraryCanonicalizer = ytLibraryCanonicalizer,
         trackDao = trackDao,
-        playlistDao = playlistDao,
         losslessRegistry = losslessRegistry,
         losslessUrlDownloader = losslessUrlDownloader,
         losslessPrefs = losslessPrefs,
-        jioSaavnResolver = jioSaavnResolver,
         trackFinalizer = trackFinalizer,
         loudnessMeasurer = loudnessMeasurer,
         metadataEmbedder = metadataEmbedder,

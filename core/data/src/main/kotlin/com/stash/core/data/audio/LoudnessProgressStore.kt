@@ -44,8 +44,14 @@ class LoudnessProgressStore @Inject constructor(
         )
     }
 
-    suspend fun setTotal(total: Int) {
-        dataStore.edit { it[KEY_TOTAL] = total }
+    suspend fun beginBatch(pending: Int) {
+        dataStore.edit { preferences ->
+            val previous = preferences[KEY_REMAINING] ?: 0
+            val total = preferences[KEY_TOTAL] ?: 0
+            preferences[KEY_REMAINING] = pending
+            preferences[KEY_TOTAL] = if (previous <= 0) pending else
+                maxOf(total, previous) + (pending - previous).coerceAtLeast(0)
+        }
     }
 
     suspend fun setRemaining(remaining: Int) {

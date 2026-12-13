@@ -53,6 +53,9 @@ data class StreamUrl(
      *  - `"youtube"`             — yt-dlp/InnerTube extraction (lossy)
      */
     val origin: String? = null,
+    /** The actual recording and variant used by the extractor. Never infer these from a row id. */
+    val videoId: String? = null,
+    val saveData: Boolean = false,
 )
 
 /**

@@ -94,7 +94,7 @@ class DiagnosticsBundleBuilder @Inject constructor(
             add(
                 section("Recent logs") {
                     "== Recent logs (last $INLINE_LOG_LINES lines; the shared file carries the full capture) ==\n" +
-                        logcatCapture.recentLogs(INLINE_LOG_LINES)
+                        DiagnosticsRedactor.safeLogs(logcatCapture.recentLogs(INLINE_LOG_LINES))
                 },
             )
         }
@@ -103,7 +103,13 @@ class DiagnosticsBundleBuilder @Inject constructor(
     }
 
     private inline fun section(name: String, block: () -> String): String =
-        runCatching { block() }.getOrElse { "[$name unavailable: ${it.message}]" }
+        try {
+            block()
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            "[$name unavailable]"
+        }
 
     // ── Section: Process exit reasons ───────────────────────────────────────
     //
@@ -198,22 +204,20 @@ class DiagnosticsBundleBuilder @Inject constructor(
                         "checked=${row.playlistsChecked} found=${row.newTracksFound} " +
                         "downloaded=${row.tracksDownloaded} failed=${row.tracksFailed}",
                 )
-                row.errorMessage?.let { appendLine("    error: $it") }
+                row.errorMessage?.let { appendLine("    error recorded") }
                 val diagnostics = row.diagnostics
                 if (!diagnostics.isNullOrBlank()) {
                     val steps = runCatching {
                         Json.decodeFromString<List<SyncStepResult>>(diagnostics)
                     }.getOrElse {
-                        appendLine("    [steps unavailable: ${it.message}]")
+                        appendLine("    [steps unavailable]")
                         emptyList()
                     }
                     steps.forEach { step ->
                         append(
-                            "    ${step.service} · ${step.step} · ${step.status} · " +
+                            "    ${step.status} · " +
                                 "http=${step.httpCode} · items=${step.itemCount}",
                         )
-                        step.errorMessage?.let { append(" · $it") }
-                        step.note?.let { append(" · $it") }
                         appendLine()
                     }
                 }
@@ -243,8 +247,7 @@ class DiagnosticsBundleBuilder @Inject constructor(
                 appendLine("Failed:")
                 failed.forEachIndexed { index, f ->
                     append(
-                        "- ${f.artist} - ${f.title} [${f.failureType}] " +
-                            "retries=${f.retryCount} ${f.errorMessage.orEmpty()}",
+                        "- [${f.failureType}] retries=${f.retryCount}",
                     )
                     if (index != failed.lastIndex) appendLine()
                 }
@@ -290,8 +293,8 @@ class DiagnosticsBundleBuilder @Inject constructor(
                 return@buildString
             }
             files.forEachIndexed { index, file ->
-                appendLine("--- ${file.name} ---")
-                append(file.readText())
+                appendLine("--- Crash ${index + 1} ---")
+                append(DiagnosticsRedactor.safeCrash(file.readText()))
                 if (index != files.lastIndex) appendLine()
             }
         }
@@ -320,10 +323,10 @@ class DiagnosticsBundleBuilder @Inject constructor(
         ZipOutputStream(BufferedOutputStream(FileOutputStream(zip))).use { out ->
             out.entry("report.txt", text)
             logcatCapture.logFiles().forEach { f ->
-                runCatching { out.entry("logs/${f.name}", DiagnosticsRedactor.redact(f.readText())) }
+                runCatching { out.entry("logs/${f.name}", DiagnosticsRedactor.safeLogs(f.readText())) }
             }
-            crashFileStore.allCrashFiles().take(MAX_CRASH_FILES).forEach { f ->
-                runCatching { out.entry("crashes/${f.name}", DiagnosticsRedactor.redact(f.readText())) }
+            crashFileStore.allCrashFiles().take(MAX_CRASH_FILES).forEachIndexed { index, f ->
+                runCatching { out.entry("crashes/crash-${index + 1}.txt", DiagnosticsRedactor.safeCrash(f.readText())) }
             }
         }
         val uri = crashFileStore.shareUriFor(zip)

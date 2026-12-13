@@ -1,0 +1,44 @@
+{
+  "context": "Passagem de estresse anterior à guarda de preparo",
+  "unit": "ms from first source error",
+  "events": [
+    {
+      "elapsedMs": 0,
+      "source": "ExoPlayer",
+      "event": "PLAYBACK_ERROR",
+      "cause": "OfflineStreamException",
+      "layer": "LazyResolvingDataSource.open"
+    },
+    {
+      "elapsedMs": 146,
+      "source": "PlayerRepository",
+      "event": "IDLE_TRANSITION_DEFENSIVE_PREPARE"
+    },
+    {
+      "elapsedMs": 164,
+      "source": "PlayerRepository",
+      "event": "STREAMING_PLAYBACK_ERROR",
+      "errorCode": 2001
+    },
+    {
+      "elapsedMs": 226,
+      "source": "ExoPlayer",
+      "event": "PLAYBACK_ERROR",
+      "cause": "OfflineStreamException",
+      "layer": "LazyResolvingDataSource.open"
+    },
+    {
+      "elapsedMs": 345,
+      "source": "PlayerRepository",
+      "event": "LOCAL_PLAYBACK_ERROR",
+      "errorCode": 2001
+    },
+    {
+      "elapsedMs": 395,
+      "source": "PlayerRepository",
+      "event": "IDLE_TRANSITION_DEFENSIVE_PREPARE"
+    }
+  ],
+  "lastValidFixtureSlot": 28,
+  "observedNextFixtureSlot": 31
+}

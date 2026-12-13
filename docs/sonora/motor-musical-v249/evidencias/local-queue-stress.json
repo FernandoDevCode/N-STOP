@@ -1,0 +1,364 @@
+{
+  "sourceErrorCounts": {
+    "OfflineStreamException": 3,
+    "FileDataSourceException": 0
+  },
+  "queue": [
+    {
+      "fixtureQueue": 33
+    },
+    {
+      "slot": 1,
+      "position": 141,
+      "elapsedMs": 315
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 1,
+      "elapsedMs": 316
+    },
+    {
+      "slot": 2,
+      "position": 325,
+      "elapsedMs": 2612
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 2,
+      "elapsedMs": 86
+    },
+    {
+      "slot": 3,
+      "position": 247,
+      "elapsedMs": 4729
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 3,
+      "elapsedMs": 200
+    },
+    {
+      "slot": 4,
+      "position": 216,
+      "elapsedMs": 6893
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 4,
+      "elapsedMs": 175
+    },
+    {
+      "slot": 5,
+      "position": 172,
+      "elapsedMs": 9064
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 5,
+      "elapsedMs": 43
+    },
+    {
+      "slot": 6,
+      "position": 258,
+      "elapsedMs": 11344
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 6,
+      "elapsedMs": 232
+    },
+    {
+      "slot": 8,
+      "position": 242,
+      "elapsedMs": 13992
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 8,
+      "elapsedMs": 335
+    },
+    {
+      "slot": 9,
+      "position": 222,
+      "elapsedMs": 16166
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 9,
+      "elapsedMs": 235
+    },
+    {
+      "slot": 10,
+      "position": 200,
+      "elapsedMs": 18351
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 10,
+      "elapsedMs": 41
+    },
+    {
+      "slot": 11,
+      "position": 190,
+      "elapsedMs": 20540
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 11,
+      "elapsedMs": 87
+    },
+    {
+      "slot": 12,
+      "position": 137,
+      "elapsedMs": 22681
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 12,
+      "elapsedMs": 78
+    },
+    {
+      "slot": 13,
+      "position": 168,
+      "elapsedMs": 24928
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 13,
+      "elapsedMs": 65
+    },
+    {
+      "slot": 14,
+      "position": 137,
+      "elapsedMs": 27090
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 14,
+      "elapsedMs": 51
+    },
+    {
+      "slot": 15,
+      "position": 299,
+      "elapsedMs": 29446
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 15,
+      "elapsedMs": 249
+    },
+    {
+      "slot": 16,
+      "position": 234,
+      "elapsedMs": 31585
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 16,
+      "elapsedMs": 91
+    },
+    {
+      "slot": 17,
+      "position": 187,
+      "elapsedMs": 33739
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 17,
+      "elapsedMs": 109
+    },
+    {
+      "slot": 19,
+      "position": 326,
+      "elapsedMs": 36515
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 19,
+      "elapsedMs": 247
+    },
+    {
+      "slot": 20,
+      "position": 216,
+      "elapsedMs": 38603
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 20,
+      "elapsedMs": 188
+    },
+    {
+      "slot": 21,
+      "position": 158,
+      "elapsedMs": 40748
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 21,
+      "elapsedMs": 213
+    },
+    {
+      "slot": 22,
+      "position": 227,
+      "elapsedMs": 43032
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 22,
+      "elapsedMs": 175
+    },
+    {
+      "slot": 23,
+      "position": 188,
+      "elapsedMs": 45176
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 23,
+      "elapsedMs": 196
+    },
+    {
+      "slot": 24,
+      "position": 243,
+      "elapsedMs": 47428
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 24,
+      "elapsedMs": 103
+    },
+    {
+      "slot": 25,
+      "position": 162,
+      "elapsedMs": 49547
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 25,
+      "elapsedMs": 62
+    },
+    {
+      "slot": 26,
+      "position": 287,
+      "elapsedMs": 51878
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 26,
+      "elapsedMs": 86
+    },
+    {
+      "slot": 27,
+      "position": 258,
+      "elapsedMs": 54047
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 27,
+      "elapsedMs": 162
+    },
+    {
+      "slot": 28,
+      "position": 187,
+      "elapsedMs": 56187
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 28,
+      "elapsedMs": 178
+    },
+    {
+      "slot": 30,
+      "position": 143,
+      "elapsedMs": 58698
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 30,
+      "elapsedMs": 44
+    },
+    {
+      "slot": 31,
+      "position": 225,
+      "elapsedMs": 60999
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 31,
+      "elapsedMs": 234
+    },
+    {
+      "slot": 32,
+      "position": 177,
+      "elapsedMs": 63141
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 32,
+      "elapsedMs": 243
+    },
+    {
+      "slot": 33,
+      "position": 183,
+      "elapsedMs": 65341
+    },
+    {
+      "injectedResult": "NoConnectivity",
+      "afterSlot": 33,
+      "elapsedMs": 113
+    },
+    {
+      "summary": true,
+      "played": 30,
+      "injections": 30,
+      "planned": 33,
+      "elapsedMs": 66521
+    }
+  ],
+  "signalThresholdDb": -66,
+  "signalWindows": {
+    "1": 84,
+    "2": 98,
+    "3": 121,
+    "4": 130,
+    "5": 120,
+    "6": 69,
+    "8": 60,
+    "9": 103,
+    "10": 152,
+    "11": 181,
+    "12": 167,
+    "13": 163,
+    "14": 174,
+    "15": 112,
+    "16": 108,
+    "17": 60,
+    "19": 35,
+    "20": 72,
+    "21": 93,
+    "22": 133,
+    "23": 157,
+    "24": 188,
+    "25": 184,
+    "26": 137,
+    "27": 99,
+    "28": 52,
+    "30": 38,
+    "31": 36,
+    "32": 37,
+    "33": 16
+  },
+  "slotsWithSignal": 30,
+  "instrument": [
+    "INSTRUMENTATION_CODE: -1"
+  ],
+  "resume": [
+    {
+      "resumedSlot": 33,
+      "position": 1070
+    }
+  ],
+  "instrumentResume": [
+    "INSTRUMENTATION_CODE: -1"
+  ]
+}

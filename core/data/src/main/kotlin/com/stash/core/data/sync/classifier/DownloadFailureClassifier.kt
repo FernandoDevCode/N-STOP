@@ -1,6 +1,5 @@
 package com.stash.core.data.sync.classifier
 
-import android.util.Log
 import com.stash.core.model.DownloadFailureType
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -10,9 +9,6 @@ import javax.inject.Singleton
  * bucket. Patterns are ordered — first match wins. Add new patterns to the
  * top of the chain unless the new pattern is strictly more specific than
  * an existing one.
- *
- * Every UNKNOWN bucket assignment logs the raw context to logcat so we can
- * iterate the pattern table release-over-release.
  */
 @Singleton
 class DownloadFailureClassifier @Inject constructor() {
@@ -21,9 +17,13 @@ class DownloadFailureClassifier @Inject constructor() {
         val text = ctx.errorText?.lowercase().orEmpty()
         val causes = ctx.causeChain
 
-        // 1. Auth (status takes priority over text)
-        if (ctx.httpStatus in 401..403) return DownloadFailureType.AUTH_EXPIRED
-        if (AUTH_TEXT.any { it in text }) return DownloadFailureType.AUTH_EXPIRED
+        if (ctx.httpStatus == 401 || AUTH_TEXT.any { it in text }) return DownloadFailureType.AUTH_EXPIRED
+        if (RESTRICTED_TEXT.any { it in text }) return DownloadFailureType.RESTRICTED
+        if (ctx.httpStatus == 403 || ctx.httpStatus == 410) return DownloadFailureType.PROVIDER_UNAVAILABLE
+        if (causes.any { it.startsWith("SQLite") }) return DownloadFailureType.PERSISTENCE_ERROR
+        if ("downloaded file too small" in text || "file failed validation" in text) {
+            return DownloadFailureType.INVALID_FILE
+        }
 
         // An incomplete lookup is not a missing recording or proof of a network failure.
         if ("recording lookup incomplete" in text || "recording lookup failed" in text) {
@@ -45,39 +45,32 @@ class DownloadFailureClassifier @Inject constructor() {
         if (ctx.phase == DownloadPhase.STORAGE) return DownloadFailureType.STORAGE_ERROR
         if (STORAGE_TEXT.any { it in text }) return DownloadFailureType.STORAGE_ERROR
 
-        // 6. Catchall
-        Log.w(TAG, "UNKNOWN failure: phase=${ctx.phase} status=${ctx.httpStatus} text=${ctx.errorText}")
         return DownloadFailureType.UNKNOWN
     }
 
     companion object {
-        /**
-         * True only for failure types that represent a terminal track-level
-         * failure: the provider says no, or ffmpeg refuses to process. Other
-         * types (AUTH_EXPIRED / NETWORK / STORAGE_ERROR / UNKNOWN) are sync
-         * interruptions — the track itself isn't broken and the next sync
-         * will pick it up.
-         *
-         * NO_MATCH is also a terminal failure but owned by FailedMatchesScreen,
-         * not the classified-failures viewer; treat it as non-terminal here so
-         * lane separation is preserved at the worker layer.
-         */
+        /** Stop unattended retries on definitive media failures and requests needing human review. */
         fun isTerminal(type: DownloadFailureType): Boolean = when (type) {
             DownloadFailureType.PROVIDER_UNAVAILABLE,
+            DownloadFailureType.AMBIGUOUS,
+            DownloadFailureType.INSUFFICIENT_EVIDENCE,
+            DownloadFailureType.RESTRICTED,
+            DownloadFailureType.INVALID_FILE,
+            DownloadFailureType.TARGET_CHANGED,
+            DownloadFailureType.PERSISTENCE_ERROR,
             DownloadFailureType.FFMPEG_ERROR -> true
             else -> false
         }
 
-        private const val TAG = "FailureClassifier"
-
         private val AUTH_TEXT = listOf(
-            "login required", "sign in", "captcha", "403 forbidden",
-            "unauthorized", "401",
+            "login required", "sign in", "unauthorized", "http error 401", "http 401",
+        )
+        private val RESTRICTED_TEXT = listOf(
+            "private video", "not available in your country", "copyright", "age-restricted", "age restricted",
         )
         private val PROVIDER_TEXT = listOf(
-            "video unavailable", "unable to extract", "private video",
-            "this video has been removed", "not available in your country",
-            "copyright", "region",
+            "video unavailable", "unable to extract", "this video has been removed",
+            "403 forbidden", "http error 403", "http error 410",
         )
         private val NETWORK_TEXT = listOf(
             "timed out", "timeout", "unable to resolve host", "no address",
@@ -92,7 +85,7 @@ class DownloadFailureClassifier @Inject constructor() {
         )
         private val STORAGE_TEXT = listOf(
             "enospc", "no space left", "permission denied",
-            "saf", "no such file", "eacces",
+            "saf permission", "no such file", "eacces",
         )
     }
 }

@@ -198,6 +198,12 @@ class PrivateLibraryStore @Inject constructor(
                 }
                 val existing = spotify ?: youtube
                 val id = if (existing != null) {
+                    if (spotify != null) {
+                        com.stash.data.ytmusic.normalizedRecordingIsrc(t.isrc)?.let {
+                            tracks.backfillIsrcIfMissing(existing.id, it)
+                        }
+                        t.explicit?.let { tracks.backfillExplicitIfUnknown(existing.id, it) }
+                    }
                     existing.id
                 } else {
                     added++

@@ -55,7 +55,7 @@ class AudioUrlTailProbe @Inject constructor(private val client: OkHttpClient) {
                         .use { it.code }
                 }.getOrElse { t ->
                     if (t is CancellationException) throw t
-                    Log.d(TAG, "tail probe transport failure for ${url.take(60)}: ${t.message}")
+                    Log.d(TAG, "Tail probe transport failure")
                     null
                 }
             }

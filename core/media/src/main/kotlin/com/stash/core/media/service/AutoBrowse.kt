@@ -80,6 +80,8 @@ internal fun TrackEntity.autoPlaybackUri(): Uri {
         album = album,
         durationMs = durationMs,
         isrc = isrc,
+        spotifyUri = spotifyUri,
+        explicit = explicit,
     )
 }
 

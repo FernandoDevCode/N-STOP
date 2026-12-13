@@ -1,5 +1,11 @@
 package com.stash.core.media.streaming
 
+import com.stash.core.data.db.entity.TrackEntity
+import com.stash.core.data.recording.knownRecordingVideoId
+import com.stash.core.data.recording.recordingTarget
+import com.stash.core.model.YouTubeVideoId
+import com.stash.data.download.prefs.StreamingQualityPreferences
+import com.stash.data.ytmusic.RecordingTarget
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -19,46 +25,28 @@ internal fun usableLifetimeMs(ttlMs: Long): Long = ttlMs - minOf(MAX_EXPIRY_MARG
 private const val MAX_EXPIRY_MARGIN_MS = 5 * 60_000L
 
 /**
- * Bounded, monotonic-TTL cache for resolved stream URLs, keyed by track id.
- *
- * Two design properties matter, both learned the hard way:
- *
- * 1. **Bounded (LRU).** A long shuffle session streams hundreds of distinct
- *    tracks; an unbounded map would accumulate one entry per track id for
- *    the life of the process and never release them (signed URLs are only
- *    ~1 h-lived, so the entries are pure waste once stale). The cache is
- *    capped at [MAX_ENTRIES] and evicts least-recently-used entries — the
- *    working set (current queue + prefetch window) is tens of tracks, so
- *    the cap is never a functional limit, only a memory ceiling.
- *
- * 2. **Monotonic expiry.** Each [StreamUrl.expiresAtMs] is an ABSOLUTE
- *    wall-clock instant baked into the CDN signature (`etsp`). Deciding
- *    validity by comparing that against `System.currentTimeMillis()` makes
- *    the cache hostage to the device wall clock: an NTP correction, a
- *    timezone change, or a manual clock change could make a dead URL look
- *    valid (→ a 403 the user sees as "won't play") or evict a good one
- *    early. Instead we convert the server's absolute expiry into a
- *    DURATION once at insert (using the wall clock that one time) and then
- *    count it down against a MONOTONIC clock ([elapsedMsProvider],
- *    `System.nanoTime()`), which no clock change can perturb. The returned
- *    [StreamUrl] still carries the original absolute `expiresAtMs` for
- *    downstream callers (e.g. the prefetch freshness check) — only the
- *    cache's own serve/evict decision is monotonic.
- *
- * Concurrency: Media3 reads URLs on a player thread while UI/ViewModel
- * code writes on main; tests drive the clocks on the calling thread. All
- * access goes through `synchronized(lock)` over a single access-ordered
- * [LinkedHashMap], which gives both the LRU recency update on read and
- * atomic per-key reads/writes.
- *
- * The [nowMsProvider] / [elapsedMsProvider] seams exist so tests can drive
- * both clocks deterministically without `Thread.sleep`. They're
- * `internal var` so test code can swap them without going through the
- * constructor — keeping the constructor parameter-free avoids Hilt's
- * "multiple @Inject constructors" error that Kotlin default values trigger.
+ * Bounded LRU shared by the player and Media3. A YouTube key contains the full
+ * effective video, selection context and quality variant. Row IDs are retained
+ * for invalidation and display only. The legacy provider namespace is separate.
+ * The absolute signed expiry is converted to a monotonic deadline once on insert.
  */
 @Singleton
-class StreamUrlCache @Inject constructor() {
+class StreamUrlCache @Inject constructor(
+    private val quality: StreamingQualityPreferences?,
+) {
+    /** JVM tests do not need a preference store. Keep this constructor out of Hilt. */
+    constructor() : this(null)
+
+    private sealed interface Key
+    private data class Legacy(val id: Long) : Key
+    private data class Access(
+        val videoId: String,
+        val target: RecordingTarget?,
+        val manual: Boolean,
+        val saveData: Boolean,
+        val origin: String = YouTubeStreamResolver.ORIGIN,
+    ) : Key
+
     /** Wall clock — used ONCE per entry, at insert, to derive its TTL. */
     internal var nowMsProvider: () -> Long = System::currentTimeMillis
 
@@ -70,55 +58,74 @@ class StreamUrlCache @Inject constructor() {
      */
     internal var elapsedMsProvider: () -> Long = { System.nanoTime() / 1_000_000L }
 
-    private class Entry(val url: StreamUrl, val expiryElapsedMs: Long)
+    private class Entry(val url: StreamUrl, val expiryElapsedMs: Long, val rowId: Long)
 
     private val lock = Any()
 
-    private val cache = object : LinkedHashMap<Long, Entry>(
+    private val cache = object : LinkedHashMap<Key, Entry>(
         /* initialCapacity = */ 16,
         /* loadFactor = */ 0.75f,
         /* accessOrder = */ true,
     ) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Entry>): Boolean =
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Entry>): Boolean =
             size > MAX_ENTRIES
     }
 
-    /**
-     * The entry, until its usable lifetime ([usableLifetimeMs]) runs out. Stale entries are evicted.
-     */
-    fun get(trackId: Long): StreamUrl? = synchronized(lock) {
-        val entry = cache[trackId] ?: return null
-        if (elapsedMsProvider() < entry.expiryElapsedMs) {
-            entry.url
-        } else {
-            cache.remove(trackId)
+    private fun TrackEntity.access(videoId: String, saveData: Boolean): Access =
+        Access(videoId, spotifyUri?.let { recordingTarget() }, matchPickedAt != null, saveData)
+
+    /** A catalog entry needs evidence (or an explicit manual pick) before a URL can be reused. */
+    internal suspend fun readAccess(track: TrackEntity): StreamUrl? {
+        val videoId = track.knownRecordingVideoId() ?: return null
+        return read(track.access(videoId, quality?.saveDataNow() ?: false))
+    }
+
+    internal fun writeAccess(track: TrackEntity, url: StreamUrl) {
+        val videoId = (url.videoId ?: track.knownRecordingVideoId())?.takeIf(YouTubeVideoId::isValid) ?: return
+        if (url.origin != YouTubeStreamResolver.ORIGIN) return
+        if (track.spotifyUri == null && track.youtubeId != videoId) return
+        write(track.access(videoId, url.saveData), track.id, url)
+    }
+
+    /** Display metadata only. Do not use this method to open a stream. */
+    internal fun nowPlaying(trackId: Long, videoId: String): StreamUrl? = synchronized(lock) {
+        val key = cache.entries.lastOrNull { (key, entry) ->
+            key is Access && key.videoId == videoId && entry.rowId == trackId
+        }?.key ?: return null
+        read(key)
+    }
+
+    /** Older non-YouTube adapters use a separate namespace. */
+    fun get(trackId: Long): StreamUrl? = read(Legacy(trackId))
+
+    fun put(trackId: Long, url: StreamUrl) {
+        if (url.origin != YouTubeStreamResolver.ORIGIN && trackId > 0) write(Legacy(trackId), trackId, url)
+    }
+
+    private fun read(key: Key): StreamUrl? = synchronized(lock) {
+        val entry = cache[key] ?: return null
+        if (elapsedMsProvider() < entry.expiryElapsedMs) entry.url else {
+            cache.remove(key)
             null
         }
     }
 
-    fun put(trackId: Long, url: StreamUrl) {
-        // Convert the server's absolute expiry into a remaining-lifetime
-        // duration using the wall clock this once, then anchor it to the
-        // monotonic clock. A non-positive TTL means the URL is already
-        // expired by the wall clock at insert — don't cache a dead entry.
+    private fun write(key: Key, trackId: Long, url: StreamUrl) {
         val ttlMs = usableLifetimeMs(url.expiresAtMs - nowMsProvider())
-        if (ttlMs <= 0L) {
-            synchronized(lock) { cache.remove(trackId) }
-            return
+        synchronized(lock) {
+            if (ttlMs <= 0L) cache.remove(key)
+            else cache[key] = Entry(url, elapsedMsProvider() + ttlMs, trackId)
         }
-        val entry = Entry(url, expiryElapsedMs = elapsedMsProvider() + ttlMs)
-        synchronized(lock) { cache[trackId] = entry }
     }
 
     fun invalidate(trackId: Long) {
-        synchronized(lock) { cache.remove(trackId) }
+        synchronized(lock) { cache.entries.removeAll { it.value.rowId == trackId } }
     }
 
-    /**
-     * Drop every entry. Entries are keyed by track id alone, so a URL minted for one
-     * streaming tier would otherwise be served for up to its TTL after the effective
-     * tier changed — see [StreamQualityPolicy.streamingTier], the one caller.
-     */
+    internal fun reject(url: String) {
+        synchronized(lock) { cache.entries.removeAll { it.value.url.url == url } }
+    }
+
     fun clear() {
         synchronized(lock) { cache.clear() }
     }
@@ -132,4 +139,14 @@ class StreamUrlCache @Inject constructor() {
          */
         private const val MAX_ENTRIES = 512
     }
+}
+
+internal suspend fun StreamUrlCache.lookup(track: TrackEntity): StreamUrl? =
+    if (track.knownRecordingVideoId() != null) readAccess(track)
+    else if (track.id > 0 && track.spotifyUri == null) get(track.id)?.takeUnless { it.origin == YouTubeStreamResolver.ORIGIN }
+    else null
+
+internal fun StreamUrlCache.remember(track: TrackEntity, url: StreamUrl) {
+    if (url.origin == YouTubeStreamResolver.ORIGIN) writeAccess(track, url)
+    else if (track.id > 0) put(track.id, url)
 }

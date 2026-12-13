@@ -229,6 +229,7 @@ class TrackActionsDelegate @Inject constructor(
                     when (result) {
                         is com.stash.core.media.StreamRoutingResult.Item -> Unit
                         com.stash.core.media.StreamRoutingResult.Deduped -> Unit
+                        is com.stash.core.media.StreamRoutingResult.Failure,
                         com.stash.core.media.StreamRoutingResult.NotAvailable ->
                             _userMessages.emit("Couldn't find this track.")
                         com.stash.core.media.StreamRoutingResult.CellularRefused ->

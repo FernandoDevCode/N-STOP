@@ -41,12 +41,12 @@ class TrackFileReplacement @Inject constructor(
      * succeeded. Kept: the new file itself (a same-name re-download), and a
      * file another track still plays from.
      */
-    suspend fun deleteReplacedFile(trackId: Long, oldPath: String?, newPath: String) = bestEffort("delete $oldPath") {
+    suspend fun deleteReplacedFile(trackId: Long, oldPath: String?, newPath: String) = bestEffort("delete replaced file") {
         if (oldPath.isNullOrBlank()) return@bestEffort
         if (localFileOps.isSameFile(oldPath, newPath)) return@bestEffort
         if (trackDao.fileUsedByAnotherTrack(oldPath, trackId)) return@bestEffort
         val deleted = localFileOps.delete(oldPath)
-        Log.d(TAG, "deleted the replaced file $oldPath for trackId=$trackId: $deleted")
+        Log.d(TAG, "Replaced file removed=$deleted")
     }
 
     /**
@@ -55,10 +55,10 @@ class TrackFileReplacement @Inject constructor(
      * good, cancelled). A no-op for a track that had no file, whose file is
      * gone, or whose row moved on (see [TrackDao.restoreKeptFile]).
      */
-    suspend fun restoreKeptFile(trackId: Long, keptPath: String?) = bestEffort("restore $keptPath") {
+    suspend fun restoreKeptFile(trackId: Long, keptPath: String?) = bestEffort("restore previous file") {
         if (keptPath.isNullOrBlank() || !localFileOps.exists(keptPath)) return@bestEffort
         if (trackDao.restoreKeptFile(trackId, keptPath) > 0) {
-            Log.i(TAG, "trackId=$trackId keeps its file $keptPath: the replacement isn't coming")
+            Log.i(TAG, "Previous file restored")
         }
     }
 
@@ -74,7 +74,7 @@ class TrackFileReplacement @Inject constructor(
      * coroutine is being cancelled.
      */
     suspend fun restoreAfterStop(trackId: Long) = withContext(NonCancellable) {
-        bestEffort("restore the kept file of trackId=$trackId after a stop") {
+        bestEffort("restore previous file after cancellation") {
             restoreKeptFile(trackId, trackDao.getById(trackId)?.filePath)
         }
     }
@@ -102,7 +102,7 @@ class TrackFileReplacement @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "couldn't $what", e)
+            Log.w(TAG, "Could not $what")
         }
     }
 

@@ -9,13 +9,10 @@ import com.stash.core.data.sync.TrackIdentityEvents
 import com.stash.core.media.preview.PreviewErrorEvent
 import com.stash.core.media.preview.PreviewPlayer
 import com.stash.core.media.preview.PreviewState
-import com.stash.data.download.DownloadExecutor
-import com.stash.data.download.files.FileOrganizer
 import com.stash.data.download.files.SwapCoordinator
 import com.stash.data.download.files.SwapOutcome
 import com.stash.data.download.matching.AlbumMatchExecutor
 import com.stash.data.download.matching.HybridSearchExecutor
-import com.stash.data.download.prefs.QualityPreferencesManager
 import com.stash.data.download.preview.NoFastStreamException
 import com.stash.data.download.preview.PreviewUrlExtractor
 import com.stash.data.download.ytdlp.YtDlpSearchResult
@@ -62,14 +59,10 @@ class FailedMatchesReplacementPreviewRegressionTest {
     private val previewPlayer: PreviewPlayer = mockk(relaxed = true)
     private val previewUrlExtractor: PreviewUrlExtractor = mockk(relaxed = true)
     private val searchExecutor: HybridSearchExecutor = mockk(relaxed = true)
-    private val downloadExecutor: DownloadExecutor = mockk(relaxed = true)
-    private val fileOrganizer: FileOrganizer = mockk(relaxed = true)
-    private val qualityPrefs: QualityPreferencesManager = mockk(relaxed = true)
     private val trackDao = mockk<com.stash.core.data.db.dao.TrackDao>(relaxed = true)
     private val downloadQueueDao = mockk<com.stash.core.data.db.dao.DownloadQueueDao>(relaxed = true)
     private val swapCoordinator: SwapCoordinator = mockk(relaxed = true)
     private val blocklistGuard = mockk<com.stash.core.data.blocklist.BlocklistGuard>(relaxed = true)
-    private val localFileOps = mockk<com.stash.core.data.files.LocalFileOps>(relaxed = true)
     private val trackIdentityEvents = mockk<TrackIdentityEvents>(relaxed = true)
     private val albumMatchExecutor = mockk<AlbumMatchExecutor>()
 
@@ -142,14 +135,12 @@ class FailedMatchesReplacementPreviewRegressionTest {
             previewPlayer = previewPlayer,
             previewUrlExtractor = previewUrlExtractor,
             searchExecutor = searchExecutor,
-            downloadExecutor = downloadExecutor,
-            fileOrganizer = fileOrganizer,
-            qualityPrefs = qualityPrefs,
+            manualApproval = mockk(relaxed = true),
+            enqueuer = mockk(relaxed = true),
             trackDao = trackDao,
             downloadQueueDao = downloadQueueDao,
             swapCoordinator = swapCoordinator,
             blocklistGuard = blocklistGuard,
-            localFileOps = localFileOps,
             trackIdentityEvents = trackIdentityEvents,
             albumMatchExecutor = albumMatchExecutor,
         )

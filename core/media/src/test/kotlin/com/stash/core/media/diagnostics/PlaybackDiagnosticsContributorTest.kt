@@ -93,8 +93,8 @@ class PlaybackDiagnosticsContributorTest {
 
         assertThat(contributor().section()).contains(
             "Recent resolves, this app run (newest first):\n" +
-                "  12 s ago · track 4711 · qbdlx · 812 ms · lossless on\n" +
-                "  40 s ago · track 7 · none (all missed) · 3120 ms · lossless off",
+                "  12 s ago · qbdlx · 812 ms · lossless on\n" +
+                "  40 s ago · none (all missed) · 3120 ms · lossless off",
         )
     }
 
@@ -107,8 +107,8 @@ class PlaybackDiagnosticsContributorTest {
 
         assertThat(contributor().section()).contains(
             "Recent playback errors, this app run (newest first):\n" +
-                "  5 s ago · track 4711 · ERROR_CODE_IO_BAD_HTTP_STATUS (HTTP 403) · STREAMING_CASCADE → RetrySameItem · origin=youtube · scheme=https\n" +
-                "  2 min ago · track ? · ERROR_CODE_DECODING_FAILED · LOCAL_SKIP · origin=none · scheme=file",
+                "  5 s ago · ERROR_CODE_IO_BAD_HTTP_STATUS (HTTP 403) · STREAMING_CASCADE → RetrySameItem · origin=youtube · scheme=https\n" +
+                "  2 min ago · ERROR_CODE_DECODING_FAILED · LOCAL_SKIP · origin=none · scheme=file",
         )
     }
 
@@ -120,8 +120,8 @@ class PlaybackDiagnosticsContributorTest {
 
         val s = contributor().section()
 
-        assertThat(s).contains("track 4711")
-        assertThat(s).contains("track 4712")
+        assertThat(s).doesNotContain("4711")
+        assertThat(s).doesNotContain("4712")
         assertThat(s).doesNotContain("googlevideo")
         assertThat(s).doesNotContain("ip=")
         assertThat(s).doesNotContain("Secret")
@@ -165,8 +165,8 @@ class PlaybackDiagnosticsContributorTest {
 
         val s = contributor().section()
 
-        assertThat(s).contains("[settings unavailable: datastore closed]")
-        assertThat(s).contains("track 4711 · qbdlx")
+        assertThat(s).contains("[settings unavailable]")
+        assertThat(s).contains("· qbdlx")
     }
 
     @Test fun `a cancelled bundle job stays cancelled instead of becoming an unavailable line`() = runTest {

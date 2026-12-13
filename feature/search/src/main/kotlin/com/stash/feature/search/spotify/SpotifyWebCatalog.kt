@@ -15,6 +15,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebViewCompat
+import com.stash.feature.search.contract.CatalogFailure
 import com.stash.feature.search.contract.UniversalSearchResult
 import java.io.IOException
 import kotlin.coroutines.resume
@@ -25,6 +26,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+
+internal class SpotifyCatalogFailure(val kind: CatalogFailure) : IOException()
 
 /**
  * One lazy search WebView per Search back-stack entry. The page creates its own session;
@@ -53,7 +56,7 @@ internal class SpotifyWebCatalog(private val context: Context) {
         if (query.isBlank()) return emptyList()
         val payload = withContext(Dispatchers.Main.immediate) {
             if (query.length > 200) throw IOException("Spotify query too long")
-            if (SystemClock.elapsedRealtime() < retryAt) throw IOException("Spotify search rate limited")
+            if (SystemClock.elapsedRealtime() < retryAt) throw SpotifyCatalogFailure(CatalogFailure.BUSY)
             if (!SpotifyWebConfig.supported()) throw IOException("Spotify isolated WebView unavailable")
             try {
                 awaitPayload(query)
@@ -69,7 +72,7 @@ internal class SpotifyWebCatalog(private val context: Context) {
                 throw cancelled
             } catch (_: Exception) {
                 Log.d("SpotifyCatalog", "spotify catalog failure=response")
-                throw IOException("Spotify search response")
+                throw SpotifyCatalogFailure(CatalogFailure.INVALID_RESPONSE)
             }
         }
     }
@@ -222,9 +225,11 @@ internal class SpotifyWebCatalog(private val context: Context) {
             val unauthorized = groups != null && (0 until groups.length()).any {
                 groups.getJSONObject(it).optInt("status") == 401
             }
+            var busy = false
             if (groups != null) for (i in 0 until groups.length()) {
                 val group = groups.getJSONObject(i)
                 val status = group.optInt("status")
+                if (status == 429 && group.optString("kind") != "top") busy = true
                 val retryMs = group.optLong("retryAfterMs", 0).coerceIn(0L, 7L * 24 * 60 * 60 * 1000)
                 if (retryMs > 0) retryAt = maxOf(retryAt, SystemClock.elapsedRealtime() + retryMs)
                 if (status in 100..599 && status != 200) Log.d("SpotifyCatalog", "spotify catalog http=$status")
@@ -235,7 +240,11 @@ internal class SpotifyWebCatalog(private val context: Context) {
                 return
             }
             pending = null
-            request.continuation.resume(payload)
+            if (busy) {
+                request.continuation.resumeWithException(SpotifyCatalogFailure(CatalogFailure.BUSY))
+            } else {
+                request.continuation.resume(payload)
+            }
         } catch (_: Exception) {
             fail(request, "response")
         }

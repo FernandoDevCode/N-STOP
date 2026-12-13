@@ -180,6 +180,7 @@ class DownloadQueueDaoFailedDownloadsTest {
             )
         )
 
+        assertEquals(1, dao.claimForDownload(1))
         dao.revertToPendingAfterInterruption(
             queueId = 1,
             lastErrorMessage = "socket timeout",
@@ -229,6 +230,78 @@ class DownloadQueueDaoFailedDownloadsTest {
         val row4 = dao.getById(4)!!
         assertEquals(DownloadStatus.PENDING, row4.status)
         assertEquals(DownloadFailureType.NONE, row4.failureType)
+    }
+
+    @Test fun `manual approval and the queue transition are atomic and never imply success`() = runTest {
+        seedTrack(1, "One", "Artist")
+        seedTrack(2, "Two", "Artist")
+        seedFailedQueueRow(1, 1, DownloadFailureType.NO_MATCH)
+        val guard = io.mockk.mockk<com.stash.core.data.blocklist.BlocklistGuard>(relaxed = true)
+        val approve = com.stash.core.data.sync.ManualDownloadApproval(db, guard)
+        assertEquals(false, approve.queue(2, 1, "pickedVideo"))
+        assertNull(trackDao.getById(2)?.matchPickedAt)
+        assertEquals(true, approve.queue(1, 1, "pickedVideo"))
+        assertEquals(false, approve.queue(1, 1, "otherVideo1"))
+        val current = trackDao.getById(1)!!
+        assertEquals("pickedVideo", current.youtubeId)
+        assertNotNull(current.matchPickedAt)
+        assertEquals(false, current.isDownloaded)
+        assertNull(current.filePath)
+        assertEquals(DownloadStatus.PENDING, dao.getById(1)?.status)
+        assertEquals(true, dao.getById(1)?.userRequested)
+        assertEquals(DownloadFailureType.NO_MATCH, dao.attempts(1).single().failureType)
+        assertEquals(1, dao.claimForDownload(1))
+        assertEquals(0, dao.claimForDownload(1))
+        assertEquals(1, dao.failIfInProgress(1, "NETWORK", DownloadFailureType.NETWORK, 100L))
+        assertEquals(0, dao.completeIfInProgress(1, 101L))
+        assertEquals(DownloadFailureType.NETWORK, dao.getById(1)?.failureType)
+        assertEquals("pickedVideo", trackDao.getById(1)?.youtubeId)
+        assertEquals(listOf(1, 2), dao.attempts(1).map { it.attemptNo })
+        assertEquals(1, dao.getById(1)?.retryCount)
+        assertEquals(1, dao.attempts(1).last().retryCount)
+    }
+
+    @Test fun `exhausted and legacy unknown remain inert with their original class until explicit retry`() = runTest {
+        seedTrack(1, "Legacy", "Artist")
+        val message = "Recording lookup incomplete; retry later"
+        dao.insert(DownloadQueueEntity(
+            id = 1, trackId = 1, userRequested = true, retryCount = 3, status = DownloadStatus.FAILED,
+            errorMessage = message, failureType = DownloadFailureType.UNKNOWN,
+        ))
+        assertEquals(0, dao.resetStaleInProgress())
+        assertEquals(emptyList<DownloadQueueEntity>(), dao.pendingDiscoveryDownloads())
+        assertEquals(false, dao.hasPendingDiscoveryDownload())
+        assertEquals(3, dao.getById(1)?.retryCount)
+        assertEquals(message, dao.getById(1)?.errorMessage)
+        assertEquals(listOf(1L), dao.atomicallyClaimAllForRetry())
+        val old = dao.attempts(1).single()
+        assertEquals(3, old.retryCount)
+        assertEquals(DownloadFailureType.UNKNOWN, old.failureType)
+        assertEquals("LEGACY_LOOKUP_INCOMPLETE", old.reason)
+        assertEquals(1, dao.claimForDownload(1))
+        assertEquals(1, dao.resetStaleInProgress())
+        assertEquals("INTERRUPTED", dao.attempts(1).last().reason)
+        assertEquals(1, dao.claimForDownload(1))
+        assertEquals(1, dao.markCancelledIfActive(1, 12L))
+        dao.revertToPendingAfterInterruption(1, "late", DownloadFailureType.NETWORK)
+        assertEquals(DownloadStatus.SKIPPED, dao.getById(1)?.status)
+        assertEquals(listOf(1, 2, 3), dao.attempts(1).map { it.attemptNo })
+        dao.deleteCompleted()
+        assertEquals(0, dao.attempts(1).size)
+    }
+
+    @Test fun `review failures never enter unattended retries or the technical retry group`() = runTest {
+        listOf(DownloadFailureType.AMBIGUOUS, DownloadFailureType.NO_MATCH, DownloadFailureType.INSUFFICIENT_EVIDENCE)
+            .forEachIndexed { index, type ->
+                val id = index + 1L
+                seedTrack(id, "Choice $id", "Artist")
+                seedFailedQueueRow(id, id, type)
+                dao.markUserRequested(id)
+                assertEquals(0, dao.claimForDownload(id))
+            }
+        assertEquals(3, dao.getUnmatchedCount().first())
+        assertEquals(emptyList<DownloadQueueEntity>(), dao.pendingDiscoveryDownloads())
+        assertEquals(emptyList<Long>(), dao.atomicallyClaimAllForRetry())
     }
 
     // ---- Helpers --------------------------------------------------

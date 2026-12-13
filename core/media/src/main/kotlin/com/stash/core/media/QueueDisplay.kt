@@ -61,8 +61,13 @@ internal object QueueDisplay {
       val idx = indexOfCopy(logicalQueue, currentTrackId, copy)
         .takeIf { it >= 0 } ?: logicalQueue.indexOfFirst { it.id == currentTrackId }
       if (idx >= 0) {
-        val timelineById = timelineQueue.associateBy { it.id }
-        val overlaid = logicalQueue.map { timelineById[it.id] ?: it }
+        val byId = timelineQueue.groupBy { it.id }
+        val ordinals = mutableMapOf<Long, Int>()
+        val overlaid = logicalQueue.map { track ->
+          val ordinal = ordinals[track.id] ?: 0
+          ordinals[track.id] = ordinal + 1
+          byId[track.id]?.getOrNull(ordinal) ?: track
+        }
         return DisplayQueue(overlaid, idx, isLogical = true)
       }
     }

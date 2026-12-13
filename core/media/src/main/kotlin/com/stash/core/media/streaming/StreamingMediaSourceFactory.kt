@@ -69,7 +69,11 @@ class StreamingMediaSourceFactory @Inject constructor(
         exactYouTubeId: String? = null,
         spotifySearchTarget: RecordingTarget? = null,
     ): MediaSource.Factory {
+        // A signed URL must never become a persistent cache key. Scope bytes to this
+        // MediaSource, whose upstream validates the file across seek and renewal.
+        val periodKey = java.util.UUID.randomUUID().toString()
         val cachedFactory = CacheDataSource.Factory()
+            .setCacheKeyFactory { periodKey }
             .setCache(streamCache)
             .setUpstreamDataSourceFactory(createUncachedDataSourceFactory(trackId, exactYouTubeId, spotifySearchTarget))
             .setCacheWriteDataSinkFactory(

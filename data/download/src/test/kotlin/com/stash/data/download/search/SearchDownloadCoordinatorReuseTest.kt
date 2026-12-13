@@ -19,10 +19,8 @@ import com.stash.core.model.TrackItem
 import com.stash.data.download.DownloadExecutor
 import com.stash.data.download.DownloadResult
 import com.stash.data.download.files.FileOrganizer.CommittedTrack
-import com.stash.data.download.jiosaavn.JioSaavnResolver
 import com.stash.data.download.lossless.LosslessSourcePreferences
 import com.stash.data.download.lossless.LosslessSourceRegistry
-import com.stash.data.download.lossless.LosslessUrlDownloader
 import com.stash.data.download.lyrics.LyricsFetchTrigger
 import com.stash.data.download.shared.TrackFinalizer
 import io.mockk.coEvery
@@ -52,6 +50,7 @@ class SearchDownloadCoordinatorReuseTest {
     private val trackFinalizer: TrackFinalizer = mockk()
     private val trackDao: TrackDao = mockk(relaxed = true)
     private val context: Context = mockk(relaxed = true)
+    init { every { context.noBackupFilesDir } answers { context.cacheDir } }
     private val losslessPrefs: LosslessSourcePreferences = mockk(relaxed = true)
     private val localFileOps: LocalFileOps = mockk()
     private val qualityPrefs: QualityPreference = mockk { every { qualityTier } returns flowOf(QualityTier.MAX) }
@@ -73,9 +72,9 @@ class SearchDownloadCoordinatorReuseTest {
         blocklistGuard = mockk<BlocklistGuard>(relaxed = true),
         context = context,
         losslessPrefs = losslessPrefs,
-        jioSaavnResolver = mockk<JioSaavnResolver> { coEvery { resolve(any(), any()) } returns null },
-        losslessUrlDownloader = mockk<LosslessUrlDownloader>(),
-        audioDurationExtractor = mockk(),
+        audioDurationExtractor = mockk {
+            every { extract(any()) } returns AudioMetadata(200_000L, 128, "opus", 48_000, 16)
+        },
         downloadQueueDao = mockk<DownloadQueueDao>(relaxed = true),
         localFileOps = localFileOps,
         loudnessMeasurer = mockk<LoudnessMeasurer>(relaxed = true),
@@ -87,17 +86,18 @@ class SearchDownloadCoordinatorReuseTest {
     fun setUp() {
         every { context.cacheDir } returns tmpCacheDir
         every { localFileOps.acceptDownloadOrDelete(any()) } returns true
+        every { localFileOps.sizeBytes(any()) } returns 20_000L
         coEvery { losslessPrefs.enabledNow() } returns false
         val tempFile = File.createTempFile("search_reuse", ".opus").apply { deleteOnExit() }
         coEvery { downloadExecutor.download(any(), any(), any(), any(), any()) } returns DownloadResult.Success(tempFile)
-        coEvery { trackFinalizer.finalizeFile(any(), any(), any(), any()) } returns
+        coEvery { trackFinalizer.finalizeFile(any(), any(), any(), any(), any()) } returns
             TrackFinalizer.FinalizeResult.Success(
-                committed = CommittedTrack(filePath = "/library/Artist/Song.opus", sizeBytes = 4096L),
+                committed = CommittedTrack(filePath = "/library/Artist/Song.opus", sizeBytes = 20_000L),
                 meta = AudioMetadata(durationMs = 200_000L, bitrateKbps = 128, format = "opus", sampleRateHz = 48_000, bitsPerSample = 16),
             )
         coEvery { trackDao.findByYoutubeId(any()) } returns null
         coEvery { trackDao.insert(any()) } returns NEW_ROW
-        coEvery { trackDao.markAsDownloaded(any(), any(), any(), any(), any(), any()) } returns 1
+        coEvery { trackDao.markExactDownload(any(), any(), any(), any(), any(), any()) } returns 1
     }
 
     private fun item(title: String, videoId: String = VIDEO) = TrackItem(
@@ -130,16 +130,16 @@ class SearchDownloadCoordinatorReuseTest {
     }
 
     private fun recordedOn(id: Long) =
-        coVerify(exactly = 1) { trackDao.markAsDownloaded(id, any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { trackDao.markExactDownload(id, any(), any(), any(), any(), any()) }
 
     /** The library already has the song's audio: nothing is fetched, no row is made or changed. */
     private suspend fun alreadyInLibrary(item: TrackItem) {
         val statuses = newSubject().download(item).toList()
         assertEquals(listOf(SearchDownloadStatus.Resolving, SearchDownloadStatus.AlreadyInLibrary), statuses)
         coVerify(exactly = 0) { downloadExecutor.download(any(), any(), any(), any(), any()) }
-        coVerify(exactly = 0) { trackFinalizer.finalizeFile(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { trackFinalizer.finalizeFile(any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { trackDao.insert(any()) }
-        coVerify(exactly = 0) { trackDao.markAsDownloaded(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { trackDao.markExactDownload(any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { trackDao.updateYoutubeIdIfUnclaimed(any(), any()) }
     }
 
@@ -162,11 +162,12 @@ class SearchDownloadCoordinatorReuseTest {
     }
 
     @Test
-    fun `the same song under a credit or a remaster tag with a file is already in the library`() = runTest {
+    fun `a remaster with a different identity cannot satisfy the selected upload`() = runTest {
         // A Spotify sync's lossless download: a file, no video id, so nothing conflicts.
         rowsByWords(row(4L, "Song (feat. X) [2011 Remaster]", spotifyUri = "spotify:track:abc", file = "/library/Artist/Song.flac"))
 
-        alreadyInLibrary(item("Song [Official Video]"))
+        download(item("Song [Official Video]"))
+        recordedOn(NEW_ROW)
     }
 
     @Test
@@ -180,39 +181,23 @@ class SearchDownloadCoordinatorReuseTest {
             trackDao.insert(match { it.title == "Song (Live)" && it.youtubeId == VIDEO && it.canonicalTitle == "song" })
         }
         recordedOn(NEW_ROW)
-        coVerify(exactly = 0) { trackDao.markAsDownloaded(3L, any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { trackDao.markExactDownload(3L, any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { trackDao.updateYoutubeIdIfUnclaimed(3L, any()) }
     }
 
     @Test
-    fun `a synced stub of the same song is filled and takes the video id`() = runTest {
-        // The Spotify sync's row: different words in brackets (a credit), no video id, no file yet.
+    fun `a Spotify stub cannot acquire a YouTube ID by artist and title`() = runTest {
         rowsByWords(row(3L, "Song (feat. X)", spotifyUri = "spotify:track:abc"))
-
         download(item("Song"))
-
-        coVerify(exactly = 0) { trackDao.insert(any()) }
-        coVerify(exactly = 1) { trackDao.updateYoutubeIdIfUnclaimed(3L, VIDEO) }
-        recordedOn(3L)
+        recordedOn(NEW_ROW)
+        coVerify(exactly = 0) { trackDao.updateYoutubeIdIfUnclaimed(any(), any()) }
     }
 
     @Test
-    fun `a synced stub under Spotify's credit or a remaster tag is filled by the bare title`() = runTest {
-        rowsByWords(row(3L, "Song (with X)", spotifyUri = "spotify:track:abc"))
-
-        download(item("Song [Official Audio]"))
-
-        coVerify(exactly = 0) { trackDao.insert(any()) }
-        recordedOn(3L)
-    }
-
-    @Test
-    fun `another upload of a song you already have is already in the library`() = runTest {
-        // A different video id, the same song and length: with lossless on, the audio comes by
-        // title and artist, so downloading it again only made a second copy of one recording.
-        rowsByWords(row(6L, "Song", youtubeId = "otherVideo1", file = "/library/Artist/Song.flac", durationMs = 201_000))
-
-        alreadyInLibrary(item("Song"))
+    fun `an alternate upload with matching duration is a separate download`() = runTest {
+        rowsByWords(row(6L, "Song", youtubeId = "otherVideo1", file = "/old.flac", durationMs = 200_000))
+        download(item("Song"))
+        recordedOn(NEW_ROW)
     }
 
     @Test
@@ -223,7 +208,7 @@ class SearchDownloadCoordinatorReuseTest {
         download(item("Song"))
 
         recordedOn(NEW_ROW)
-        coVerify(exactly = 0) { trackDao.markAsDownloaded(6L, any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { trackDao.markExactDownload(6L, any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -235,11 +220,11 @@ class SearchDownloadCoordinatorReuseTest {
         download(item("Song"))
 
         recordedOn(NEW_ROW)
-        coVerify(exactly = 0) { trackDao.markAsDownloaded(4L, any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { trackDao.markExactDownload(4L, any(), any(), any(), any(), any()) }
     }
 
     @Test
-    fun `the first row the rule allows is taken, not the first by words`() = runTest {
+    fun `a list of same named rows cannot steal the selected video`() = runTest {
         rowsByWords(
             row(2L, "Song (Live)"),
             row(3L, "Song", youtubeId = "otherVideo1"),
@@ -248,8 +233,7 @@ class SearchDownloadCoordinatorReuseTest {
 
         download(item("Song"))
 
-        coVerify(exactly = 0) { trackDao.insert(any()) }
-        recordedOn(8L)
+        recordedOn(NEW_ROW)
     }
 
     private companion object {

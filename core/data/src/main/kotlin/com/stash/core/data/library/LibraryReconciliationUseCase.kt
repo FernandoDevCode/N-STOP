@@ -20,7 +20,7 @@ data class ReconciliationResult(
  * The library-housekeeping pass previously inlined at the top of
  * [com.stash.core.data.sync.workers.TrackDownloadWorker.doWork]: sweeping
  * orphaned queue rows and leftover downloads nobody asked for, resetting
- * exhausted/stale retries, verifying that every "downloaded" track's file still
+ * stale claims, verifying that every "downloaded" track's file still
  * exists on disk, and, for a sync, re-queuing undownloaded tracks with no active
  * queue entry.
  *
@@ -87,11 +87,10 @@ class LibraryReconciliationUseCase @Inject constructor(
         // Leftovers too (#532): Verify reports them as stale entries cleaned up, and
         // a sync clears one before its requeue below, so the song it was hiding
         // gets this sync's row in the same pass.
-        val sweptOrphans = downloadQueueDao.deleteOrphanedQueueEntries() +
-            downloadQueueDao.cancelLeftoverDiscoveryDownloads()
+        val orphanedSync = downloadQueueDao.deleteOrphanedQueueEntries()
         onProgress(1, TOTAL_STEPS)
 
-        downloadQueueDao.resetExhaustedRetries()
+        val sweptOrphans = orphanedSync + downloadQueueDao.cancelLeftoverDiscoveryDownloads()
         onProgress(2, TOTAL_STEPS)
 
         // The sync's own leftovers only: a download run outside the sync may be mid-song.

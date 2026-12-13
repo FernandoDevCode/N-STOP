@@ -17,20 +17,13 @@ import org.junit.Test
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 
-/**
- * YouTube blocks clients one policy change at a time (2026-09-06, anonymous,
- * on the Pixel 6: every ANDROID_VR build answered "Sign in to confirm you're
- * not a bot", the Music clients "Please sign in", while VISIONOS served
- * direct URLs). So the audio order carries more than two clients, and the
- * one that last served goes first, so a working day costs one request, not
- * a hunt through the blocked ones.
- */
+/** A format miss permits another candidate. An access decision is final. */
 class InnerTubeClientVariantOrderTest {
 
     private lateinit var server: MockWebServer
     private lateinit var client: InnerTubeClient
 
-    private val blocked = """{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you're not a bot"}}"""
+    private val noFormats = """{"playabilityStatus":{"status":"OK"}}"""
     private val served = """{"playabilityStatus":{"status":"OK"},"streamingData":{"adaptiveFormats":[""" +
         """{"mimeType":"audio/webm; codecs=\"opus\"","bitrate":140000,"url":"https://rr1.googlevideo.com/videoplayback?id=1"}]}}"""
 
@@ -47,6 +40,28 @@ class InnerTubeClientVariantOrderTest {
 
     @After fun tearDown() { server.shutdown() }
 
+    @Test
+    fun explicitDenialStopsBeforeFormatSelectionAndNeverSwitchesClient() = runBlocking {
+        for (status in listOf("LOGIN_REQUIRED", "AGE_CHECK_REQUIRED", "CONTENT_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED")) {
+            val before = server.requestCount
+            val body = """{"playabilityStatus":{"status":"$status"}}"""
+            server.enqueue(MockResponse().setBody(body))
+            val error = runCatching {
+                client.playerForAudio("vid1") { _, _ -> error("access denial reached the URL judge") }
+            }.exceptionOrNull()
+            assertThat(error).isInstanceOf(InnerTubeClient.AudioAccessDenied::class.java)
+            assertThat((error as InnerTubeClient.AudioAccessDenied).loginRequired).isEqualTo(status == "LOGIN_REQUIRED")
+            assertThat(server.requestCount).isEqualTo(before + 1)
+        }
+    }
+
+    @Test
+    fun responseTextCannotTurnAnAllowedFormatIntoALoginFailure() = runBlocking {
+        server.enqueue(MockResponse().setBody(served.replace("\"OK\"", "\"OK\",\"reason\":\"LOGIN_REQUIRED\"")))
+        assertThat(client.playerForAudio("vid1", firstDirectUrl)).isNotNull()
+        assertThat(server.requestCount).isEqualTo(1)
+    }
+
     /** The judge a real play uses: the first direct audio URL, as-is. */
     private val firstDirectUrl: suspend (JsonObject, String?) -> String? = { response, _ ->
         response["streamingData"]?.jsonObject?.get("adaptiveFormats")?.jsonArray
@@ -61,9 +76,9 @@ class InnerTubeClientVariantOrderTest {
 
     @Test
     fun `the client that last served goes first next time`() = runBlocking {
-        // First play: the two mobile clients are blocked, VISIONOS serves.
-        server.enqueue(MockResponse().setResponseCode(200).setBody(blocked))
-        server.enqueue(MockResponse().setResponseCode(200).setBody(blocked))
+        // The first two responses have no formats. The third has a usable format.
+        server.enqueue(MockResponse().setResponseCode(200).setBody(noFormats))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(noFormats))
         server.enqueue(MockResponse().setResponseCode(200).setBody(served))
         val first = client.playerForAudio("vid1", firstDirectUrl)
         assertThat(first?.variant).isEqualTo(InnerTubeVariant.VISIONOS)
@@ -86,7 +101,7 @@ class InnerTubeClientVariantOrderTest {
      */
     @Test
     fun `a refused direct url moves the walk on to the next client`() = runBlocking {
-        server.enqueue(MockResponse().setResponseCode(200).setBody(blocked))   // ANDROID_VR
+        server.enqueue(MockResponse().setResponseCode(200).setBody(noFormats))   // ANDROID_VR
         server.enqueue(MockResponse().setResponseCode(200).setBody(served))    // IOS: direct URL, but gated
         server.enqueue(MockResponse().setResponseCode(200).setBody(served))    // VISIONOS
         val offered = mutableListOf<String>()

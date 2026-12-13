@@ -88,7 +88,7 @@ class DiscoveryDownloadWorkerAskedForTest {
                 downloadQueueDao = db.downloadQueueDao(),
                 trackDao = db.trackDao(),
                 trackDownloader = trackDownloader,
-                audioDurationExtractor = mockk(relaxed = true),
+                publication = mockk(relaxed = true),
                 blocklistGuard = mockk { coEvery { isBlocked(any(), any(), any(), any()) } returns false },
                 syncNotificationManager = mockk(relaxed = true),
                 downloadJobs = DownloadJobRegistry(),

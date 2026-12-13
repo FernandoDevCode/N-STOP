@@ -1,0 +1,892 @@
+{
+  "base": "7097ba132c82880d570a6eb96a0b58313fd00716",
+  "apkDebugSha256": "6b5f001c1585a17e4c87ec0d868de20e494d0cfb82d22d42678a463e32234a81",
+  "filesSha256": {
+    "feature/search/src/main/kotlin/com/stash/feature/search/engine/UniversalSearchProviders.kt": "9407901b65a0a92d8bf3b660392d2e02a71e858e005b8a6e8ddcf986e82c1f57",
+    "feature/search/src/main/kotlin/com/stash/feature/search/engine/UniversalSearchSession.kt": "5ecff199e8dde8e869b489b86c35c2725de465a2f36fc6925fe38b02f5391cd2",
+    "feature/search/src/main/kotlin/com/stash/feature/search/SearchScreen.kt": "1ce4ed5504618785272f99ef5d6ea8b35a4cbf628005f87da781cf647729481e",
+    "feature/search/src/test/kotlin/com/stash/feature/search/UniversalSearchContentTest.kt": "c26fd917f3ab12f8ea14b3c2acb3e956de555db67559f1646e6a2a616a785e9a",
+    "feature/search/src/test/kotlin/com/stash/feature/search/SearchViewModelTest.kt": "4aa04b2f58583f036ad719c1a7a155289fc293f8b84e8ce18ffd20d0d8637711",
+    "feature/search/src/test/kotlin/com/stash/feature/search/engine/SpotifyHighlightTest.kt": "848f22610c9bda5799bd67d7dc7e305be2c0e95a7f9771d8c18c8202df26fefc",
+    "data/ytmusic/src/main/kotlin/com/stash/data/ytmusic/InnerTubeClient.kt": "ba6432ab82f1d395b330b1c21d415620059f2479bb68ac8115111d22ecd059c4",
+    "data/ytmusic/src/test/kotlin/com/stash/data/ytmusic/InnerTubeClientVariantOrderTest.kt": "cbe6b8b957b6f23d9eea422a10e6266a341bece60b5003779a47a42c20c21281",
+    "data/download/src/main/kotlin/com/stash/data/download/preview/PreviewUrlExtractor.kt": "118670608844d9fb682ac82e3dc867b3fe50380410ce259d4f2d39601b824703",
+    "data/download/src/test/kotlin/com/stash/data/download/preview/PreviewUrlExtractorTest.kt": "36c7df96184f764d7456881d1ae171a9ecf360d8a7c904ec807e1e2a4822041e",
+    "SONORA_REVISAO_MOTOR_MUSICAL.md": "8f32b80ea8ba396163afdd411aca8909830233e89f13bdc9fd8a9b289ed378c1",
+    "docs/sonora/SEARCH_REWORK_PLAN.md": "42d3273d98ef3bb0c06439abdf19d55b290f86ad74397c9d5b59090e9dc68581",
+    "docs/sonora/UI_RULES.md": "8bd920916f694e101f2010a25af7ec068f21fdecf0ea7e96359a50493b791d2d",
+    "feature/search/src/main/res/values/strings.xml": "0e0623cab10efeb5fc9f96bc810b9c98592bb03395d0a929826f14f1cc5bdb31",
+    "feature/search/src/main/res/values-pt-rBR/strings.xml": "45f62b6a96d0c11636d5ba9c078ec83e5d5b871efef58174158737e3804f480f"
+  },
+  "testTasks": ":data:ytmusic:testDebugUnitTest --tests '*InnerTubeClientVariantOrderTest' --tests '*InnerTubeClientVisitorTest' --tests '*YTMusicCatalogSearchTest' --tests '*YouTubeWebSearchClientTest' :data:download:testDebugUnitTest --tests '*PreviewUrlExtractorTest' :feature:search:testDebugUnitTest --tests '*UniversalSearch*Test' --tests '*SearchViewModelTest' --tests '*SpotifyHighlightTest' --tests '*SearchErrorCopyTest' --tests '*MusicSearchRankingTest' :core:media:testDebugUnitTest --tests '*PlayerRepositorySearchPlayIdentityTest' --tests '*YouTubeStreamResolverTest' --tests '*RefreshingDataSourceFactoryTest' --tests '*StreamSourceRegistryTest' --tests '*LazyResolvingDataSourceTest' :app:assembleDebug",
+  "tests": {
+    "feature/search": {
+      "com.stash.feature.search.engine.MusicSearchRankingTest": {
+        "tests": 9,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.engine.SpotifyHighlightTest": {
+        "tests": 7,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.engine.UniversalSearchEngineTest": {
+        "tests": 10,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.engine.UniversalSearchPersistenceTest": {
+        "tests": 3,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.engine.UniversalSearchSessionEngineTest": {
+        "tests": 10,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.SearchErrorCopyTest": {
+        "tests": 8,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.SearchViewModelTest": {
+        "tests": 7,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.UniversalSearchContentTest": {
+        "tests": 14,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      }
+    },
+    "core/media": {
+      "com.stash.core.media.PlayerRepositorySearchPlayIdentityTest": {
+        "tests": 16,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.core.media.streaming.LazyResolvingDataSourceTest": {
+        "tests": 14,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.core.media.streaming.RefreshingDataSourceFactoryTest": {
+        "tests": 19,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.core.media.streaming.StreamSourceRegistryTest": {
+        "tests": 12,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.core.media.streaming.YouTubeStreamResolverTest": {
+        "tests": 12,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      }
+    },
+    "data/ytmusic": {
+      "com.stash.data.ytmusic.InnerTubeClientVariantOrderTest": {
+        "tests": 5,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.data.ytmusic.InnerTubeClientVisitorTest": {
+        "tests": 5,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.data.ytmusic.YouTubeWebSearchClientTest": {
+        "tests": 14,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.data.ytmusic.YTMusicCatalogSearchTest": {
+        "tests": 5,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      }
+    },
+    "data/download": {
+      "com.stash.data.download.preview.PreviewUrlExtractorTest": {
+        "tests": 21,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      }
+    }
+  },
+  "search": [
+    {
+      "query": "creep",
+      "chip": "Tudo",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube",
+        "Melhor correspondência",
+        "Músicas",
+        "Álbuns",
+        "Artistas"
+      ],
+      "top": [
+        "creep",
+        "radiohead"
+      ],
+      "visible": [
+        "creep",
+        "radiohead",
+        "live"
+      ],
+      "events": [
+        [
+          "YTM",
+          "NETWORK",
+          190
+        ],
+        [
+          "YTM",
+          "NETWORK",
+          6
+        ],
+        [
+          "YTM",
+          "PARSE",
+          1507
+        ],
+        [
+          "YTM",
+          "RANK",
+          1518
+        ],
+        [
+          "YTM",
+          "SUCCEEDED",
+          1518
+        ]
+      ]
+    },
+    {
+      "query": "creep",
+      "chip": "Músicas",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube"
+      ],
+      "top": [
+        "creep",
+        "radiohead"
+      ],
+      "visible": [
+        "creep",
+        "radiohead",
+        "live",
+        "acoustic"
+      ],
+      "events": []
+    },
+    {
+      "query": "psychosocial",
+      "chip": "Tudo",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube",
+        "Melhor correspondência",
+        "Músicas",
+        "Artistas",
+        "Álbuns"
+      ],
+      "top": [
+        "psychosocial",
+        "slipknot"
+      ],
+      "visible": [
+        "psychosocial",
+        "slipknot"
+      ],
+      "events": [
+        [
+          "YTM",
+          "NETWORK",
+          119
+        ],
+        [
+          "YTM",
+          "NETWORK",
+          0
+        ],
+        [
+          "YTM",
+          "PARSE",
+          716
+        ],
+        [
+          "YTM",
+          "RANK",
+          720
+        ],
+        [
+          "YTM",
+          "SUCCEEDED",
+          721
+        ]
+      ]
+    },
+    {
+      "query": "psychosocial",
+      "chip": "Músicas",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube"
+      ],
+      "top": [
+        "psychosocial",
+        "slipknot"
+      ],
+      "visible": [
+        "psychosocial",
+        "slipknot"
+      ],
+      "events": []
+    },
+    {
+      "query": "plastic love",
+      "chip": "Tudo",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube",
+        "Melhor correspondência",
+        "Músicas",
+        "Artistas",
+        "Álbuns"
+      ],
+      "top": [
+        "plastic love"
+      ],
+      "visible": [
+        "plastic love",
+        "mariya"
+      ],
+      "events": [
+        [
+          "YTM",
+          "NETWORK",
+          117
+        ],
+        [
+          "YTM",
+          "NETWORK",
+          0
+        ],
+        [
+          "YTM",
+          "PARSE",
+          933
+        ],
+        [
+          "YTM",
+          "RANK",
+          939
+        ],
+        [
+          "YTM",
+          "SUCCEEDED",
+          939
+        ],
+        [
+          "YTM",
+          "VISIBLE",
+          1458
+        ]
+      ]
+    },
+    {
+      "query": "plastic love",
+      "chip": "Músicas",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube"
+      ],
+      "top": [
+        "plastic love"
+      ],
+      "visible": [
+        "plastic love"
+      ],
+      "events": []
+    },
+    {
+      "query": "duality live",
+      "chip": "Tudo",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube",
+        "Melhor correspondência",
+        "Músicas",
+        "Artistas",
+        "Álbuns"
+      ],
+      "top": [
+        "slipknot",
+        "duality",
+        "live"
+      ],
+      "visible": [
+        "slipknot",
+        "duality",
+        "live"
+      ],
+      "events": [
+        [
+          "YTM",
+          "NETWORK",
+          166
+        ],
+        [
+          "YTM",
+          "NETWORK",
+          0
+        ],
+        [
+          "YTM",
+          "PARSE",
+          820
+        ],
+        [
+          "YTM",
+          "RANK",
+          882
+        ],
+        [
+          "YTM",
+          "SUCCEEDED",
+          882
+        ]
+      ]
+    },
+    {
+      "query": "duality live",
+      "chip": "Músicas",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube"
+      ],
+      "top": [
+        "duality",
+        "live"
+      ],
+      "visible": [
+        "slipknot",
+        "duality",
+        "live"
+      ],
+      "events": []
+    },
+    {
+      "query": "creep acoustic",
+      "chip": "Tudo",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube",
+        "Melhor correspondência",
+        "Músicas",
+        "Álbuns",
+        "Artistas"
+      ],
+      "top": [
+        "creep",
+        "radiohead",
+        "acoustic"
+      ],
+      "visible": [
+        "creep",
+        "radiohead",
+        "acoustic",
+        "cover"
+      ],
+      "events": [
+        [
+          "YTM",
+          "NETWORK",
+          109
+        ],
+        [
+          "YTM",
+          "NETWORK",
+          0
+        ],
+        [
+          "YTM",
+          "PARSE",
+          908
+        ],
+        [
+          "YTM",
+          "RANK",
+          912
+        ],
+        [
+          "YTM",
+          "SUCCEEDED",
+          913
+        ]
+      ]
+    },
+    {
+      "query": "creep acoustic",
+      "chip": "Músicas",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube"
+      ],
+      "top": [
+        "creep",
+        "radiohead",
+        "acoustic"
+      ],
+      "visible": [
+        "creep",
+        "radiohead",
+        "acoustic",
+        "cover"
+      ],
+      "events": []
+    },
+    {
+      "query": "plastic love remix",
+      "chip": "Tudo",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube",
+        "Melhor correspondência",
+        "Músicas",
+        "Artistas",
+        "Álbuns"
+      ],
+      "top": [
+        "plastic love",
+        "remix"
+      ],
+      "visible": [
+        "plastic love",
+        "mariya",
+        "remix",
+        "cover"
+      ],
+      "events": [
+        [
+          "YTM",
+          "NETWORK",
+          119
+        ],
+        [
+          "YTM",
+          "NETWORK",
+          0
+        ],
+        [
+          "YTM",
+          "PARSE",
+          1040
+        ],
+        [
+          "YTM",
+          "RANK",
+          1044
+        ],
+        [
+          "YTM",
+          "SUCCEEDED",
+          1044
+        ]
+      ]
+    },
+    {
+      "query": "plastic love remix",
+      "chip": "Músicas",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube"
+      ],
+      "top": [
+        "plastic love",
+        "cover"
+      ],
+      "visible": [
+        "plastic love",
+        "remix",
+        "cover"
+      ],
+      "events": []
+    },
+    {
+      "query": "bound 2 slowed",
+      "chip": "Tudo",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube",
+        "Músicas",
+        "Artistas"
+      ],
+      "top": [
+        "confirmam",
+        "versão"
+      ],
+      "visible": [
+        "confirmam",
+        "versão"
+      ],
+      "events": [
+        [
+          "YTM",
+          "NETWORK",
+          187
+        ],
+        [
+          "YTM",
+          "NETWORK",
+          0
+        ],
+        [
+          "YTM",
+          "PARSE",
+          956
+        ],
+        [
+          "YTM",
+          "RANK",
+          984
+        ],
+        [
+          "YTM",
+          "SUCCEEDED",
+          984
+        ]
+      ]
+    },
+    {
+      "query": "bound 2 slowed",
+      "chip": "Músicas",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube"
+      ],
+      "top": [],
+      "visible": [
+        "bound 2"
+      ],
+      "events": []
+    },
+    {
+      "query": "creep",
+      "chip": "Tudo",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube",
+        "Melhor correspondência",
+        "Músicas",
+        "Álbuns",
+        "Artistas"
+      ],
+      "top": [
+        "creep",
+        "radiohead"
+      ],
+      "visible": [
+        "creep",
+        "radiohead",
+        "live"
+      ],
+      "events": [
+        [
+          "YTM",
+          "NETWORK",
+          85
+        ],
+        [
+          "YTM",
+          "NETWORK",
+          0
+        ],
+        [
+          "YTM",
+          "PARSE",
+          720
+        ],
+        [
+          "YTM",
+          "RANK",
+          724
+        ],
+        [
+          "YTM",
+          "SUCCEEDED",
+          725
+        ],
+        [
+          "YTM",
+          "VISIBLE",
+          1043
+        ]
+      ]
+    },
+    {
+      "query": "creep",
+      "chip": "Artistas",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube"
+      ],
+      "top": [],
+      "visible": [
+        "creep"
+      ],
+      "events": []
+    },
+    {
+      "query": "creep",
+      "chip": "Álbuns",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube"
+      ],
+      "top": [
+        "creep",
+        "radiohead"
+      ],
+      "visible": [
+        "creep",
+        "radiohead"
+      ],
+      "events": []
+    },
+    {
+      "query": "creep",
+      "chip": "Tudo",
+      "labels": [
+        "Tudo",
+        "Músicas",
+        "Artistas",
+        "Álbuns",
+        "YouTube",
+        "Melhor correspondência",
+        "Músicas",
+        "Álbuns",
+        "Artistas"
+      ],
+      "top": [
+        "creep",
+        "radiohead"
+      ],
+      "visible": [
+        "creep",
+        "radiohead",
+        "live"
+      ],
+      "events": []
+    }
+  ],
+  "access": {
+    "splitBeforeSong": {
+      "events": [
+        [
+          "PLAYER",
+          "INPUT",
+          0
+        ],
+        [
+          "PLAYER",
+          "LOCAL",
+          0
+        ],
+        [
+          "PLAYER",
+          "BINDING",
+          0
+        ],
+        [
+          "PLAYER",
+          "ACCESS",
+          114
+        ],
+        [
+          "PLAYER",
+          "FAILED",
+          1047
+        ]
+      ],
+      "tags": [
+        "extract-start",
+        "executeRequest variant=ANDROID_VR",
+        "innertube-end dt=805ms outcome=throw:StreamAccessException",
+        "extract-fail dt=807ms err=StreamAccessException"
+      ],
+      "feedback": [
+        "auth"
+      ],
+      "freeMB": 4795
+    },
+    "splitAfterSong": {
+      "events": [
+        [
+          "PLAYER",
+          "INPUT",
+          0
+        ],
+        [
+          "PLAYER",
+          "LOCAL",
+          1
+        ],
+        [
+          "PLAYER",
+          "BINDING",
+          1
+        ],
+        [
+          "PLAYER",
+          "ACCESS",
+          83
+        ],
+        [
+          "PLAYER",
+          "FAILED",
+          730
+        ]
+      ],
+      "tags": [
+        "extract-start",
+        "executeRequest variant=ANDROID_VR",
+        "audioResponse client=ANDROID_VR http=200 status=LOGIN_REQUIRED session=NONE challenge=VERIFICATION",
+        "innertube-end dt=386ms outcome=throw:StreamAccessException",
+        "extract-fail dt=416ms err=StreamAccessException"
+      ],
+      "feedback": [
+        "auth"
+      ],
+      "freeMB": 4243
+    },
+    "splitAfterWeb": {
+      "events": [
+        [
+          "PLAYER",
+          "INPUT",
+          0
+        ],
+        [
+          "PLAYER",
+          "LOCAL",
+          0
+        ],
+        [
+          "PLAYER",
+          "BINDING",
+          0
+        ],
+        [
+          "PLAYER",
+          "ACCESS",
+          44
+        ],
+        [
+          "PLAYER",
+          "FAILED",
+          409
+        ]
+      ],
+      "tags": [
+        "extract-start",
+        "executeRequest variant=ANDROID_VR",
+        "audioResponse client=ANDROID_VR http=200 status=LOGIN_REQUIRED session=NONE challenge=VERIFICATION",
+        "innertube-end dt=245ms outcome=throw:StreamAccessException",
+        "extract-fail dt=264ms err=StreamAccessException"
+      ],
+      "feedback": [
+        "auth"
+      ],
+      "freeMB": 4208
+    }
+  },
+  "room57": {
+    "quickCheck": true,
+    "sameDigests": {
+      "playlists": true,
+      "playlist_tracks": true,
+      "download_queue": true,
+      "spotify": true,
+      "original": true
+    },
+    "sameCounts": true
+  }
+}

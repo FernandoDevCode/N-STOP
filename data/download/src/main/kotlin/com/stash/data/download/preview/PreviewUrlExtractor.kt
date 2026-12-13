@@ -43,8 +43,17 @@ import javax.inject.Singleton
  * rather than blocking on the serialized yt-dlp slow lane; the track is
  * recovered later by the 1-ahead prefetch which uses `allowYtDlp = true`.
  */
-class NoFastStreamException(videoId: String) :
-    Exception("no fast (InnerTube) stream for $videoId")
+class NoFastStreamException(@Suppress("UNUSED_PARAMETER") videoId: String) :
+    Exception("No direct audio stream")
+
+enum class StreamAccessReason { AUTHENTICATION, RESTRICTED, UNCHANGED, UNAVAILABLE }
+
+class StreamAccessException(val reason: StreamAccessReason) : Exception(reason.name)
+
+internal fun rejectRepeatedAccess(url: String, rejectedUrl: String): String {
+    if (url == rejectedUrl) throw StreamAccessException(StreamAccessReason.UNCHANGED)
+    return url
+}
 
 /**
  * Extracts a direct audio stream URL from YouTube for preview playback.
@@ -91,21 +100,10 @@ class PreviewUrlExtractor @Inject constructor(
         suspend fun ytDlpExtract(id: String): String
     }
 
-    /**
-     * Shared scope for in-flight extracts. Caller cancellation only stops
-     * the *caller's* await(); the underlying extract keeps running so any
-     * other awaiter (or a future tap) still gets the URL. The scope lives
-     * for the singleton's lifetime; entries clean up via invokeOnCompletion.
-     */
     private val extractorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /**
-     * Single-flight cache. Key = videoId; value = the in-flight Deferred.
-     * On completion (success OR failure) the entry self-removes via
-     * invokeOnCompletion so the next call for the same videoId starts a
-     * fresh extract.
-     */
-    private val inFlightExtracts = ConcurrentHashMap<String, Deferred<String>>()
+    private class Extraction(val task: Deferred<String>, var waiters: Int = 0)
+    private val inFlightExtracts = mutableMapOf<String, Extraction>()
 
     /**
      * Last observed audio codec per videoId ("opus", "aac", …), written by
@@ -134,7 +132,6 @@ class PreviewUrlExtractor @Inject constructor(
     }
 
     companion object {
-        private const val TAG = "PreviewUrlExtractor"
         private const val YTDLP_TIMEOUT_MS = 60_000L
         private const val INNERTUBE_TIMEOUT_MS = 10_000L
         private const val FORMAT_SELECTOR = "251/250/bestaudio"
@@ -287,10 +284,6 @@ class PreviewUrlExtractor @Inject constructor(
             fun pick(l: List<JsonObject>) = if (lowestQuality) l.minByOrNull(::bitrate) else l.maxByOrNull(::bitrate)
             val opusBest = pick(audio.filter(::isOpus))
             val best = opusBest ?: pick(audio)
-            if (best != null) {
-                val mime = best["mimeType"]?.jsonPrimitive?.content
-                Log.d(TAG, "InnerTube selected mime=$mime bitrate=${bitrate(best)} opusPreferred=${opusBest != null}")
-            }
             return best
         }
 
@@ -348,15 +341,7 @@ class PreviewUrlExtractor @Inject constructor(
          * acquires/releases its own semaphore, so a flood of InnerTube
          * requests can never block yt-dlp (or vice versa).
          *
-         * Wrapped in [coroutineScope] so a cancel on either side also tears
-         * down the sibling job — important so `yt.cancel()` actually stops
-         * work and frees the yt-dlp permit.
-         *
-         * Any non-cancellation failure in InnerTube is rescued *inside* the
-         * async (via [runCatching]) and surfaced as a null result. This
-         * keeps the exception from escaping the async and poisoning the
-         * enclosing [coroutineScope] (which would cancel yt-dlp and rethrow),
-         * so the race transparently falls back to yt-dlp on any throw.
+         * A technical miss may fall back. Access denials and cancellations are terminal.
          */
         private suspend fun race(
             videoId: String,
@@ -375,10 +360,12 @@ class PreviewUrlExtractor @Inject constructor(
             // child, and the user heard the track 14 s after the tap.
             val inner = scope.async {
                 itSem.withPermit {
-                    // Treat any non-cancellation failure as null so the race falls back
-                    // to yt-dlp. CancellationException MUST propagate.
+                    // A refusal must never be downgraded to a format miss.
                     runCatching { innerTubeExtract(videoId) }
-                        .getOrElse { t -> if (t is CancellationException) throw t; null }
+                        .getOrElse { t ->
+                            if (t is CancellationException || t is StreamAccessException) throw t
+                            null
+                        }
                 }
             }
             // yt-dlp joins late: after the grace period without an InnerTube answer, or
@@ -387,22 +374,20 @@ class PreviewUrlExtractor @Inject constructor(
             val yt = scope.async(start = CoroutineStart.LAZY) {
                 ytSem.withPermit { ytDlpExtract(videoId) }
             }
-            val quick = withTimeoutOrNull(ytDlpGraceMs) { inner.await() }
-            if (quick != null) {
-                yt.cancel() // never started: complete it so the scope does not carry a lazy job forever
-                return quick
-            }
-            yt.start()
-            if (inner.isCompleted) return yt.await() // InnerTube failed fast: yt-dlp decides
-            // InnerTube still running past the grace period: first useful answer wins.
-            val fromInner = select<String?> {
-                inner.onAwait { it }
-                yt.onAwait { it }
-            }
-            return when {
-                inner.isCompleted && fromInner != null -> fromInner.also { yt.cancel(CancellationException("InnerTube won the race")) }
-                inner.isCompleted -> yt.await()   // InnerTube missed after all
-                else -> fromInner ?: yt.await()   // yt-dlp answered first
+            try {
+                val quick = withTimeoutOrNull(ytDlpGraceMs) { inner.await() }
+                if (quick != null) return quick
+                if (inner.isCompleted) return inner.await() ?: yt.await()
+                yt.start()
+                return select<String?> {
+                    inner.onAwait { it }
+                    yt.onAwait { it }
+                } ?: yt.await()
+            } finally {
+                // The race lanes run independently so returning a winner never waits
+                // for a slow subprocess to die. A cancelled race also stops both lanes.
+                inner.cancel()
+                yt.cancel()
             }
         }
     }
@@ -458,45 +443,35 @@ class PreviewUrlExtractor @Inject constructor(
         }
     }
 
-    /**
-     * Single-flight wrapper. If an extract for [videoId] is already in flight,
-     * the new caller awaits its result; otherwise a fresh Deferred is started
-     * on [extractorScope] and other callers join it.
-     *
-     * The Deferred lives on a scope independent of any caller's lifetime —
-     * caller cancellation only stops the caller's own await(); the underlying
-     * extract continues to completion so any other awaiter still gets a URL.
-     *
-     * **Completion ordering.** `invokeOnCompletion` fires synchronously when
-     * the Deferred completes, *before* any suspended awaiter is resumed. So
-     * by the time `await()` returns to any caller, the map entry is already
-     * gone. A racing caller arriving in that microscopic window starts a
-     * brand-new extract — which is benign because the just-completed URL
-     * is in `PreviewUrlCache` (populated by the prefetcher and other
-     * post-success caching paths), so the redundant extract returns fast
-     * from cache lookup rather than re-running yt-dlp.
-     *
-     * **Two-arg `remove(key, value)`** is used so a stale cleanup callback
-     * cannot accidentally remove a *successor's* Deferred if a new caller
-     * for the same videoId raced in just after the prior one completed.
-     */
-    private suspend fun coalesce(
-        key: String,
-        doRace: suspend () -> String,
-    ): String {
-        // Fast path — share an in-flight extract if one exists.
-        inFlightExtracts[key]?.let { return it.await() }
-
-        // Create a LAZY Deferred so a putIfAbsent loser's Deferred never starts.
-        val freshlyCreated = extractorScope.async(start = CoroutineStart.LAZY) {
-            doRace()
+    /** Join only a live extraction. The last departing consumer cancels the underlying work. */
+    private suspend fun coalesce(key: String, doRace: suspend () -> String): String {
+        val flight = synchronized(inFlightExtracts) {
+            val existing = inFlightExtracts[key]?.takeUnless { it.task.isCompleted }
+            val current = existing ?: Extraction(
+                extractorScope.async(start = CoroutineStart.LAZY) { doRace() },
+            ).also { inFlightExtracts[key] = it }
+            current.waiters++
+            current
         }
-        val deferred = inFlightExtracts.putIfAbsent(key, freshlyCreated)
-            ?: freshlyCreated.also { d ->
-                d.invokeOnCompletion { inFlightExtracts.remove(key, d) }
-                d.start()
+        return try {
+            flight.task.await()
+        } finally {
+            val last = synchronized(inFlightExtracts) {
+                flight.waiters--
+                if (flight.waiters == 0 && inFlightExtracts[key] === flight) inFlightExtracts.remove(key)
+                flight.waiters == 0
             }
-        return deferred.await()
+            if (last) flight.task.cancel()
+        }
+    }
+
+    /** Coalesce refreshes separately from ordinary lookups. A rejected URL never becomes a cache key. */
+    suspend fun renewStreamUrl(videoId: String, rejectedUrl: String, lowestQuality: Boolean = false): String {
+        require(YouTubeVideoId.isValid(videoId)) { "Invalid video ID" }
+        val fresh = coalesce(coalesceKey(videoId, allowYtDlp = true, lowestQuality = lowestQuality) + "#renew") {
+            doExtract(videoId, allowYtDlp = true, lowestQuality = lowestQuality)
+        }
+        return rejectRepeatedAccess(fresh, rejectedUrl)
     }
 
     /**
@@ -509,51 +484,51 @@ class PreviewUrlExtractor @Inject constructor(
         // the caller can drop the track from background fill; the 1-ahead
         // prefetch (allowYtDlp = true) recovers it later.
         if (!allowYtDlp) {
-            val t0 = System.currentTimeMillis()
-            Log.d("LATDIAG", "extract-start videoId=$videoId fastOnly=1")
+            val t0 = android.os.SystemClock.elapsedRealtime()
+            Log.d("LATDIAG", "extract-start fastOnly=1")
             val url = innerTubeSemaphore.withPermit { extractViaInnerTube(videoId, lowestQuality) } ?: run {
-                Log.d("LATDIAG", "extract-fail videoId=$videoId dt=${System.currentTimeMillis() - t0}ms fastOnly=1 err=NoFastStream")
+                Log.d("LATDIAG", "extract-fail dt=${android.os.SystemClock.elapsedRealtime() - t0}ms fastOnly=1 err=NoFastStream")
                 throw NoFastStreamException(videoId)
             }
-            Log.d("LATDIAG", "extract-end videoId=$videoId dt=${System.currentTimeMillis() - t0}ms fastOnly=1")
+            Log.d("LATDIAG", "extract-end dt=${android.os.SystemClock.elapsedRealtime() - t0}ms fastOnly=1")
             return url
         }
 
-        val t0 = System.currentTimeMillis()
-        Log.d("LATDIAG", "extract-start videoId=$videoId")
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        Log.d("LATDIAG", "extract-start")
         return try {
             val url = race(
                 videoId = videoId,
                 innerTubeExtract = { id ->
-                    val it0 = System.currentTimeMillis()
+                    val it0 = android.os.SystemClock.elapsedRealtime()
                     val result = runCatching { extractViaInnerTube(id, lowestQuality) }
-                    val dt = System.currentTimeMillis() - it0
+                    val dt = android.os.SystemClock.elapsedRealtime() - it0
                     val outcome = result.fold(
                         onSuccess = { if (it != null) "url" else "null" },
                         onFailure = { "throw:${it.javaClass.simpleName}" },
                     )
-                    Log.d("LATDIAG", "innertube-end videoId=$id dt=${dt}ms outcome=$outcome")
+                    Log.d("LATDIAG", "innertube-end dt=${dt}ms outcome=$outcome")
                     result.getOrThrow()
                 },
                 ytDlpExtract = { id ->
-                    val yt0 = System.currentTimeMillis()
+                    val yt0 = android.os.SystemClock.elapsedRealtime()
                     val result = runCatching { extractViaYtDlp(id, lowestQuality) }
-                    val dt = System.currentTimeMillis() - yt0
+                    val dt = android.os.SystemClock.elapsedRealtime() - yt0
                     val outcome = result.fold(
                         onSuccess = { "url" },
                         onFailure = { "throw:${it.javaClass.simpleName}" },
                     )
-                    Log.d("LATDIAG", "ytdlp-end videoId=$id dt=${dt}ms outcome=$outcome")
+                    Log.d("LATDIAG", "ytdlp-end dt=${dt}ms outcome=$outcome")
                     result.getOrThrow()
                 },
                 itSem = innerTubeSemaphore,
                 ytSem = ytDlpSemaphore,
                 scope = extractorScope,
             )
-            Log.d("LATDIAG", "extract-end videoId=$videoId dt=${System.currentTimeMillis() - t0}ms")
+            Log.d("LATDIAG", "extract-end dt=${android.os.SystemClock.elapsedRealtime() - t0}ms")
             url
         } catch (t: Throwable) {
-            Log.d("LATDIAG", "extract-fail videoId=$videoId dt=${System.currentTimeMillis() - t0}ms err=${t.javaClass.simpleName}")
+            Log.d("LATDIAG", "extract-fail dt=${android.os.SystemClock.elapsedRealtime() - t0}ms err=${t.javaClass.simpleName}")
             throw t
         }
     }
@@ -624,19 +599,17 @@ class PreviewUrlExtractor @Inject constructor(
      * unavailable, etc.).
      */
     private suspend fun extractViaInnerTube(videoId: String, lowestQuality: Boolean = false): String? {
-        return withTimeout(INNERTUBE_TIMEOUT_MS) {
-            Log.d(TAG, "Trying InnerTube fast path for videoId=$videoId")
-            // The client walk (remembered winner first) hands every response with a
-            // direct URL to this judge: select, stamp the PO token, tail-probe. A
-            // gated URL (the 403 wall) moves the walk on to the next client instead
-            // of ending the fast lane here (2026-09-06: IOS 403'd, VISIONOS served).
-            val stream = innerTubeClient.playerForAudio(videoId) { response, streamPot ->
-                acceptPlayableUrl(videoId, response, streamPot, lowestQuality)
-            } ?: run {
-                Log.i(TAG, "InnerTube: no client served a playable URL for $videoId; deferring to yt-dlp")
-                return@withTimeout null
-            }
-            Log.d(TAG, "InnerTube: SUCCESS videoId=$videoId via ${stream.variant} urlLen=${stream.url.length}")
+        return withTimeoutOrNull(INNERTUBE_TIMEOUT_MS) {
+
+            val stream = try {
+                innerTubeClient.playerForAudio(videoId) { response, streamPot ->
+                    acceptPlayableUrl(videoId, response, streamPot, lowestQuality)
+                }
+            } catch (denied: InnerTubeClient.AudioAccessDenied) {
+                throw StreamAccessException(
+                    if (denied.loginRequired) StreamAccessReason.AUTHENTICATION else StreamAccessReason.RESTRICTED,
+                )
+            } ?: return@withTimeoutOrNull null
             stream.url
         }
     }
@@ -654,16 +627,16 @@ class PreviewUrlExtractor @Inject constructor(
     ): String? {
         val status = response["playabilityStatus"]?.jsonObject?.get("status")?.jsonPrimitive?.content
         if (status != "OK") {
-            Log.w(TAG, "InnerTube: video $videoId status=$status")
+
             return null
         }
         val adaptiveFormats = response["streamingData"]?.jsonObject?.get("adaptiveFormats")?.jsonArray ?: run {
-            Log.w(TAG, "InnerTube: no adaptiveFormats for $videoId")
+
             return null
         }
         // Prefers Opus 251/250 over AAC even at equal/lower bitrate; direct URLs only.
         val bestFormat = selectBestAudioFormat(adaptiveFormats.filterIsInstance<JsonObject>(), lowestQuality) ?: run {
-            Log.d(TAG, "InnerTube: no audio formats with direct URL for $videoId (${adaptiveFormats.size} total)")
+
             return null
         }
         val rawUrl = bestFormat["url"]?.jsonPrimitive?.content ?: return null
@@ -674,7 +647,7 @@ class PreviewUrlExtractor @Inject constructor(
         // on 2026-06-08; the probe is what makes this lane safe for whole tracks.
         val contentLength = bestFormat["contentLength"]?.jsonPrimitive?.content?.toLongOrNull()
         if (!tailProbe.servesFullFile(streamUrl, contentLength)) {
-            Log.i(TAG, "InnerTube: URL failed the tail probe for $videoId; next client")
+
             return null
         }
         // Only recorded once the probe has passed: an unusable URL must not get to
@@ -712,8 +685,10 @@ class PreviewUrlExtractor @Inject constructor(
                         runYtDlp(videoId, playerClient = client, lowestQuality = lowestQuality)
                     } catch (ce: CancellationException) {
                         throw ce
+                    } catch (blocked: StreamAccessException) {
+                        throw blocked
                     } catch (e: Exception) {
-                        Log.d(TAG, "yt-dlp $client attempt failed for $videoId: ${e.message}")
+
                         null
                     } ?: continue
 
@@ -731,7 +706,7 @@ class PreviewUrlExtractor @Inject constructor(
                     // already printed on the same diagnostic line and is correct
                     // for every itag. Null fails OPEN, matching the probe's bias.
                     if (stream.vcodec != null && stream.vcodec != "none") {
-                        Log.i(TAG, "yt-dlp: $client returned combined vcodec=${stream.vcodec} for $videoId — next client")
+
                         continue
                     }
 
@@ -740,17 +715,17 @@ class PreviewUrlExtractor @Inject constructor(
                     // format test has no signal for that case, and it is what
                     // arrives the next time YouTube rotates the gate.
                     if (tailProbe.servesFullFile(stream.url, stream.sizeBytes)) {
-                        Log.i(TAG, "yt-dlp: $client served a full-file URL for $videoId")
+
                         return@withContext stream.url
                     }
-                    Log.i(TAG, "yt-dlp: $client URL failed the tail probe for $videoId — next client")
+
                 }
 
                 // Last resort: yt-dlp's own default client set. Deliberately NOT
                 // probed — nothing follows it, so a false rejection would turn a
                 // playable track into a skip. Let ExoPlayer have its try.
                 (runYtDlp(videoId, playerClient = null, lowestQuality = lowestQuality)
-                    ?: throw IllegalStateException("yt-dlp returned no stream URL for videoId=$videoId")).url
+                    ?: throw StreamAccessException(StreamAccessReason.UNAVAILABLE)).url
             }
         }
     }
@@ -823,7 +798,6 @@ class PreviewUrlExtractor @Inject constructor(
                 request.addOption("--cookies", cookieFile.absolutePath)
             }
 
-            Log.d(TAG, "yt-dlp: invoking for videoId=$videoId client=${playerClient ?: "default"}")
             // null processId: sharing the video url as the id collides with a
             // concurrent download of the same track ("Process ID already
             // exists"). (#210)
@@ -838,23 +812,14 @@ class PreviewUrlExtractor @Inject constructor(
             }
 
             val stdout = response.out.orEmpty()
-            val stderr = response.err.orEmpty()
-            Log.d(TAG, "yt-dlp: exit=${response.exitCode} client=${playerClient ?: "default"} stdoutLen=${stdout.length}")
-            if (stderr.isNotBlank()) {
-                Log.d(TAG, "yt-dlp stderr: ${stderr.take(500)}")
-            }
 
-            // The `fmt=` line comes from the diagnostic --print above. Logging it
-            // tells us whether a client served audio-only or fell back to a
-            // combined (video-carrying) stream, which matters for a music app's
-            // data use.
             val fmtLine = stdout.trim().lines().firstOrNull { it.startsWith("fmt=") }
             // The `fmt=` line comes from the diagnostic --print above. Logging it
             // tells us whether a client served audio-only or fell back to a
             // combined (video-carrying) stream, which matters for a music app's
             // data use.
             fmtLine?.let { line ->
-                Log.d(TAG, "yt-dlp: $line client=${playerClient ?: "default"}")
+
                 // The winning client writes last: a client whose URL later fails
                 // the tail probe is overwritten by the one that replaces it, so
                 // the recorded codec always describes the URL actually returned.
@@ -868,13 +833,13 @@ class PreviewUrlExtractor @Inject constructor(
 
             val streamUrl = stdout.trim().lines().firstOrNull { it.startsWith("http") }
             if (streamUrl.isNullOrBlank()) {
-                Log.d(TAG, "yt-dlp: no URL videoId=$videoId client=${playerClient ?: "default"}")
+
                 null
             } else {
                 val size = stdout.trim().lines()
                     .firstOrNull { it.startsWith("size=") }
                     ?.removePrefix("size=")?.trim()?.toLongOrNull()
-                Log.d(TAG, "yt-dlp: SUCCESS videoId=$videoId urlLen=${streamUrl.length} size=$size vcodec=$vcodec")
+
                 YtDlpStream(streamUrl, size, vcodec)
             }
         } finally {

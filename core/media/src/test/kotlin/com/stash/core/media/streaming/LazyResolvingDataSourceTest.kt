@@ -36,6 +36,49 @@ class LazyResolvingDataSourceTest {
     private val httpSource: DataSource = mockk(relaxed = true)
     private val jioSaavnSource: DataSource = mockk(relaxed = true)
 
+    @Test
+    fun offlineQueueDoesNotResolveOrRetryTheUnavailableSource() {
+        val offline = LazyResolvingDataSource(
+            resolver, urlCache, trackDao, { httpSource }, { jioSaavnSource },
+            networkAvailable = { false },
+        )
+        val error = assertThrows(OfflineStreamException::class.java) { offline.open(placeholderSpec(42L)) }
+        coVerify(exactly = 0) { resolver.resolve(any(), any(), any()) }
+        verify(exactly = 0) { httpSource.open(any()) }
+        val policy = QueueLoadErrorPolicy()
+        fun retryDelay(cause: IOException) = policy.getRetryDelayMsFor(
+            androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo(
+                mockk(), mockk(), cause, 1,
+            ),
+        )
+        assertThat(retryDelay(error)).isEqualTo(androidx.media3.common.C.TIME_UNSET)
+        assertThat(retryDelay(IOException(java.io.FileNotFoundException()))).isEqualTo(androidx.media3.common.C.TIME_UNSET)
+        assertThat(retryDelay(IOException("transient"))).isAtLeast(0L)
+    }
+
+    @Test
+    fun lazy403RenewsOnlyTheActualVideoAndKeepsByteRange() {
+        val video = "ABCDEFGHIJK"
+        val stale = "https://expired.example/audio?itag=251&clen=9000"
+        val fresh = "https://renewed.example/audio?itag=251&clen=9000"
+        val stream = stream(stale, "youtube").copy(videoId = video)
+        val uri = stashResolveUri(0L, video, "Fixture", "Artist")
+        val spec = DataSpec.Builder().setUri(uri).setPosition(500).setLength(1500).build()
+        val dead = androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException(
+            403, "Forbidden", null, emptyMap(), spec, ByteArray(0))
+        coEvery { urlCache.readAccess(any()) } returns null
+        coEvery { resolver.resolve(any(), any(), any()) } returns stream
+        coEvery { resolver.renew(video, stale, false) } returns stream.copy(url = fresh)
+        val attempts = mutableListOf<DataSpec>()
+        every { httpSource.open(capture(attempts)) } throws dead andThen 1500L
+        assertThat(source().open(spec)).isEqualTo(1500L)
+        assertThat(attempts.map { it.uri.toString() }).containsExactly(stale, fresh).inOrder()
+        assertThat(attempts.all { it.position == 500L && it.length == 1500L }).isTrue()
+        coVerify(exactly = 1) { resolver.resolve(any(), any(), any()) }
+        coVerify(exactly = 1) { resolver.renew(video, stale, false) }
+        coVerify(exactly = 0) { trackDao.getById(any()) }
+    }
+
     private fun source(deadlineMs: Long = 45_000L) = LazyResolvingDataSource(
         resolver = resolver,
         urlCache = urlCache,

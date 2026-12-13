@@ -113,17 +113,10 @@ class MetadataEmbedder @Inject constructor(
                 // it frees the process and lets the drain threads hit EOF.
                 process.destroyForcibly()
             }
-            val stdout = stdoutDrain.text()
-            val stderr = stderrDrain.text()
-
+            stdoutDrain.text()
+            stderrDrain.text()
             if (exit != 0) {
-                Log.w(TAG, "ffmpeg exited $exit for ${audioFile.absolutePath} (args: ${args.take(8)}...)")
-                if (stderr.isNotBlank()) {
-                    Log.w(TAG, "ffmpeg stderr: ${stderr.take(500)}")
-                }
-                if (stdout.isNotBlank()) {
-                    Log.d(TAG, "ffmpeg stdout: ${stdout.take(200)}")
-                }
+                Log.w(TAG, "Audio metadata command failed with exit code $exit")
                 throw IOException("ffmpeg exited $exit for ${audioFile.absolutePath}")
             }
 
@@ -144,10 +137,10 @@ class MetadataEmbedder @Inject constructor(
                 throw IOException("could not install tagged file ${audioFile.absolutePath}")
             }
             if (!backup.delete()) {
-                Log.w(TAG, "could not delete backup file ${backup.absolutePath}")
+                Log.w(TAG, "Temporary cleanup postponed")
             }
         } catch (e: Exception) {
-            Log.w(TAG, "ffmpeg embed failed for ${audioFile.absolutePath}: ${e.message}", e)
+            Log.w(TAG, "Metadata embed failed")
             outputFile.delete()
             backupFile?.let { backup ->
                 if (backup.exists() && !audioFile.exists()) {

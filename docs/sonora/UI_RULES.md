@@ -67,4 +67,4 @@ Antes de aprovar alteração de frontend:
 
 **Validação que o CI não cobre:** capturas reais de cada rota em dark/light, PT-BR/EN, TalkBack, fontes grandes e Android 16; testes de gesto/contexto em aparelho. Esta cobertura de código não é homologação visual automática.
 
-**Nota de arquitetura:** as categorias da V217 são projeções locais da coleção ordenada pelo motor. O painel gerencia fontes e persistência conforme `SEARCH_REWORK_PLAN.md`.
+**Busca em 12/12/2026.** Tudo, Músicas, Artistas e Álbuns projetam a mesma consulta YouTube Music. Tudo inclui somente gravações, artistas e lançamentos. Vídeos ficam fora do destaque e das listas musicais. O chip YouTube consulta vídeos sob demanda. Cada chip preserva resultados e rolagem na sessão. O [contrato da Busca](SEARCH_REWORK_PLAN.md) descreve o comportamento atual e a configuração histórica da V217.

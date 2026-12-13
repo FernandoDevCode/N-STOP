@@ -75,11 +75,12 @@ class SwapCoordinatorTest {
         every { fileOrganizer.getTempDir() } returns tmp.newFolder("temp")
         destinationIs(null) // nothing at the destination yet, unless a test says otherwise
         every { localFileOps.acceptDownloadOrDelete(any()) } returns true
-        every { audioExtractor.extract(any()) } returns null
+        every { audioExtractor.extract(any()) } returns com.stash.core.data.audio.AudioMetadata(200_000L, 128, "aac")
+        every { localFileOps.sizeBytes(any()) } returns 24_000L
         givenRow()
         // No other track has the video (a relaxed mock would return a dummy row).
         coEvery { trackDao.findByYoutubeId(any()) } returns null
-        coEvery { trackDao.completeSwap(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns 1
+        coEvery { trackDao.completeSwapIfCurrent(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns 1
         val context = mockk<Context> { every { noBackupFilesDir } returns tmp.newFolder("no-backup") }
         journal = SwapJournal(context)
         coordinator = SwapCoordinator(
@@ -143,7 +144,7 @@ class SwapCoordinatorTest {
         } returns DownloadResult.Success(newTemp)
         coEvery {
             fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any(), any())
-        } returns FileOrganizer.CommittedTrack(committedPath, 123L)
+        } returns FileOrganizer.CommittedTrack(committedPath, 24_000L)
         return newTemp
     }
 
@@ -155,7 +156,7 @@ class SwapCoordinatorTest {
             val temp = firstArg<File>()
             temp.copyTo(target, overwrite = true)
             temp.delete()
-            FileOrganizer.CommittedTrack(target.absolutePath, target.length())
+            FileOrganizer.CommittedTrack(target.absolutePath, 24_000L)
         }
     }
 
@@ -174,7 +175,7 @@ class SwapCoordinatorTest {
         coVerify(exactly = 0) { trackDao.updateYoutubeIdIfUnclaimed(any(), any()) }
         coVerify(exactly = 0) { trackDao.updateYoutubeId(any(), any()) }
         coVerify(exactly = 0) {
-            trackDao.completeSwap(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            trackDao.completeSwapIfCurrent(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
     }
 
@@ -218,11 +219,11 @@ class SwapCoordinatorTest {
         // One guarded write records the new video with the new file: it can
         // never take a video another track owns (tracks.youtube_id is UNIQUE).
         coVerify {
-            trackDao.completeSwap(
-                trackId = 7L,
+            trackDao.completeSwapIfCurrent(
+                expected = match { it.id == 7L },
                 youtubeId = "vid12345678",
                 filePath = committedPath,
-                fileSizeBytes = 123L,
+                fileSizeBytes = 24_000L,
                 fileFormat = any(),
                 qualityKbps = any(),
                 sampleRateHz = any(),
@@ -261,8 +262,8 @@ class SwapCoordinatorTest {
         // yt-dlp's tags are YouTube's; a sync download embeds Stash's own.
         coVerify { metadataEmbedder.embedMetadata(newTemp, any(), any()) }
         coVerify {
-            trackDao.completeSwap(
-                trackId = 7L, youtubeId = any(), filePath = any(), fileSizeBytes = any(),
+            trackDao.completeSwapIfCurrent(
+                expected = match { it.id == 7L }, youtubeId = any(), filePath = any(), fileSizeBytes = any(),
                 fileFormat = any(), qualityKbps = any(), sampleRateHz = any(), bitsPerSample = any(),
                 durationMs = any(), metadataEmbeddedAt = match { it != null }, pickedAt = any(), downloadedAt = any(),
             )
@@ -317,7 +318,7 @@ class SwapCoordinatorTest {
         coEvery { trackDao.findByYoutubeId("vid12345678") } returnsMany listOf(null, owner)
         // The guarded write finds the video taken: nothing is written.
         coEvery {
-            trackDao.completeSwap(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            trackDao.completeSwapIfCurrent(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         } returns 0
         val outcomes = collectOutcomes()
 
@@ -383,11 +384,11 @@ class SwapCoordinatorTest {
         // opus audio. 201 s against the row's 200 s is within 10%, so the
         // row's length stays (null = keep).
         coVerify {
-            trackDao.completeSwap(
-                trackId = 7L,
+            trackDao.completeSwapIfCurrent(
+                expected = match { it.id == 7L },
                 youtubeId = "vid12345678",
                 filePath = committedPath,
-                fileSizeBytes = 123L,
+                fileSizeBytes = 24_000L,
                 fileFormat = "opus",
                 qualityKbps = 160,
                 sampleRateHz = 48_000,
@@ -415,8 +416,8 @@ class SwapCoordinatorTest {
         swap()
 
         coVerify {
-            trackDao.completeSwap(
-                trackId = 7L, youtubeId = any(), filePath = any(), fileSizeBytes = any(),
+            trackDao.completeSwapIfCurrent(
+                expected = match { it.id == 7L }, youtubeId = any(), filePath = any(), fileSizeBytes = any(),
                 fileFormat = "aac", qualityKbps = 128, sampleRateHz = any(), bitsPerSample = any(),
                 durationMs = 260_000L, metadataEmbeddedAt = any(), pickedAt = any(), downloadedAt = any(),
             )
@@ -478,7 +479,7 @@ class SwapCoordinatorTest {
         destinationIs(oldFile.absolutePath)
         stubCommitOverwriting(oldFile)
         coEvery {
-            trackDao.completeSwap(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            trackDao.completeSwapIfCurrent(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         } throws IllegalStateException("database is locked")
 
         swap()
@@ -885,5 +886,30 @@ class SwapCoordinatorTest {
                 any(),
             )
         }
+    }
+
+    @Test
+    fun `a different catalog URI during transfer keeps the previous file and selection`() = runTest {
+        val previous = tmp.newFile("previous.m4a").apply { writeText("old audio") }
+        val original = row(previous.absolutePath)
+        coEvery { trackDao.getById(7L) } returnsMany listOf(original, original.copy(spotifyUri = "changed"))
+        val temp = stubSuccessfulDownload()
+        swap()
+        assertFalse(temp.exists())
+        assertEquals("old audio", previous.readText())
+        neverWroteTheVideo()
+    }
+
+    @Test
+    fun `a replacement that fails its final metadata probe restores the previous audio`() = runTest {
+        val previous = tmp.newFile("previous.m4a").apply { writeText("old audio") }
+        givenRow(previous.absolutePath)
+        destinationIs(previous.absolutePath)
+        stubSuccessfulDownload(previous.absolutePath)
+        stubCommitOverwriting(previous)
+        every { audioExtractor.extract(previous.absolutePath) } returns null
+        swap()
+        assertEquals("old audio", previous.readText())
+        neverWroteTheVideo()
     }
 }

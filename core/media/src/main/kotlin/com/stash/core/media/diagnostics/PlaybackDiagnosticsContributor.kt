@@ -64,7 +64,7 @@ class PlaybackDiagnosticsContributor @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            "[$name unavailable: ${e.message}]"
+            "[$name unavailable]"
         }
 
     private suspend fun settingsBlock(): String {
@@ -119,7 +119,7 @@ class PlaybackDiagnosticsContributor @Inject constructor(
         if (rows.isEmpty()) return "Recent resolves: none this app run"
         val now = log.clock()
         return "Recent resolves, this app run (newest first):\n" + rows.joinToString("\n") {
-            "  ${ago(now - it.atMs)} · track ${it.trackId} · ${it.servedBy} · ${it.elapsedMs} ms · " +
+            "  ${ago(now - it.atMs)} · ${it.servedBy} · ${it.elapsedMs} ms · " +
                 "lossless ${onOff(it.lossless)}"
         }
     }
@@ -129,7 +129,7 @@ class PlaybackDiagnosticsContributor @Inject constructor(
         if (rows.isEmpty()) return "Recent playback errors: none this app run"
         val now = log.clock()
         return "Recent playback errors, this app run (newest first):\n" + rows.joinToString("\n") {
-            "  ${ago(now - it.atMs)} · track ${it.trackId ?: "?"} · ${it.code}" +
+            "  ${ago(now - it.atMs)} · ${it.code}" +
                 (it.httpStatus?.let { status -> " (HTTP $status)" } ?: "") +
                 " · ${it.branch} · origin=${it.origin ?: "none"} · scheme=${it.scheme ?: "none"}"
         }

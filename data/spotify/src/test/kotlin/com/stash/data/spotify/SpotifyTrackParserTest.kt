@@ -1,9 +1,7 @@
 package com.stash.data.spotify
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -33,17 +31,11 @@ class SpotifyTrackParserTest {
 
         val smoothCriminal = tracks[0].track!!
         assertEquals("Smooth Criminal - 2012 Remaster", smoothCriminal.name)
-        assertFalse(
-            "Smooth Criminal 2012 Remaster is not explicit",
-            smoothCriminal.explicit,
-        )
+        assertEquals(false, smoothCriminal.explicit)
         assertEquals("USSM11200115", smoothCriminal.isrc)
 
         val explicitTrack = tracks[1].track!!
-        assertTrue(
-            "Track flagged explicit:true in JSON must parse as explicit",
-            explicitTrack.explicit,
-        )
+        assertEquals(true, explicitTrack.explicit)
         assertEquals("USUG11900001", explicitTrack.isrc)
     }
 
@@ -58,6 +50,13 @@ class SpotifyTrackParserTest {
             "track JSON with no external_ids must yield null ISRC, not a blank string",
             legacy.isrc,
         )
-        assertFalse(legacy.explicit)
+        assertEquals(false, legacy.explicit)
+    }
+
+    @Test fun absentExplicitnessRemainsUnknown() {
+        val json = loadFixture("webapi_playlist_tracks.json").replace(Regex(""""explicit": false,\s*"""), "")
+        val (tracks, _) = parseWebApiPlaylistPage(json)
+        assertNull(tracks[0].track?.explicit)
+        assertEquals(true, tracks[1].track?.explicit)
     }
 }

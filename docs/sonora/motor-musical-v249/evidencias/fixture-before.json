@@ -1,0 +1,12 @@
+{
+  "schema": 56,
+  "tracks": 2,
+  "occurrences": 2,
+  "wavBytes": 192044,
+  "playlistPreserved": true,
+  "hashes": {
+    "wav": "084262e649535300f710ac49e94ef57652a8bdee0fd171d77ef04d33af636e55",
+    "fixtureState": "b12319073f9b634f4a3315bd05cfb28dd1a35a114a987511bd359e915ea35b9e"
+  },
+  "foreignKeyViolations": 0
+}

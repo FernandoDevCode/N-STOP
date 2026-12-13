@@ -1,5 +1,6 @@
 package com.stash.core.network.di
 
+import android.util.Log
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -18,7 +19,7 @@ import javax.inject.Singleton
  * Hilt module that provides networking dependencies shared across all modules.
  *
  * The [OkHttpClient] singleton is configured with sensible timeouts, a logging
- * interceptor (body-level in debug builds, none in release), and enforced
+ * interceptor (HTTP status and time in debug builds), and enforced
  * TLS 1.2+ via [ConnectionSpec.MODERN_TLS] to prevent cipher-downgrade attacks.
  *
  * **Certificate pinning note:** Full certificate pinning with SHA-256 pin hashes
@@ -38,12 +39,11 @@ object NetworkModule {
     fun provideOkHttpClient(
         appInterceptors: Set<@JvmSuppressWildcards Interceptor>,
     ): OkHttpClient {
-        // BASIC prints each request URL; credential query parameters (Qobuz's
-        // login sends email + MD5(password) as a GET) are masked first.
+        // The BASIC formatter stays in memory. Log only our bounded summary.
         val loggingInterceptor = HttpLoggingInterceptor(
             object : HttpLoggingInterceptor.Logger {
                 override fun log(message: String) {
-                    HttpLoggingInterceptor.Logger.DEFAULT.log(LogRedaction.redactSecrets(message))
+                    LogRedaction.summarize(message)?.let { Log.d("SonoraHttp", it) }
                 }
             },
         ).apply {

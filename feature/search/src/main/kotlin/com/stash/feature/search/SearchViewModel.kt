@@ -6,12 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.stash.core.data.artistphotos.SelectedArtistPhotoRepository
 import com.stash.core.media.PlayerRepository
-import com.stash.core.media.StreamRoutingResult
 import com.stash.core.model.TrackItem
-import com.stash.core.model.YouTubeVideoId
 import com.stash.data.ytmusic.model.AlbumSummary
-import com.stash.data.ytmusic.RecordingResolver
-import com.stash.data.ytmusic.RecordingTarget
 import com.stash.data.ytmusic.YTMusicApiClient
 import com.stash.feature.search.engine.spotifySearchTarget
 import com.stash.feature.search.contract.CatalogIdentity
@@ -22,7 +18,6 @@ import com.stash.feature.search.contract.UniversalSearchResult
 import com.stash.feature.search.engine.UniversalSearchSession
 import com.stash.feature.search.engine.UniversalSearchSessionFactory
 import com.stash.feature.search.engine.exactPlaybackVideoId
-import com.stash.feature.search.engine.searchTextKey
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -44,7 +39,6 @@ class SearchViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     artistPhotos: SelectedArtistPhotoRepository,
     private val player: PlayerRepository,
-    private val recordingResolver: RecordingResolver? = null,
     private val music: YTMusicApiClient? = null,
 ) : ViewModel() {
     internal val selectedArtistPhotos = artistPhotos.photos
@@ -53,8 +47,12 @@ class SearchViewModel @Inject constructor(
 
     private val navigation = MutableSharedFlow<SearchNavigation>(extraBufferCapacity = 1)
     internal val destinations = navigation.asSharedFlow()
-    private val playbackErrors = MutableSharedFlow<Int>(extraBufferCapacity = 1)
-    internal val playErrors = playbackErrors.asSharedFlow()
+    private val playbackErrors = MutableStateFlow<SearchNotice?>(null)
+    internal val playErrors = playbackErrors.asStateFlow()
+
+    internal fun dismissNotice(notice: SearchNotice) {
+        playbackErrors.compareAndSet(notice, null)
+    }
     private val pendingPlayback = MutableStateFlow<UniversalSearchResult?>(null)
     internal val playingRequest = pendingPlayback.asStateFlow()
     private var playbackJob: Job? = null
@@ -75,7 +73,7 @@ class SearchViewModel @Inject constructor(
 
     private fun openResult(result: UniversalSearchResult) {
         if (result.identity.source == CatalogSource.SPOTIFY) {
-            runResultAction(result, R.string.universal_search_play_unavailable) {
+            runResultAction(result, R.string.universal_search_details_failed) { generation ->
                 val query = listOfNotNull(result.title, result.subtitle).joinToString(" ")
                 val candidate = music?.searchCatalog(query)?.let { spotifySearchTarget(result, it) }
                 val identity = candidate?.let { CatalogIdentity(CatalogSource.YOUTUBE_MUSIC, it.id) }
@@ -83,8 +81,11 @@ class SearchViewModel @Inject constructor(
                     searchDestination(it, result.type, result.title, result.subtitle, result.artworkUrl)
                 }
                 currentCoroutineContext().ensureActive()
+                if (openedSession.value?.state?.value?.generation != generation) return@runResultAction
                 if (destination == null || identity == null) {
-                    playbackErrors.tryEmit(R.string.universal_search_play_unavailable)
+                    playbackErrors.value = SearchNotice(
+                        SearchFailureCopy(R.string.universal_search_details_unavailable, null), result, generation,
+                    )
                     return@runResultAction
                 }
                 openedSession.value?.recordNavigation(result, identity)
@@ -93,26 +94,18 @@ class SearchViewModel @Inject constructor(
             return
         }
         val start = android.os.SystemClock.elapsedRealtime()
-        searchDestination(result.identity, result.type, result.title, result.subtitle, result.artworkUrl)
+        searchDestination(result.identity, result.type, result.title, result.subtitle, result.artworkUrl, result.release?.year)
             ?.let { navigation.tryEmit(it) }
         Log.d("SonoraPerf", "search_detail_route_ms="+(android.os.SystemClock.elapsedRealtime()-start))
     }
 
     private fun play(result: UniversalSearchResult, artworkUrl: String?) {
-        runResultAction(result, R.string.universal_search_play_failed) {
-            val startedMs = android.os.SystemClock.elapsedRealtime()
+        runResultAction(result, R.string.universal_search_play_unknown) { generation ->
             val spotifyId = result.identity.catalogId.takeIf { result.identity.source == CatalogSource.SPOTIFY }
-            val videoId = if (spotifyId != null) {
-                val target = RecordingTarget(result.title, result.subtitle.orEmpty(), result.release?.title,
-                    result.durationMs, result.isExplicit.takeIf { result.explicitKnown }, result.release?.year, "spotify:track:$spotifyId")
-                recordingResolver?.resolve(target)?.videoId
-            } else result.exactPlaybackVideoId()
-            currentCoroutineContext().ensureActive()
-            if (videoId == null) {
-                Log.d("RecordingResolver", "stage=search_selection outcome=no_match")
-                playbackErrors.tryEmit(R.string.universal_search_play_unavailable)
-                return@runResultAction
-            }
+            // Route the untouched catalog identity first. Only the player can validate
+            // a local file or an existing binding before asking for a new lookup.
+            val videoId = if (spotifyId != null) "" else result.exactPlaybackVideoId() ?: return@runResultAction
+            val previous = player.playerState.value.currentTrack
             val outcome = player.playExactSearchResult(
                 TrackItem(
                     videoId = videoId,
@@ -122,40 +115,44 @@ class SearchViewModel @Inject constructor(
                     thumbnailUrl = artworkUrl,
                     album = result.release?.title,
                     spotifyId = spotifyId,
-                    explicit = result.isExplicit.takeIf { spotifyId != null && result.explicitKnown },
+                    explicit = result.isExplicit.takeIf { result.explicitKnown },
                     spotifyReleaseYear = result.release?.year.takeIf { spotifyId != null },
+                    isrc = result.isrc.takeIf { spotifyId != null },
                 ),
             )
-            Log.d("SonoraPerf", "search_play_routing_ms=${android.os.SystemClock.elapsedRealtime() - startedMs}")
             currentCoroutineContext().ensureActive()
-            Log.d("RecordingResolver", "stage=playback_routing outcome=${outcome.javaClass.simpleName}")
-            val error = when (outcome) {
-                StreamRoutingResult.NotAvailable -> R.string.universal_search_play_unavailable
-                StreamRoutingResult.NoConnectivity -> R.string.universal_search_play_offline
-                StreamRoutingResult.CellularRefused -> R.string.universal_search_play_cellular
-                StreamRoutingResult.Deduped, is StreamRoutingResult.Item -> null
-            }
-            error?.let { playbackErrors.tryEmit(it) }
+            val failure = outcome.searchFailure() ?: return@runResultAction
+            val current = player.playerState.value
+            playbackErrors.value = SearchNotice(
+                failure, result, generation,
+                previousPlaying = previous != null && previous == current.currentTrack && current.isPlaying,
+            )
         }
     }
 
-    private fun runResultAction(result: UniversalSearchResult, failureMessage: Int, action: suspend () -> Unit) {
+    private fun runResultAction(
+        result: UniversalSearchResult,
+        failureMessage: Int,
+        action: suspend (generation: Long) -> Unit,
+    ) {
+        val generation = openedSession.value?.state?.value?.generation ?: return
         val pending = pendingPlayback.value
         if (pending?.stableKey == result.stableKey ||
             (result.identity.source != CatalogSource.SPOTIFY && pending?.identity?.source != CatalogSource.SPOTIFY &&
                 result.audioIdentity != null && pending?.audioIdentity == result.audioIdentity)
         ) return
         playbackJob?.cancel()
+        playbackErrors.value = null
         pendingPlayback.value = result
         playbackJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                action()
+                action(generation)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 ensureActive()
-                Log.w("SearchViewModel", "Could not open selected search result", error)
-                playbackErrors.tryEmit(failureMessage)
+                Log.w("SearchViewModel", "selection_failure kind=${error.javaClass.simpleName}")
+                playbackErrors.value = SearchNotice(SearchFailureCopy(failureMessage), result, generation)
             } finally {
                 if (playbackJob === coroutineContext[Job]) {
                     playbackJob = null
@@ -169,6 +166,7 @@ class SearchViewModel @Inject constructor(
     internal fun cancelPendingPlayback() {
         playbackJob?.cancel()
         playbackJob = null
+        playbackErrors.value = null
         pendingPlayback.value = null
     }
 
@@ -191,12 +189,13 @@ internal fun searchDestination(
     title: String,
     subtitle: String?,
     artworkUrl: String?,
+    year: String? = null,
 ): SearchNavigation? {
     if (identity.source != CatalogSource.YOUTUBE_MUSIC) return null
     return when (type) {
         SearchResultType.ARTIST -> SearchNavigation.Artist(identity.catalogId, title, artworkUrl)
         SearchResultType.ALBUM -> SearchNavigation.Album(
-            AlbumSummary(identity.catalogId, title, subtitle.orEmpty(), artworkUrl, year = null),
+            AlbumSummary(identity.catalogId, title, subtitle.orEmpty(), artworkUrl, year = year),
         )
         else -> null
     }

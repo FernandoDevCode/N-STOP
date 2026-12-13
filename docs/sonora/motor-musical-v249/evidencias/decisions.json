@@ -1,0 +1,74 @@
+{
+  "expanded": 95,
+  "web": 78,
+  "expTracks": 513,
+  "webVideos": 1433,
+  "technical": 0,
+  "all": {
+    "n": 110,
+    "support": 44,
+    "ambiguous": 0,
+    "stages": {
+      "none": 74,
+      "EXP": 17,
+      "ALBUM": 15,
+      "WEB": 4
+    },
+    "results": {
+      "abstain": 74,
+      "unsure": 11,
+      "positive": 23,
+      "unlabeled": 2
+    }
+  },
+  "validation": {
+    "n": 22,
+    "support": 10,
+    "ambiguous": 0,
+    "stages": {
+      "none": 15,
+      "EXP": 4,
+      "ALBUM": 2,
+      "WEB": 1
+    },
+    "results": {
+      "abstain": 15,
+      "positive": 4,
+      "unsure": 3
+    }
+  },
+  "development": {
+    "n": 88,
+    "support": 34,
+    "ambiguous": 0,
+    "stages": {
+      "none": 59,
+      "EXP": 13,
+      "ALBUM": 13,
+      "WEB": 3
+    },
+    "results": {
+      "abstain": 59,
+      "unsure": 8,
+      "positive": 19,
+      "unlabeled": 2
+    }
+  },
+  "reasons": {
+    "TRACK.missing_duration": 550,
+    "EXP.missing_duration": 477,
+    "ALBUM.title_or_version": 361,
+    "EXP.cross_release": 13,
+    "TRACK.edition_album": 4,
+    "ALBUM.same_release": 15,
+    "WEB.edition_album": 2,
+    "EXP.artist": 5,
+    "TRACK.title_or_version": 11,
+    "EXP.title_or_version": 9,
+    "WEB.title_or_version": 29,
+    "TRACK.cross_release": 20,
+    "TRACK.artist": 2,
+    "WEB.web_audio": 6,
+    "TRACK.weak_cross_release": 1
+  }
+}

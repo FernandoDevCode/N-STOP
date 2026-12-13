@@ -61,16 +61,32 @@ class DiscoveryDownloadWorkerReplacedFileTest {
         db = Room.inMemoryDatabaseBuilder(context, StashDatabase::class.java)
             .allowMainThreadQueries()
             .build()
+        every { audioDurationExtractor.extract(any()) } returns com.stash.core.data.audio.AudioMetadata(
+            durationMs = 1_000L, bitrateKbps = 128, format = "opus",
+        )
         oldFile = tmp.newFile("lacrymosa.opus").apply { writeBytes(ByteArray(AUDIO_BYTES)) }
         newFile = tmp.newFile("lacrymosa-synthesis.opus").apply { writeBytes(ByteArray(AUDIO_BYTES)) }
     }
 
     @After fun tearDown() { db.close() }
 
+    @Test fun `the exact video from a queue-only URL is claimed with file publication`() = runBlocking {
+        val id = db.trackDao().insert(song())
+        val queueId = db.downloadQueueDao().insert(DownloadQueueEntity(
+            trackId = id, userRequested = true, youtubeUrl = "https://music.youtube.com/watch?v=oldChoice01",
+        ))
+        coEvery { trackDownloader.downloadTrack(any(), any()) } returns
+            TrackDownloadOutcome.Success(newFile.absolutePath, videoId = "oldChoice01")
+        buildWorker().doWork()
+        assertEquals("oldChoice01", db.trackDao().getById(id)?.youtubeId)
+        assertEquals(newFile.absolutePath, db.trackDao().getById(id)?.filePath)
+        assertEquals(com.stash.core.model.DownloadStatus.COMPLETED, db.downloadQueueDao().getById(queueId)?.status)
+    }
+
     @Test fun `a committed re-download deletes the old file once the row records the new one`() = runBlocking {
         val trackId = trackHandedBackForReplacement()
         coEvery { trackDownloader.downloadTrack(any(), any()) } returns
-            TrackDownloadOutcome.Success(newFile.absolutePath)
+            TrackDownloadOutcome.Success(newFile.absolutePath, videoId = "oldChoice01")
 
         buildWorker().doWork()
 
@@ -81,6 +97,35 @@ class DiscoveryDownloadWorkerReplacedFileTest {
         assertFalse(oldFile.exists())
     }
 
+    @Test fun `a stale file or invalid audio never replaces previous bytes or completes the queue`() = runBlocking {
+        val trackId = trackHandedBackForReplacement()
+        val entry = db.downloadQueueDao().getByTrackId(trackId)!!
+        coEvery { trackDownloader.downloadTrack(any(), any()) } returns
+            TrackDownloadOutcome.Success(newFile.absolutePath, sizeBytes = 123_456L)
+        buildWorker().doWork()
+        val queue = db.downloadQueueDao()
+        assertEquals(com.stash.core.model.DownloadStatus.FAILED, queue.getById(entry.id)?.status)
+        assertEquals(com.stash.core.model.DownloadFailureType.INVALID_FILE, queue.attempts(entry.id).single().failureType)
+        assertTrue(oldFile.exists())
+        assertEquals(oldFile.absolutePath, db.trackDao().getById(trackId)?.filePath)
+    }
+
+    @Test fun `a new manual selection during transfer rejects the old result`() = runBlocking {
+        val trackId = db.trackDao().insert(song())
+        val queueId = db.downloadQueueDao().insert(DownloadQueueEntity(trackId = trackId, userRequested = true))
+        coEvery { trackDownloader.downloadTrack(any(), any()) } coAnswers {
+            val before = db.trackDao().getById(trackId)!!
+            assertTrue(db.trackDao().approveManualRecording(before, "newChoice01", 12L))
+            TrackDownloadOutcome.Success(newFile.absolutePath, videoId = "oldChoice01")
+        }
+        buildWorker().doWork()
+        val row = db.trackDao().getById(trackId)!!
+        assertEquals("newChoice01", row.youtubeId)
+        assertFalse(row.isDownloaded)
+        assertEquals(com.stash.core.model.DownloadFailureType.TARGET_CHANGED,
+            db.downloadQueueDao().getById(queueId)?.failureType)
+    }
+
     @Test fun `a cancel after the new file passed validation keeps the old file`() = runBlocking {
         val trackId = trackHandedBackForReplacement()
         val queueId = db.downloadQueueDao().getByTrackId(trackId)!!.id
@@ -88,7 +133,7 @@ class DiscoveryDownloadWorkerReplacedFileTest {
         // branch deletes the new file before any row write.
         coEvery { trackDownloader.downloadTrack(any(), any()) } coAnswers {
             db.downloadQueueDao().markCancelledIfActive(queueId, System.currentTimeMillis())
-            TrackDownloadOutcome.Success(newFile.absolutePath)
+            TrackDownloadOutcome.Success(newFile.absolutePath, videoId = "oldChoice01")
         }
 
         buildWorker().doWork()
@@ -103,7 +148,7 @@ class DiscoveryDownloadWorkerReplacedFileTest {
     @Test fun `a failure after validation keeps the old file`() = runBlocking {
         val trackId = trackHandedBackForReplacement()
         coEvery { trackDownloader.downloadTrack(any(), any()) } returns
-            TrackDownloadOutcome.Success(newFile.absolutePath)
+            TrackDownloadOutcome.Success(newFile.absolutePath, videoId = "oldChoice01")
         // Throws between validation and the row write.
         every { audioDurationExtractor.extract(any()) } throws IllegalStateException("retriever died")
 
@@ -180,7 +225,7 @@ class DiscoveryDownloadWorkerReplacedFileTest {
 
     /** A downloaded track the YouTube-library backfill handed back for a better copy. */
     private suspend fun trackHandedBackForReplacement(): Long {
-        val trackId = db.trackDao().insert(song(filePath = oldFile.absolutePath, isDownloaded = true))
+        val trackId = db.trackDao().insert(song(filePath = oldFile.absolutePath, isDownloaded = true).copy(youtubeId = "oldChoice01"))
         db.trackDao().markForReplacement(trackId)
         db.downloadQueueDao().insert(DownloadQueueEntity(trackId = trackId, userRequested = true))
         return trackId
@@ -204,7 +249,11 @@ class DiscoveryDownloadWorkerReplacedFileTest {
                 downloadQueueDao = db.downloadQueueDao(),
                 trackDao = db.trackDao(),
                 trackDownloader = trackDownloader,
-                audioDurationExtractor = audioDurationExtractor,
+                publication = QueueDownloadPublication(
+                    db, LocalFileOps(appContext), audioDurationExtractor,
+                    TrackFileReplacement(db.trackDao(), LocalFileOps(appContext)),
+                    com.stash.core.data.files.PendingDownloadFiles(appContext),
+                ),
                 blocklistGuard = mockk { coEvery { isBlocked(any(), any(), any(), any()) } returns false },
                 syncNotificationManager = mockk(relaxed = true),
                 downloadJobs = DownloadJobRegistry(),

@@ -137,4 +137,19 @@ class PlaybackResumerTest {
         assertThat(plan.startIndex).isEqualTo(3)
         assertThat(plan.positionMs).isEqualTo(30_000)
     }
+
+    @Test
+    fun staleExactOccurrenceCannotDonateItsPositionToAnotherCopy() = runTest {
+        val a = QueueSelection(42, "AAAAAAAAAAA", "First", "Artist", "A", 100_000L)
+        val b = a.copy(video = "BBBBBBBBBBB")
+        coEvery { playbackStateStore.getLastPlaybackState() } returns SavedPlaybackState(
+            trackId = 42L, positionMs = 27_000L, queueIndex = 1, queueTrackIds = listOf(42L, 42L, 42L),
+            isShuffled = true, repeatMode = RepeatMode.OFF, source = PlaybackSource.Search,
+            selections = listOf(a, b, a))
+        coEvery { trackDao.getByIds(any()) } returns listOf(track(42).copy(youtubeId = a.video))
+        val plan = requireNotNull(resumer.buildResumePlan())
+        assertThat(plan.tracks.map { it.youtubeId }).containsExactly(a.video, a.video)
+        assertThat(plan.positionMs).isEqualTo(0L)
+        assertThat(plan.startIndex).isEqualTo(1)
+    }
 }

@@ -56,7 +56,7 @@ import org.mockito.kotlin.whenever
  *  1. Hero hydrates from the five nav args BEFORE the cache emits — first
  *     frame paints title/artist/cover.
  *  2. Once the cache resolves, status flips to Fresh, tracks populate, and
- *     the preview prefetcher is kicked exactly once with the top 6 videoIds.
+ *     download badges refresh without requesting audio.
  *  3. A cold-miss cache failure transitions to Error and emits a
  *     Snackbar-bound user message.
  *  4. [AlbumDiscoveryViewModel.retry] flips status back to Loading and
@@ -82,7 +82,6 @@ class AlbumDiscoveryViewModelTest {
 
     private fun vmWith(
         cache: AlbumCache = mock(),
-        prefetcher: PreviewPrefetcher = mock(),
         delegate: TrackActionsDelegate = stubDelegate(),
         playerRepository: PlayerRepository = mock(),
         musicRepository: MusicRepository = mock(),
@@ -101,7 +100,6 @@ class AlbumDiscoveryViewModelTest {
         ),
         albumCache = cache,
         ytMusicApiClient = mock(),
-        prefetcher = prefetcher,
         playerRepository = playerRepository,
         musicRepository = musicRepository,
         streamingPreference = mock(),
@@ -170,14 +168,14 @@ class AlbumDiscoveryViewModelTest {
     }
 
     @Test
-    fun `cache emit transitions to Fresh and kicks prefetch`() = runTest {
+    fun `cache emit transitions to Fresh without requesting audio`() = runTest {
         val detail = albumDetail(tracks = (1..3).map { trackSummary("v$it") })
         val cache = mock<AlbumCache>().also {
             whenever(it.get(eq("MPREb_xxx"), any())).thenReturn(detail)
         }
-        val prefetcher = mock<PreviewPrefetcher>()
+        val delegate = stubDelegate()
 
-        val vm = vmWith(cache = cache, prefetcher = prefetcher)
+        val vm = vmWith(cache = cache, delegate = delegate)
         advanceUntilIdle()
 
         val state = vm.uiState.value
@@ -186,7 +184,8 @@ class AlbumDiscoveryViewModelTest {
         assertEquals(3, state.hero.trackCount)
         // 3 tracks × 30s × 1000 = 90_000ms.
         assertEquals(90_000L, state.hero.totalDurationMs)
-        verify(prefetcher).prefetch(eq(listOf("v1", "v2", "v3")))
+        verify(delegate).refreshDownloadedIds(eq(listOf("v1", "v2", "v3")))
+        verify(delegate, never()).previewTrack(any())
     }
 
     @Test

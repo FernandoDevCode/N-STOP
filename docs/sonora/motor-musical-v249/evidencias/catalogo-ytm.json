@@ -1,0 +1,2489 @@
+{
+  "PARSE": {
+    "before": {
+      "n": 15,
+      "min": 821,
+      "p50": 999,
+      "p95": 1242,
+      "max": 1242
+    },
+    "after": {
+      "n": 15,
+      "min": 648,
+      "p50": 700,
+      "p95": 1027,
+      "max": 1027
+    },
+    "pairedDelta": {
+      "n": 15,
+      "min": -522,
+      "p50": -297,
+      "p95": 112,
+      "max": 112
+    }
+  },
+  "RANK": {
+    "before": {
+      "n": 15,
+      "min": 841,
+      "p50": 1010,
+      "p95": 1282,
+      "max": 1282
+    },
+    "after": {
+      "n": 15,
+      "min": 652,
+      "p50": 715,
+      "p95": 1033,
+      "max": 1033
+    },
+    "pairedDelta": {
+      "n": 15,
+      "min": -560,
+      "p50": -304,
+      "p95": 107,
+      "max": 107
+    }
+  },
+  "VISIBLE": {
+    "before": {
+      "n": 15,
+      "min": 1020,
+      "p50": 1308,
+      "p95": 1554,
+      "max": 1554
+    },
+    "after": {
+      "n": 15,
+      "min": 819,
+      "p50": 990,
+      "p95": 1235,
+      "max": 1235
+    },
+    "pairedDelta": {
+      "n": 15,
+      "min": -611,
+      "p50": -271,
+      "p95": 81,
+      "max": 81
+    }
+  },
+  "queries": {
+    "before": [
+      {
+        "block": 0,
+        "term": "time",
+        "events": [
+          [
+            "SPOTIFY",
+            "NETWORK",
+            71
+          ],
+          [
+            "SPOTIFY",
+            "NETWORK",
+            2
+          ],
+          [
+            "SPOTIFY",
+            "PARSE",
+            967
+          ],
+          [
+            "SPOTIFY",
+            "RANK",
+            975
+          ],
+          [
+            "SPOTIFY",
+            "SUCCEEDED",
+            975
+          ],
+          [
+            "SPOTIFY",
+            "VISIBLE",
+            1157
+          ]
+        ],
+        "featured": [
+          "time",
+          "pink floyd",
+          "the dark side of the moon"
+        ]
+      },
+      {
+        "block": 0,
+        "term": "bound 2 slowed",
+        "events": [
+          [
+            "SPOTIFY",
+            "NETWORK",
+            52
+          ],
+          [
+            "SPOTIFY",
+            "NETWORK",
+            4
+          ],
+          [
+            "SPOTIFY",
+            "PARSE",
+            1242
+          ],
+          [
+            "SPOTIFY",
+            "RANK",
+            1254
+          ],
+          [
+            "SPOTIFY",
+            "SUCCEEDED",
+            1254
+          ],
+          [
+            "SPOTIFY",
+            "VISIBLE",
+            1445
+          ]
+        ],
+        "featured": [
+          "bound 2",
+          "slowed"
+        ]
+      },
+      {
+        "block": 0,
+        "term": "pink floyd",
+        "events": [
+          [
+            "SPOTIFY",
+            "NETWORK",
+            117
+          ],
+          [
+            "SPOTIFY",
+            "NETWORK",
+            2
+          ],
+          [
+            "SPOTIFY",
+            "PARSE",
+            1184
+          ],
+          [
+            "SPOTIFY",
+            "RANK",
+            1202
+          ],
+          [
+            "SPOTIFY",
+            "SUCCEEDED",
+            1202
+          ],
+          [
+            "SPOTIFY",
+            "VISIBLE",
+            1554
+          ]
+        ],
+        "featured": [
+          "pink floyd"
+        ]
+      },
+      {
+        "block": 0,
+        "term": "the dark side of the moon",
+        "events": [
+          [
+            "SPOTIFY",
+            "NETWORK",
+            81
+          ],
+          [
+            "SPOTIFY",
+            "NETWORK",
+            0
+          ],
+          [
+            "SPOTIFY",
+            "PARSE",
+            952
+          ],
+          [
+            "SPOTIFY",
+            "RANK",
+            964
+          ],
+          [
+            "SPOTIFY",
+            "SUCCEEDED",
+            964
+          ],
+          [
+            "SPOTIFY",
+            "VISIBLE",
+            1320
+          ]
+        ],
+        "featured": [
+          "pink floyd",
+          "the dark side of the moon"
+        ]
+      },
+      {
+        "block": 0,
+        "term": "nirvana come as you are",
+        "events": [
+          [
+            "SPOTIFY",
+            "NETWORK",
+            43
+          ],
+          [
+            "SPOTIFY",
+            "NETWORK",
+            1
+          ],
+          [
+            "SPOTIFY",
+            "PARSE",
+            996
+          ],
+          [
+            "SPOTIFY",
+            "RANK",
+            1008
+          ],
+          [
+            "SPOTIFY",
+            "SUCCEEDED",
+            1008
+          ],
+          [
+            "SPOTIFY",
+            "VISIBLE",
+            1308
+          ]
+        ],
+        "featured": [
+          "come as you are"
+        ],
+        "play": [
+          [
+            "PLAYER",
+            "INPUT",
+            0
+          ],
+          [
+            "PLAYER",
+            "LOCAL",
+            0
+          ],
+          [
+            "PLAYER",
+            "BINDING",
+            23
+          ],
+          [
+            "PLAYER",
+            "LOOKUP",
+            26
+          ],
+          [
+            "YTM",
+            "LOOKUP",
+            0
+          ],
+          [
+            "YTM",
+            "FAILED",
+            3124
+          ],
+          [
+            "PLAYER",
+            "FAILED",
+            3165
+          ]
+        ]
+      },
+      {
+        "block": 1,
+        "term": "time",
+        "events": [
+          [
+            "SPOTIFY",
+            "NETWORK",
+            50
+          ],
+          [
+            "SPOTIFY",
+            "NETWORK",
+            0
+          ],
+          [
+            "SPOTIFY",
+            "PARSE",
+            915
+          ],
+          [
+            "SPOTIFY",
+            "RANK",
+            926
+          ],
+          [
+            "SPOTIFY",
+            "SUCCEEDED",
+            926
+          ],
+          [
+            "SPOTIFY",
+            "VISIBLE",
+            1132
+          ]
+        ],
+        "featured": [
+          "time",
+          "pink floyd",
+          "the dark side of the moon"
+        ]
+      },
+      {
+        "block": 1,
+        "term": "bound 2 slowed",
+        "events": [
+          [
+            "SPOTIFY",
+            "NETWORK",
+            90
+          ],
+          [
+            "SPOTIFY",
+            "NETWORK",
+            31
+          ],
+          [
+            "SPOTIFY",
+            "PARSE",
+            1018
+          ],
+          [
+            "SPOTIFY",
+            "RANK",
+            1030
+          ],
+          [
+            "SPOTIFY",
+            "SUCCEEDED",
+            1030
+          ],
+          [
+            "SPOTIFY",
+            "VISIBLE",
+            1216
+          ]
+        ],
+        "featured": [
+          "bound 2",
+          "slowed"
+        ]
+      },
+      {
+        "block": 1,
+        "term": "pink floyd",
+        "events": [
+          [
+            "SPOTIFY",
+            "NETWORK",
+            51
+          ],
+          [
+            "SPOTIFY",
+            "NETWORK",
+            0
+          ],
+          [
+            "SPOTIFY",
+            "PARSE",
+            821
+          ],
+          [
+            "SPOTIFY",
+            "RANK",
+            841
+          ],
+          [
+            "SPOTIFY",
+            "SUCCEEDED",
+            843
+          ],
+          [
+            "SPOTIFY",
+            "VISIBLE",
+            1020
+          ]
+        ],
+        "featured": [
+          "pink floyd"
+        ]
+      },
+      {
+        "block": 1,
+        "term": "the dark side of the moon",
+        "events": [
+          [
+            "SPOTIFY",
+            "NETWORK",
+            42
+          ],
+          [
+            "SPOTIFY",
+            "NETWORK",
+            1
+          ],
+          [
+            "SPOTIFY",
+            "PARSE",
+            1225
+          ],
+          [
+            "SPOTIFY",
+            "RANK",
+            1282
+          ],
+          [
+            "SPOTIFY",
+            "SUCCEEDED",
+            1282
+          ],
+          [
+            "SPOTIFY",
+            "VISIBLE",
+            1511
+          ]
+        ],
+        "featured": [
+          "pink floyd",
+          "the dark side of the moon"
+        ]
+      },
+      {
+        "block": 1,
+        "term": "daft punk get lucky",
+        "events": [
+          [
+            "SPOTIFY",
+            "NETWORK",
+            61
+          ],
+          [
+            "SPOTIFY",
+            "NETWORK",
+            0
+          ],
+          [
+            "SPOTIFY",
+            "PARSE",
+            997
+          ],
+          [
+            "SPOTIFY",
+            "RANK",
+            1010
+          ],
+          [
+            "SPOTIFY",
+            "SUCCEEDED",
+            1011
+          ],
+          [
+            "SPOTIFY",
+            "VISIBLE",
+            1443
+          ]
+        ],
+        "featured": [
+          "get lucky"
+        ],
+        "play": [
+          [
+            "PLAYER",
+            "INPUT",
+            0
+          ],
+          [
+            "PLAYER",
+            "LOCAL",
+            0
+          ],
+          [
+            "PLAYER",
+            "BINDING",
+            10
+          ],
+          [
+            "PLAYER",
+            "LOOKUP",
+            13
+          ],
+          [
+            "YTM",
+            "LOOKUP",
+            0
+          ],
+          [
+            "YTM",
+            "SUCCEEDED",
+            2854
+          ],
+          [
+            "PLAYER",
+            "ACCESS",
+            3015
+          ],
+          [
+            "PLAYER",
+            "FAILED",
+            3311
+          ]
+        ]
+      },
+      {
+        "block": 2,
+        "term": "time",
+        "events": [
+          [
+            "SPOTIFY",
+            "NETWORK",
+            72
+          ],
+          [
+            "SPOTIFY",
+            "NETWORK",
+            1
+          ],
+          [
+            "SPOTIFY",
+            "PARSE",
+            1058
+          ],
+          [
+            "SPOTIFY",
+            "RANK",
+            1071
+          ],
+          [
+            "SPOTIFY",
+            "SUCCEEDED",
+            1071
+          ],
+          [
+            "SPOTIFY",
+            "VISIBLE",
+            1237
+          ]
+        ],
+        "featured": [
+          "time",
+          "pink floyd",
+          "the dark side of the moon"
+        ]
+      },
+      {
+        "block": 2,
+        "term": "bound 2 slowed",
+        "events": [
+          [
+            "SPOTIFY",
+            "NETWORK",
+            51
+          ],
+          [
+            "SPOTIFY",
+            "NETWORK",
+            1
+          ],
+          [
+            "SPOTIFY",
+            "PARSE",
+            999
+          ],
+          [
+            "SPOTIFY",
+            "RANK",
+            1010
+          ],
+          [
+            "SPOTIFY",
+            "SUCCEEDED",
+            1010
+          ],
+          [
+            "SPOTIFY",
+            "VISIBLE",
+            1174
+          ]
+        ],
+        "featured": [
+          "bound 2",
+          "slowed"
+        ]
+      },
+      {
+        "block": 2,
+        "term": "pink floyd",
+        "events": [
+          [
+            "SPOTIFY",
+            "NETWORK",
+            76
+          ],
+          [
+            "SPOTIFY",
+            "NETWORK",
+            0
+          ],
+          [
+            "SPOTIFY",
+            "PARSE",
+            1090
+          ],
+          [
+            "SPOTIFY",
+            "RANK",
+            1119
+          ],
+          [
+            "SPOTIFY",
+            "SUCCEEDED",
+            1119
+          ],
+          [
+            "SPOTIFY",
+            "VISIBLE",
+            1321
+          ]
+        ],
+        "featured": [
+          "pink floyd"
+        ]
+      },
+      {
+        "block": 2,
+        "term": "the dark side of the moon",
+        "events": [
+          [
+            "SPOTIFY",
+            "NETWORK",
+            62
+          ],
+          [
+            "SPOTIFY",
+            "NETWORK",
+            6
+          ],
+          [
+            "SPOTIFY",
+            "PARSE",
+            960
+          ],
+          [
+            "SPOTIFY",
+            "RANK",
+            970
+          ],
+          [
+            "SPOTIFY",
+            "SUCCEEDED",
+            971
+          ],
+          [
+            "SPOTIFY",
+            "VISIBLE",
+            1231
+          ]
+        ],
+        "featured": [
+          "pink floyd",
+          "the dark side of the moon"
+        ]
+      },
+      {
+        "block": 2,
+        "term": "radiohead creep",
+        "events": [
+          [
+            "SPOTIFY",
+            "NETWORK",
+            75
+          ],
+          [
+            "SPOTIFY",
+            "NETWORK",
+            0
+          ],
+          [
+            "SPOTIFY",
+            "PARSE",
+            1073
+          ],
+          [
+            "SPOTIFY",
+            "RANK",
+            1098
+          ],
+          [
+            "SPOTIFY",
+            "SUCCEEDED",
+            1098
+          ],
+          [
+            "SPOTIFY",
+            "VISIBLE",
+            1362
+          ]
+        ],
+        "featured": [
+          "creep"
+        ],
+        "play": [
+          [
+            "PLAYER",
+            "INPUT",
+            0
+          ],
+          [
+            "PLAYER",
+            "LOCAL",
+            0
+          ],
+          [
+            "PLAYER",
+            "BINDING",
+            24
+          ],
+          [
+            "PLAYER",
+            "LOOKUP",
+            26
+          ],
+          [
+            "YTM",
+            "LOOKUP",
+            0
+          ],
+          [
+            "YTM",
+            "FAILED",
+            3631
+          ],
+          [
+            "PLAYER",
+            "FAILED",
+            3690
+          ]
+        ]
+      }
+    ],
+    "after": [
+      {
+        "block": 0,
+        "term": "time",
+        "events": [
+          [
+            "YTM",
+            "NETWORK",
+            55
+          ],
+          [
+            "YTM",
+            "NETWORK",
+            1
+          ],
+          [
+            "YTM",
+            "PARSE",
+            728
+          ],
+          [
+            "YTM",
+            "RANK",
+            733
+          ],
+          [
+            "YTM",
+            "SUCCEEDED",
+            733
+          ],
+          [
+            "YTM",
+            "VISIBLE",
+            1215
+          ]
+        ],
+        "featured": [
+          "time",
+          "pink floyd"
+        ]
+      },
+      {
+        "block": 0,
+        "term": "bound 2 slowed",
+        "events": [
+          [
+            "YTM",
+            "NETWORK",
+            73
+          ],
+          [
+            "YTM",
+            "NETWORK",
+            0
+          ],
+          [
+            "YTM",
+            "PARSE",
+            720
+          ],
+          [
+            "YTM",
+            "RANK",
+            730
+          ],
+          [
+            "YTM",
+            "SUCCEEDED",
+            730
+          ],
+          [
+            "YTM",
+            "VISIBLE",
+            1174
+          ]
+        ],
+        "featured": []
+      },
+      {
+        "block": 0,
+        "term": "pink floyd",
+        "events": [
+          [
+            "YTM",
+            "NETWORK",
+            65
+          ],
+          [
+            "YTM",
+            "NETWORK",
+            1
+          ],
+          [
+            "YTM",
+            "PARSE",
+            669
+          ],
+          [
+            "YTM",
+            "RANK",
+            675
+          ],
+          [
+            "YTM",
+            "SUCCEEDED",
+            675
+          ],
+          [
+            "YTM",
+            "VISIBLE",
+            943
+          ]
+        ],
+        "featured": [
+          "pink floyd"
+        ]
+      },
+      {
+        "block": 0,
+        "term": "the dark side of the moon",
+        "events": [
+          [
+            "YTM",
+            "NETWORK",
+            66
+          ],
+          [
+            "YTM",
+            "NETWORK",
+            0
+          ],
+          [
+            "YTM",
+            "PARSE",
+            763
+          ],
+          [
+            "YTM",
+            "RANK",
+            771
+          ],
+          [
+            "YTM",
+            "SUCCEEDED",
+            771
+          ],
+          [
+            "YTM",
+            "VISIBLE",
+            1036
+          ]
+        ],
+        "featured": [
+          "pink floyd",
+          "the dark side of the moon"
+        ]
+      },
+      {
+        "block": 0,
+        "term": "nirvana come as you are",
+        "events": [
+          [
+            "YTM",
+            "NETWORK",
+            76
+          ],
+          [
+            "YTM",
+            "NETWORK",
+            0
+          ],
+          [
+            "YTM",
+            "PARSE",
+            794
+          ],
+          [
+            "YTM",
+            "RANK",
+            799
+          ],
+          [
+            "YTM",
+            "SUCCEEDED",
+            800
+          ],
+          [
+            "YTM",
+            "VISIBLE",
+            1235
+          ]
+        ],
+        "featured": [
+          "come as you are"
+        ],
+        "play": [
+          [
+            "PLAYER",
+            "INPUT",
+            0
+          ],
+          [
+            "PLAYER",
+            "LOCAL",
+            0
+          ],
+          [
+            "PLAYER",
+            "BINDING",
+            0
+          ],
+          [
+            "PLAYER",
+            "ACCESS",
+            131
+          ],
+          [
+            "PLAYER",
+            "FAILED",
+            404
+          ]
+        ],
+        "failure": [
+          "auth"
+        ]
+      },
+      {
+        "block": 1,
+        "term": "time",
+        "events": [
+          [
+            "YTM",
+            "NETWORK",
+            36
+          ],
+          [
+            "YTM",
+            "NETWORK",
+            0
+          ],
+          [
+            "YTM",
+            "PARSE",
+            1027
+          ],
+          [
+            "YTM",
+            "RANK",
+            1033
+          ],
+          [
+            "YTM",
+            "SUCCEEDED",
+            1033
+          ],
+          [
+            "YTM",
+            "VISIBLE",
+            1213
+          ]
+        ],
+        "featured": [
+          "time",
+          "pink floyd"
+        ]
+      },
+      {
+        "block": 1,
+        "term": "bound 2 slowed",
+        "events": [
+          [
+            "YTM",
+            "NETWORK",
+            106
+          ],
+          [
+            "YTM",
+            "NETWORK",
+            0
+          ],
+          [
+            "YTM",
+            "PARSE",
+            666
+          ],
+          [
+            "YTM",
+            "RANK",
+            675
+          ],
+          [
+            "YTM",
+            "SUCCEEDED",
+            675
+          ],
+          [
+            "YTM",
+            "VISIBLE",
+            990
+          ]
+        ],
+        "featured": []
+      },
+      {
+        "block": 1,
+        "term": "pink floyd",
+        "events": [
+          [
+            "YTM",
+            "NETWORK",
+            26
+          ],
+          [
+            "YTM",
+            "NETWORK",
+            0
+          ],
+          [
+            "YTM",
+            "PARSE",
+            697
+          ],
+          [
+            "YTM",
+            "RANK",
+            715
+          ],
+          [
+            "YTM",
+            "SUCCEEDED",
+            716
+          ],
+          [
+            "YTM",
+            "VISIBLE",
+            901
+          ]
+        ],
+        "featured": [
+          "pink floyd"
+        ]
+      },
+      {
+        "block": 1,
+        "term": "the dark side of the moon",
+        "events": [
+          [
+            "YTM",
+            "NETWORK",
+            45
+          ],
+          [
+            "YTM",
+            "NETWORK",
+            0
+          ],
+          [
+            "YTM",
+            "PARSE",
+            715
+          ],
+          [
+            "YTM",
+            "RANK",
+            722
+          ],
+          [
+            "YTM",
+            "SUCCEEDED",
+            722
+          ],
+          [
+            "YTM",
+            "VISIBLE",
+            915
+          ]
+        ],
+        "featured": [
+          "pink floyd",
+          "the dark side of the moon"
+        ]
+      },
+      {
+        "block": 1,
+        "term": "daft punk get lucky",
+        "events": [
+          [
+            "YTM",
+            "NETWORK",
+            74
+          ],
+          [
+            "YTM",
+            "NETWORK",
+            0
+          ],
+          [
+            "YTM",
+            "PARSE",
+            700
+          ],
+          [
+            "YTM",
+            "RANK",
+            706
+          ],
+          [
+            "YTM",
+            "SUCCEEDED",
+            707
+          ],
+          [
+            "YTM",
+            "VISIBLE",
+            1036
+          ]
+        ],
+        "featured": [
+          "get lucky"
+        ],
+        "play": [
+          [
+            "PLAYER",
+            "INPUT",
+            0
+          ],
+          [
+            "PLAYER",
+            "LOCAL",
+            1
+          ],
+          [
+            "PLAYER",
+            "BINDING",
+            1
+          ],
+          [
+            "PLAYER",
+            "ACCESS",
+            42
+          ],
+          [
+            "PLAYER",
+            "FAILED",
+            258
+          ]
+        ],
+        "failure": [
+          "auth"
+        ]
+      },
+      {
+        "block": 2,
+        "term": "time",
+        "events": [
+          [
+            "YTM",
+            "NETWORK",
+            55
+          ],
+          [
+            "YTM",
+            "NETWORK",
+            0
+          ],
+          [
+            "YTM",
+            "PARSE",
+            648
+          ],
+          [
+            "YTM",
+            "RANK",
+            652
+          ],
+          [
+            "YTM",
+            "SUCCEEDED",
+            652
+          ],
+          [
+            "YTM",
+            "VISIBLE",
+            819
+          ]
+        ],
+        "featured": [
+          "time",
+          "pink floyd"
+        ]
+      },
+      {
+        "block": 2,
+        "term": "bound 2 slowed",
+        "events": [
+          [
+            "YTM",
+            "NETWORK",
+            60
+          ],
+          [
+            "YTM",
+            "NETWORK",
+            0
+          ],
+          [
+            "YTM",
+            "PARSE",
+            688
+          ],
+          [
+            "YTM",
+            "RANK",
+            696
+          ],
+          [
+            "YTM",
+            "SUCCEEDED",
+            696
+          ],
+          [
+            "YTM",
+            "VISIBLE",
+            982
+          ]
+        ],
+        "featured": []
+      },
+      {
+        "block": 2,
+        "term": "pink floyd",
+        "events": [
+          [
+            "YTM",
+            "NETWORK",
+            47
+          ],
+          [
+            "YTM",
+            "NETWORK",
+            1
+          ],
+          [
+            "YTM",
+            "PARSE",
+            654
+          ],
+          [
+            "YTM",
+            "RANK",
+            660
+          ],
+          [
+            "YTM",
+            "SUCCEEDED",
+            660
+          ],
+          [
+            "YTM",
+            "VISIBLE",
+            865
+          ]
+        ],
+        "featured": [
+          "pink floyd"
+        ]
+      },
+      {
+        "block": 2,
+        "term": "the dark side of the moon",
+        "events": [
+          [
+            "YTM",
+            "NETWORK",
+            71
+          ],
+          [
+            "YTM",
+            "NETWORK",
+            7
+          ],
+          [
+            "YTM",
+            "PARSE",
+            670
+          ],
+          [
+            "YTM",
+            "RANK",
+            683
+          ],
+          [
+            "YTM",
+            "SUCCEEDED",
+            684
+          ],
+          [
+            "YTM",
+            "VISIBLE",
+            884
+          ]
+        ],
+        "featured": [
+          "pink floyd",
+          "the dark side of the moon"
+        ]
+      },
+      {
+        "block": 2,
+        "term": "radiohead creep",
+        "events": [
+          [
+            "YTM",
+            "NETWORK",
+            88
+          ],
+          [
+            "YTM",
+            "NETWORK",
+            0
+          ],
+          [
+            "YTM",
+            "PARSE",
+            855
+          ],
+          [
+            "YTM",
+            "RANK",
+            888
+          ],
+          [
+            "YTM",
+            "SUCCEEDED",
+            888
+          ],
+          [
+            "YTM",
+            "VISIBLE",
+            1215
+          ]
+        ],
+        "featured": [
+          "creep"
+        ],
+        "play": [
+          [
+            "PLAYER",
+            "INPUT",
+            0
+          ],
+          [
+            "PLAYER",
+            "LOCAL",
+            0
+          ],
+          [
+            "PLAYER",
+            "BINDING",
+            0
+          ],
+          [
+            "PLAYER",
+            "ACCESS",
+            61
+          ],
+          [
+            "PLAYER",
+            "FAILED",
+            248
+          ]
+        ],
+        "failure": [
+          "auth"
+        ]
+      }
+    ]
+  },
+  "inventory": {
+    "before": {
+      "tracks": 1179,
+      "spotify": 1072,
+      "youtube": 393,
+      "localLikes": 24,
+      "paths": 0,
+      "manual": 0,
+      "bindings": 2,
+      "downloaded": 0,
+      "version": 57,
+      "quickCheck": true,
+      "playlists": 38,
+      "playlist_tracks": 1125,
+      "download_queue": 0
+    },
+    "after": {
+      "tracks": 1182,
+      "spotify": 1072,
+      "youtube": 396,
+      "localLikes": 24,
+      "paths": 0,
+      "manual": 0,
+      "bindings": 2,
+      "downloaded": 0,
+      "version": 57,
+      "quickCheck": true,
+      "playlists": 38,
+      "playlist_tracks": 1125,
+      "download_queue": 0
+    },
+    "unchanged": {
+      "playlists": true,
+      "playlist_tracks": true,
+      "download_queue": true,
+      "spotify": true,
+      "original": false
+    },
+    "exception": {
+      "changes": 1,
+      "field": "album",
+      "wasEmpty": true,
+      "spotify": false,
+      "likedLocally": false,
+      "verifiedByReplayingOriginalDigestInMemory": true
+    },
+    "trackProjection": [
+      "id",
+      "title",
+      "artist",
+      "album",
+      "duration_ms",
+      "spotify_uri",
+      "youtube_id",
+      "file_path",
+      "match_picked_at",
+      "recording_binding",
+      "stash_liked_at",
+      "spotify_saved_at",
+      "ytmusic_saved_at"
+    ]
+  },
+  "functional": {
+    "bound 2 slowed": {
+      "rows": [
+        [
+          515,
+          [
+            "confirmam"
+          ]
+        ],
+        [
+          708,
+          [
+            "vídeo",
+            "vídeos musicais"
+          ]
+        ],
+        [
+          835,
+          [
+            "slowed",
+            "bound 2"
+          ]
+        ],
+        [
+          1011,
+          [
+            "slowed",
+            "bound 2"
+          ]
+        ],
+        [
+          1181,
+          [
+            "slowed",
+            "bound 2"
+          ]
+        ],
+        [
+          1357,
+          [
+            "slowed",
+            "bound 2",
+            "instrumental"
+          ]
+        ],
+        [
+          1530,
+          [
+            "slowed",
+            "bound 2"
+          ]
+        ],
+        [
+          1703,
+          [
+            "slowed",
+            "bound 2"
+          ]
+        ],
+        [
+          1753,
+          [
+            "slowed"
+          ]
+        ]
+      ],
+      "web": false,
+      "spotify": false,
+      "visible": true
+    },
+    "duality live": {
+      "rows": [
+        [
+          683,
+          [
+            "youtube music"
+          ]
+        ],
+        [
+          727,
+          [
+            "duality",
+            "live"
+          ]
+        ],
+        [
+          792,
+          [
+            "slipknot"
+          ]
+        ],
+        [
+          1033,
+          [
+            "vídeo",
+            "vídeos musicais"
+          ]
+        ],
+        [
+          1163,
+          [
+            "duality",
+            "live",
+            "slipknot"
+          ]
+        ],
+        [
+          1336,
+          [
+            "duality",
+            "live",
+            "slipknot"
+          ]
+        ],
+        [
+          1509,
+          [
+            "duality",
+            "remaster",
+            "slipknot"
+          ]
+        ],
+        [
+          1682,
+          [
+            "duality",
+            "live"
+          ]
+        ]
+      ],
+      "web": false,
+      "spotify": false,
+      "visible": true
+    },
+    "time remastered": {
+      "rows": [
+        [
+          683,
+          [
+            "youtube music"
+          ]
+        ],
+        [
+          727,
+          [
+            "remaster",
+            "time"
+          ]
+        ],
+        [
+          1033,
+          [
+            "vídeo",
+            "vídeos musicais"
+          ]
+        ],
+        [
+          1163,
+          [
+            "remaster",
+            "time",
+            "pink floyd"
+          ]
+        ],
+        [
+          1213,
+          [
+            "pink floyd"
+          ]
+        ],
+        [
+          1336,
+          [
+            "remaster",
+            "time"
+          ]
+        ],
+        [
+          1386,
+          [
+            "pink floyd"
+          ]
+        ],
+        [
+          1509,
+          [
+            "remaster",
+            "time"
+          ]
+        ],
+        [
+          1682,
+          [
+            "time",
+            "pink floyd"
+          ]
+        ]
+      ],
+      "web": false,
+      "spotify": false,
+      "visible": true
+    },
+    "slpiknot duality": {
+      "rows": [
+        [
+          683,
+          [
+            "youtube music"
+          ]
+        ],
+        [
+          727,
+          [
+            "duality",
+            "remaster"
+          ]
+        ],
+        [
+          792,
+          [
+            "slipknot"
+          ]
+        ],
+        [
+          1033,
+          [
+            "vídeo",
+            "vídeos musicais"
+          ]
+        ],
+        [
+          1163,
+          [
+            "duality",
+            "live",
+            "slipknot"
+          ]
+        ],
+        [
+          1336,
+          [
+            "duality",
+            "slipknot"
+          ]
+        ],
+        [
+          1509,
+          [
+            "duality"
+          ]
+        ],
+        [
+          1559,
+          [
+            "slipknot"
+          ]
+        ],
+        [
+          1682,
+          [
+            "duality",
+            "live",
+            "slipknot"
+          ]
+        ]
+      ],
+      "web": false,
+      "spotify": false,
+      "visible": true
+    },
+    "hurts me": {
+      "rows": [
+        [
+          683,
+          [
+            "youtube music"
+          ]
+        ],
+        [
+          727,
+          [
+            "hurts me"
+          ]
+        ],
+        [
+          1033,
+          [
+            "vídeo",
+            "vídeos musicais"
+          ]
+        ],
+        [
+          1163,
+          [
+            "hurts me"
+          ]
+        ],
+        [
+          1336,
+          [
+            "live",
+            "hurts me"
+          ]
+        ],
+        [
+          1509,
+          [
+            "hurts me"
+          ]
+        ],
+        [
+          1682,
+          [
+            "hurts me"
+          ]
+        ]
+      ],
+      "web": false,
+      "spotify": false,
+      "visible": true
+    },
+    "san quentin": {
+      "rows": [
+        [
+          683,
+          [
+            "youtube music"
+          ]
+        ],
+        [
+          727,
+          [
+            "san quentin"
+          ]
+        ],
+        [
+          1033,
+          [
+            "vídeo",
+            "vídeos musicais"
+          ]
+        ],
+        [
+          1163,
+          [
+            "live",
+            "san quentin"
+          ]
+        ],
+        [
+          1336,
+          [
+            "san quentin",
+            "instrumental"
+          ]
+        ],
+        [
+          1509,
+          [
+            "live",
+            "san quentin"
+          ]
+        ],
+        [
+          1670,
+          [
+            "música"
+          ]
+        ],
+        [
+          1808,
+          [
+            "san quentin"
+          ]
+        ]
+      ],
+      "web": false,
+      "spotify": false,
+      "visible": true
+    },
+    "bound 2": {
+      "rows": [
+        [
+          683,
+          [
+            "youtube music"
+          ]
+        ],
+        [
+          727,
+          [
+            "bound 2"
+          ]
+        ],
+        [
+          1033,
+          [
+            "vídeo",
+            "vídeos musicais"
+          ]
+        ],
+        [
+          1163,
+          [
+            "bound 2"
+          ]
+        ],
+        [
+          1333,
+          [
+            "slowed",
+            "bound 2"
+          ]
+        ],
+        [
+          1506,
+          [
+            "slowed",
+            "bound 2"
+          ]
+        ],
+        [
+          1682,
+          [
+            "one"
+          ]
+        ]
+      ],
+      "web": false,
+      "spotify": false,
+      "visible": true
+    },
+    "i love music shekhinah": {
+      "rows": [
+        [
+          652,
+          [
+            "youtube music"
+          ]
+        ],
+        [
+          822,
+          [
+            "shekhinah"
+          ]
+        ],
+        [
+          1033,
+          [
+            "vídeo",
+            "vídeos musicais"
+          ]
+        ],
+        [
+          1213,
+          [
+            "shekhinah"
+          ]
+        ],
+        [
+          1336,
+          [
+            "shekhinah"
+          ]
+        ],
+        [
+          1559,
+          [
+            "shekhinah"
+          ]
+        ],
+        [
+          1670,
+          [
+            "música"
+          ]
+        ]
+      ],
+      "web": false,
+      "spotify": false,
+      "visible": true
+    },
+    "creep acoustic": {
+      "rows": [
+        [
+          683,
+          [
+            "youtube music"
+          ]
+        ],
+        [
+          727,
+          [
+            "acoustic",
+            "creep"
+          ]
+        ],
+        [
+          1041,
+          [
+            "música"
+          ]
+        ],
+        [
+          1352,
+          [
+            "acoustic",
+            "creep"
+          ]
+        ],
+        [
+          1525,
+          [
+            "creep"
+          ]
+        ],
+        [
+          1678,
+          [
+            "vídeo",
+            "vídeos musicais"
+          ]
+        ],
+        [
+          1808,
+          [
+            "acoustic",
+            "creep"
+          ]
+        ]
+      ],
+      "web": false,
+      "spotify": false,
+      "visible": true
+    },
+    "one instrumental": {
+      "rows": [
+        [
+          680,
+          [
+            "youtube music"
+          ]
+        ],
+        [
+          724,
+          [
+            "one",
+            "instrumental"
+          ]
+        ],
+        [
+          1033,
+          [
+            "vídeo",
+            "vídeos musicais"
+          ]
+        ],
+        [
+          1163,
+          [
+            "one",
+            "instrumental"
+          ]
+        ],
+        [
+          1336,
+          [
+            "one",
+            "instrumental"
+          ]
+        ],
+        [
+          1386,
+          [
+            "instrumental"
+          ]
+        ],
+        [
+          1509,
+          [
+            "one"
+          ]
+        ],
+        [
+          1682,
+          [
+            "one"
+          ]
+        ]
+      ],
+      "web": false,
+      "spotify": false,
+      "visible": true
+    }
+  },
+  "tests": {
+    "feature/search": {
+      "com.stash.feature.search.AboutSocialIconTest": {
+        "tests": 3,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.AlbumDiscoveryViewModelQobuzTest": {
+        "tests": 17,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.AlbumDiscoveryViewModelTest": {
+        "tests": 16,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.AlbumFocusTest": {
+        "tests": 5,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.AlbumRegionFallbackWiringTest": {
+        "tests": 4,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.AppleMusicAlbumMetadataLookupTest": {
+        "tests": 3,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.AppleMusicWordmarkLookupTest": {
+        "tests": 7,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.ArtistAtmosphereTest": {
+        "tests": 16,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.ArtistAudienceFormatTest": {
+        "tests": 2,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.ArtistFeaturedAlbumGlassTest": {
+        "tests": 3,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.ArtistFeaturedAlbumSelectionTest": {
+        "tests": 4,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.ArtistHeroLayoutTest": {
+        "tests": 5,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.ArtistHeroPhotoStoreUrlTest": {
+        "tests": 2,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.ArtistPhotoBackdropTest": {
+        "tests": 4,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.ArtistPhotoHeroGeometryTest": {
+        "tests": 3,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.ArtistPhotoPixelMatchTest": {
+        "tests": 3,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.ArtistProfileViewModelTest": {
+        "tests": 15,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.ArtistSectionPositionsTest": {
+        "tests": 3,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.ArtistSocialDisplayNameTest": {
+        "tests": 2,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.ArtistWordmarkLookupTest": {
+        "tests": 8,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.contract.SearchContractTest": {
+        "tests": 16,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.engine.MusicSearchRankingTest": {
+        "tests": 9,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.engine.SearchArtworkLookupTest": {
+        "tests": 6,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.engine.SpotifyHighlightTest": {
+        "tests": 6,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.engine.SpotifySearchTargetTest": {
+        "tests": 3,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.engine.UniversalSearchEngineTest": {
+        "tests": 10,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.engine.UniversalSearchPersistenceTest": {
+        "tests": 3,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.engine.UniversalSearchSessionEngineTest": {
+        "tests": 10,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.engine.YouTubeWebSearchAdapterTest": {
+        "tests": 3,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.FeaturedReleaseArtworkTintTest": {
+        "tests": 6,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.MusicBrainzAlbumDiscoveryTest": {
+        "tests": 3,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.NowPlayingIdTest": {
+        "tests": 4,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.PreviewPrefetcherTest": {
+        "tests": 3,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.RecentSearchDedupeTest": {
+        "tests": 9,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.RecentSearchesStoreTest": {
+        "tests": 12,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.SearchErrorCopyTest": {
+        "tests": 8,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.SearchViewModelTest": {
+        "tests": 7,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.SelectedArtistPhotoUrlTest": {
+        "tests": 1,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.SonoraTrackInteractionTest": {
+        "tests": 3,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.spotify.SpotifyWebCatalogParserTest": {
+        "tests": 5,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.SpotifyArtistPhotoLookupIdentityTest": {
+        "tests": 3,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.SupportUrlTest": {
+        "tests": 4,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.feature.search.UniversalSearchContentTest": {
+        "tests": 14,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      }
+    },
+    "core/media": {
+      "com.stash.core.media.PlaybackResumerTest": {
+        "tests": 7,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.core.media.PlayerRepositorySearchPlayIdentityTest": {
+        "tests": 16,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.core.media.service.StreamingPrefetchTest": {
+        "tests": 9,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.core.media.streaming.RefreshingDataSourceFactoryTest": {
+        "tests": 19,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.core.media.streaming.YouTubeStreamResolverTest": {
+        "tests": 12,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      }
+    },
+    "data/ytmusic": {
+      "com.stash.data.ytmusic.YouTubeWebSearchClientTest": {
+        "tests": 14,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.data.ytmusic.YTMusicCatalogSearchTest": {
+        "tests": 5,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      }
+    },
+    "core/data": {
+      "com.stash.core.data.db.MigrationV56V57Test": {
+        "tests": 1,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      },
+      "com.stash.core.data.sync.workers.DiffWorkerOnlineMembershipTest": {
+        "tests": 4,
+        "skipped": 0,
+        "errors": 0,
+        "failures": 0
+      }
+    }
+  },
+  "apk": {
+    "rollback57.apk": "a22922cfc0dda0d61afdcf1ab6aabf6748c0b7b75877baabfcea98203ebbca7e",
+    "Sonora-YTM-debug.apk": "4c8df6dc263ce0db1a2e592bcc1dd209cd7afffbbe9f723a2551b9a2047fec69"
+  },
+  "base": "7097ba132c82880d570a6eb96a0b58313fd00716",
+  "branch": "codex/sonora-motor-musical-audit",
+  "routes": [
+    "pink floyd {'details': True, 'same': True, 'extra': []}",
+    "the dark side of the moon {'details': True, 'same': True, 'extra': []}",
+    "338 10 []",
+    "589 3 []",
+    "810 8 []",
+    "web [('YOUTUBE', 'INPUT', 0), ('YOUTUBE', 'NETWORK', 0), ('YOUTUBE', 'PARSE', 1766), ('YOUTUBE', 'RANK', 1768), ('YOUTUBE', 'SUCCEEDED', 1768)]",
+    "webRows 22",
+    "return anchor True requests []"
+  ],
+  "anr": {
+    "count": 1,
+    "inputWaitMs": 5002,
+    "main": "HardwareRenderer.syncAndDrawFrame",
+    "render": "BpSurfaceComposer.setTransactionState",
+    "hostFreeMBObservedAfter": 759,
+    "hostFreeMBObservedAfterDaemonStop": 3912,
+    "verifiedCause": false
+  },
+  "preUpdateWebControl": {
+    "result": "AUTH_REQUIRED",
+    "accessMs": 56,
+    "failureMs": 258
+  },
+  "timingNotes": "Warm sequential blocks. Same AVD. NO overlapping build. No continuous host sampling or alternating APK order. PARSE and RANK relative to request. VISIBLE relative to final query input. All time values in ms.",
+  "sourceDigest": {
+    "app/src/main/kotlin/com/stash/app/navigation/StashNavHost.kt": "3cbe1f69692f2c1d092cbe35a8952feb81f9fd2bc8f88e60e49c375ce1479a91",
+    "app/src/main/kotlin/com/stash/app/navigation/TopLevelDestination.kt": "3ea6fb375f051eb7aede6ddad66adc44484b3f5b5573447c64374aaa7c47d5c8",
+    "feature/search/src/main/kotlin/com/stash/feature/search/ArtistProfileViewModel.kt": "cbc63583b64cd8c8b5055d3949d105c9fce0c6a4abc1eb17d10e3ef5e9b6c9b0",
+    "feature/search/src/main/kotlin/com/stash/feature/search/SearchScreen.kt": "17e81484fe3a77d03911c88a9ea651c20eb6be3acf322f4cc65ad69baf34c72d",
+    "feature/search/src/main/kotlin/com/stash/feature/search/SearchViewModel.kt": "c1230daa6893899303537990fce2ff639f41431d10ae3b71892cae5b3141cce7",
+    "feature/search/src/main/kotlin/com/stash/feature/search/contract/SearchContractModels.kt": "e040750631be4b2f56e96e5d8edcfee076491f502560d59c2884b342c56fa34a",
+    "feature/search/src/main/kotlin/com/stash/feature/search/engine/MusicSearchRanking.kt": "023c3a71e0b10c580e9e000c56126a8675473e9812c38fce95730fb94dd0950b",
+    "feature/search/src/main/kotlin/com/stash/feature/search/engine/SpotifyHighlight.kt": "e5844bcde8e9c57ff177e75cef8561a53cb0f693459985d1f4f9047f5cf45022",
+    "feature/search/src/main/kotlin/com/stash/feature/search/engine/UniversalSearchProviders.kt": "bb31f17c2d158528032deb18a23a4a8663155f9f338b20fc8a47963f3953cc52",
+    "feature/search/src/main/kotlin/com/stash/feature/search/engine/UniversalSearchSession.kt": "1ebd3cd2bcced668ba000b477bd7f63d322807400a0467302c88e0ded110ce16",
+    "feature/search/src/main/res/values/strings.xml": "d3469d1921f80445ef4bd63d58a356425aa01ca4a8cbfa43ebeeeaca62f9346f",
+    "feature/search/src/main/res/values-pt-rBR/strings.xml": "54cfbecc2c5b18c268a16869f71050a2009c67f74acae8cb4c78e403ffa6d4c6"
+  }
+}

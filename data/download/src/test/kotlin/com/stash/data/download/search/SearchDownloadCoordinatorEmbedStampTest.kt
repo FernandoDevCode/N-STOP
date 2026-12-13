@@ -16,7 +16,6 @@ import com.stash.core.model.QualityTier
 import com.stash.core.model.Track
 import com.stash.core.model.TrackItem
 import com.stash.data.download.DownloadExecutor
-import com.stash.data.download.jiosaavn.JioSaavnResolver
 import com.stash.data.download.DownloadResult
 import com.stash.data.download.files.FileOrganizer.CommittedTrack
 import com.stash.data.download.lossless.LosslessSourcePreferences
@@ -62,11 +61,8 @@ class SearchDownloadCoordinatorEmbedStampTest {
     private val musicRepository: MusicRepository = mockk(relaxed = true)
     private val blocklistGuard: BlocklistGuard = mockk(relaxed = true)
     private val context: Context = mockk(relaxed = true)
+    init { every { context.noBackupFilesDir } answers { context.cacheDir } }
     private val losslessPrefs: LosslessSourcePreferences = mockk(relaxed = true)
-    private val jioSaavnResolver: JioSaavnResolver = mockk {
-        coEvery { resolve(any(), any()) } returns null
-    }
-    private val losslessUrlDownloader: com.stash.data.download.lossless.LosslessUrlDownloader = mockk()
     private val audioDurationExtractor: com.stash.core.data.audio.AudioDurationExtractor = mockk()
     private val downloadQueueDao: DownloadQueueDao = mockk(relaxed = true)
     private val loudnessMeasurer: com.stash.core.data.audio.LoudnessMeasurer = mockk(relaxed = true)
@@ -90,11 +86,12 @@ class SearchDownloadCoordinatorEmbedStampTest {
         blocklistGuard = blocklistGuard,
         context = context,
         losslessPrefs = losslessPrefs,
-        jioSaavnResolver = jioSaavnResolver,
-        losslessUrlDownloader = losslessUrlDownloader,
         audioDurationExtractor = audioDurationExtractor,
         downloadQueueDao = downloadQueueDao,
-        localFileOps = mockk(relaxed = true) { every { acceptDownloadOrDelete(any()) } returns true },
+        localFileOps = mockk(relaxed = true) {
+            every { acceptDownloadOrDelete(any()) } returns true
+            every { sizeBytes(any()) } returns 20_000L
+        },
         loudnessMeasurer = loudnessMeasurer,
         lyricsFetchTrigger = lyricsFetchTrigger,
         qualityPrefs = qualityPrefs,
@@ -128,7 +125,7 @@ class SearchDownloadCoordinatorEmbedStampTest {
 
         val committed = CommittedTrack(
             filePath = "/library/Sample Artist/Sample.opus",
-            sizeBytes = 4096L,
+            sizeBytes = 20_000L,
         )
         val meta = AudioMetadata(
             durationMs = 200_000L,
@@ -138,12 +135,12 @@ class SearchDownloadCoordinatorEmbedStampTest {
             bitsPerSample = 16,
         )
         coEvery {
-            trackFinalizer.finalizeFile(any(), any(), any(), any())
+            trackFinalizer.finalizeFile(any(), any(), any(), any(), any())
         } returns TrackFinalizer.FinalizeResult.Success(committed, meta)
 
         coEvery { trackDao.findByYoutubeId("vid42abcdef") } returns stubExistingTrackRow()
         coEvery {
-            trackDao.markAsDownloaded(any(), any(), any(), any(), any(), any())
+            trackDao.markExactDownload(any(), any(), any(), any(), any(), any())
         } returns 1
     }
 
@@ -187,11 +184,11 @@ class SearchDownloadCoordinatorEmbedStampTest {
         arrangeYtDlpSuccess()
         val trackSlot = slot<Track>()
         coEvery {
-            trackFinalizer.finalizeFile(any(), capture(trackSlot), any(), any())
+            trackFinalizer.finalizeFile(any(), capture(trackSlot), any(), any(), any())
         } answers {
             val committed = CommittedTrack(
                 filePath = "/library/Drake/Sample.opus",
-                sizeBytes = 4096L,
+                sizeBytes = 20_000L,
             )
             val meta = AudioMetadata(
                 durationMs = 200_000L,
@@ -215,7 +212,7 @@ class SearchDownloadCoordinatorEmbedStampTest {
 
         newSubject().download(item).toList()
 
-        coVerify { trackFinalizer.finalizeFile(any(), any(), any(), any()) }
+        coVerify { trackFinalizer.finalizeFile(any(), any(), any(), any(), any()) }
         assertEquals(
             "albumArtist must flow into the stub Track so MetadataEmbedder " +
                 "writes the actual album-artist credit instead of the per-track credit",

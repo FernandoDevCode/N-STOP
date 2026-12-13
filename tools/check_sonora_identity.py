@@ -61,42 +61,61 @@ for base in roots:
                     line = contents.count("\n", 0, match.start()) + 1
                     fail(source, str(line), match.group(1))
 
+# Every download entry point must use the approved audio routes. Keep the legacy
+# file reader available while blocking a resolver reintroduced through DI or a helper.
+download_root = ROOT / "data/download/src/main/kotlin/com/stash/data/download"
+for route in (
+    download_root / "DownloadManager.kt",
+    download_root / "search/SearchDownloadCoordinator.kt",
+    download_root / "files/SwapCoordinator.kt",
+    ROOT / "feature/sync/src/main/kotlin/com/stash/feature/sync/FailedMatchesViewModel.kt",
+):
+    if not route.exists():
+        VIOLATIONS.append(f"{route.name}: download route could not be inspected")
+        continue
+    body = route.read_text(encoding="utf-8")
+    if re.search(r"(?i)jiosaavn(?:resolver|client)|tryjiosaavndownload|saavncdn[.]com", body):
+        VIOLATIONS.append(f"{route.name}: excluded music provider in download route")
+    if route.name == "DownloadManager.kt" and re.search(r"HybridSearchExecutor|AlbumMatchExecutor|MatchScorer|resolveUrl[(]", body):
+        VIOLATIONS.append(f"{route.name}: unverified candidate selection in the download queue")
+    if route.name == "SearchDownloadCoordinator.kt" and re.search(r"find(?:SameSong|Reusable)ByWords", body):
+        VIOLATIONS.append(f"{route.name}: a selected video may be replaced by a text match")
+    if route.name == "FailedMatchesViewModel.kt" and re.search(r"downloadExecutor[.]download|downloadQueueDao[.]updateStatus", body):
+        VIOLATIONS.append(f"{route.name}: manual approval bypasses the download queue")
+
 # Guard against accidentally retaining user-selectable excluded sources.
-stream = (ROOT / "core/media/src/main/kotlin/com/stash/core/media/streaming/StreamSourceRegistry.kt").read_text()
-start = stream.find("val resolvers =")
-end = stream.find("val hedged =", start)
-if start == -1 or end <= start:
-    VIOLATIONS.append("StreamSourceRegistry: approved resolver list could not be inspected")
-else:
-    roster = stream[start:end]
-    allowed = re.findall(r'add\("([^"]+)"\s+to', roster)
-    if allowed != ["youtube"]:
-        VIOLATIONS.append(f"StreamSourceRegistry: expected YouTube-only chain, got {allowed!r}")
-lossless = (ROOT / "data/download/src/main/kotlin/com/stash/data/download/lossless/LosslessSourceRegistry.kt").read_text()
+stream = (ROOT / "core/media/src/main/kotlin/com/stash/core/media/streaming/StreamSourceRegistry.kt").read_text(encoding="utf-8")
+# Streaming now dispatches directly. Constructor-only compatibility parameters
+# must never be invoked, handed to a roster, or passed to a fallback.
+active_stream = stream.partition("suspend fun resolve(")[2]
+calls = set(re.findall(r"\b(\w+)\s*\.\s*(?:resolve|renew|access)\s*\(", active_stream))
+if calls != {"youtube"} or re.search(r"\b(?:kennyy|qobuz|qbdlx|jiosaavn)\b", active_stream, re.I):
+    VIOLATIONS.append(f"StreamSourceRegistry: expected YouTube-only dispatch, got {sorted(calls)!r}")
+lossless = (ROOT / "data/download/src/main/kotlin/com/stash/data/download/lossless/LosslessSourceRegistry.kt").read_text(encoding="utf-8")
 if not re.search(r"private suspend fun chain\(\): List<LosslessSource>\s*=\s*emptyList\(\)", lossless):
     VIOLATIONS.append("LosslessSourceRegistry: excluded music providers may be reachable")
-home = (ROOT / "feature/home/src/main/kotlin/com/stash/feature/home/HomeViewModel.kt").read_text()
+home = (ROOT / "feature/home/src/main/kotlin/com/stash/feature/home/HomeViewModel.kt").read_text(encoding="utf-8")
 begin = home.find("private val discoveryFlow:")
 finish = home.find("/** Select a genre chip", begin)
 if begin < 0 or finish < begin or re.search(r"homeDiscoveryRepository\.", home[begin:finish]):
     VIOLATIONS.append("HomeViewModel: excluded Qobuz discovery fetch is reachable")
-gradle = (ROOT / "app/build.gradle.kts").read_text()
+gradle = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 if 'buildConfigField("Boolean", "WEB_LINK_ENABLED", "true")' in gradle:
     VIOLATIONS.append("app/build.gradle.kts: unsupported external Stash web sync is enabled")
 
 # Excluded music catalogs must also be unreachable from artist/album flows,
 # background discovery, and restored strict-lossless download preferences.
-weekly = (ROOT / "feature/home/src/main/kotlin/com/stash/feature/home/SonoraWeeklyDiscoveryEngine.kt").read_text()
+weekly = (ROOT / "feature/home/src/main/kotlin/com/stash/feature/home/SonoraWeeklyDiscoveryEngine.kt").read_text(encoding="utf-8")
 if re.search(r"lastfm\s*\.\s*get(?:TagTopTracks|ArtistTopTags)", weekly):
     VIOLATIONS.append("SonoraWeeklyDiscoveryEngine: active Last.fm catalog request")
-discography = (ROOT / "data/download/src/main/kotlin/com/stash/data/download/lossless/qbdlx/QobuzDiscographyProvider.kt").read_text()
+discography = (ROOT / "data/download/src/main/kotlin/com/stash/data/download/lossless/qbdlx/QobuzDiscographyProvider.kt").read_text(encoding="utf-8")
 active_merge = discography.split("override suspend fun mergeInto(", 1)[-1].split("private fun unchanged(", 1)[0]
 if "apiClient." in active_merge:
     VIOLATIONS.append("QobuzDiscographyProvider: restored artist route may query Qobuz")
-album_cache = (ROOT / "core/data/src/main/kotlin/com/stash/core/data/cache/AlbumCache.kt").read_text()
+album_cache = (ROOT / "core/data/src/main/kotlin/com/stash/core/data/cache/AlbumCache.kt").read_text(encoding="utf-8")
 if re.search(r"AlbumSource\.QOBUZ(?:_PLAYLIST)?\s*->\s*qobuzFetcher\.", album_cache):
     VIOLATIONS.append("AlbumCache: restored Qobuz album route may call excluded provider")
-prefs = (ROOT / "data/download/src/main/kotlin/com/stash/data/download/lossless/LosslessSourcePreferences.kt").read_text()
+prefs = (ROOT / "data/download/src/main/kotlin/com/stash/data/download/lossless/LosslessSourcePreferences.kt").read_text(encoding="utf-8")
 if "val enabled: Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false)" not in prefs:
     VIOLATIONS.append("LosslessSourcePreferences: old strict-FLAC flag may block downloads")
 if "val youtubeFallbackEnabled: Flow<Boolean> = kotlinx.coroutines.flow.flowOf(true)" not in prefs:

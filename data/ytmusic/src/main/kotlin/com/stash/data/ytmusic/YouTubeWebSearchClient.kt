@@ -131,7 +131,7 @@ class YouTubeWebSearchClient(
             .header("Origin", origin).header("Referer", "$origin/")
             .header("X-YouTube-Client-Name", "1").header("X-YouTube-Client-Version", config.version)
             .post(body.toString().toRequestBody("application/json".toMediaType())).build(), "search")
-        return parse(response, rankOffset)
+        return parse(response, rankOffset, requireSearchFeed = true)
     }
 
     private fun String.toHttpUrlBuilder(key: String): String =
@@ -166,7 +166,7 @@ class YouTubeWebSearchClient(
         }
     }
 
-    internal fun parse(raw: String, rankOffset: Int = 0): YouTubeWebSearchPage {
+    internal fun parse(raw: String, rankOffset: Int = 0, requireSearchFeed: Boolean = false): YouTubeWebSearchPage {
         val root = json.parseToJsonElement(raw)
         require(root is JsonObject) { "Expected a YouTube response object" }
         val videos = mutableListOf<YouTubeWebVideo>()
@@ -209,7 +209,11 @@ class YouTubeWebSearchClient(
                 (it as? JsonObject)?.obj("appendContinuationItemsAction")
                     ?.takeIf { action -> action.string("targetId") == "search-feed" }
             }
-            (searchList?.get("continuationItems") as? JsonArray)?.let(::readItems)
+            val items = searchList?.get("continuationItems") as? JsonArray
+            if (items == null && requireSearchFeed) {
+                throw YouTubeWebTransportException("parse", IOException("Unrecognized search response"))
+            }
+            items?.let(::readItems)
         }
         return YouTubeWebSearchPage(videos, token, rank)
     }

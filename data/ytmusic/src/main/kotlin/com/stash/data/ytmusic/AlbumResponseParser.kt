@@ -54,7 +54,7 @@ internal object AlbumResponseParser {
         )
 
         var tracks = emptyList<TrackSummary>()
-        var verifiedAudioTrackIds = emptySet<String>()
+        var audioProvenance = emptyMap<String, AudioProvenance>()
         var moreByArtist = emptyList<AlbumSummary>()
 
         val secondarySections = twoColumn?.navigatePath(
@@ -65,7 +65,7 @@ internal object AlbumResponseParser {
             obj["musicShelfRenderer"]?.asObject()?.let { shelf ->
                 if (tracks.isEmpty()) {
                     tracks = parseTracksFromShelf(shelf, fallbackArtist = artist)
-                    verifiedAudioTrackIds = verifiedAudioIds(shelf)
+                    audioProvenance = audioProvenance(shelf)
                 }
             }
             obj["musicCarouselShelfRenderer"]?.asObject()?.let { carousel ->
@@ -85,7 +85,7 @@ internal object AlbumResponseParser {
                 obj["musicShelfRenderer"]?.asObject()?.let { shelf ->
                     if (tracks.isEmpty()) {
                         tracks = parseTracksFromShelf(shelf, fallbackArtist = artist)
-                        verifiedAudioTrackIds = verifiedAudioIds(shelf)
+                        audioProvenance = audioProvenance(shelf)
                     }
                 }
                 obj["musicCarouselShelfRenderer"]?.asObject()?.let { carousel ->
@@ -103,11 +103,12 @@ internal object AlbumResponseParser {
             year = year,
             tracks = tracks,
             moreByArtist = moreByArtist,
-            verifiedAudioTrackIds = verifiedAudioTrackIds,
+            verifiedAudioTrackIds = audioProvenance.filterValues { it == AudioProvenance.ART_TRACK }.keys,
+            audioProvenanceById = audioProvenance,
         )
     }
 
-    private fun verifiedAudioIds(shelf: JsonObject): Set<String> = shelf["contents"]?.asArray().orEmpty()
+    private fun audioProvenance(shelf: JsonObject): Map<String, AudioProvenance> = shelf["contents"]?.asArray().orEmpty()
         .mapNotNull { item ->
             val row = item.asObject()?.get("musicResponsiveListItemRenderer")?.asObject() ?: return@mapNotNull null
             val endpoints = listOfNotNull(
@@ -119,8 +120,14 @@ internal object AlbumResponseParser {
                     "playNavigationEndpoint", "watchEndpoint")?.asObject(),
             )
             val id = parseTrackSummaryFromListItem(row)?.videoId ?: return@mapNotNull null
-            id.takeIf { endpoints.verifiedAudioFor(it) }
-        }.toSet()
+            id to endpoints.audioProvenanceFor(id)
+        }.groupBy({ it.first }, { it.second }).mapValues { (_, evidence) ->
+            when {
+                AudioProvenance.CONFLICTING_CONTENT in evidence -> AudioProvenance.CONFLICTING_CONTENT
+                AudioProvenance.ART_TRACK in evidence -> AudioProvenance.ART_TRACK
+                else -> AudioProvenance.UNSPECIFIED
+            }
+        }
 
     /**
      * In `musicResponsiveHeaderRenderer`, the artist lives in

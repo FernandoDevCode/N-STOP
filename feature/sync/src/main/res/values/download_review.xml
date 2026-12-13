@@ -1,0 +1,17 @@
+<resources>
+    <string name="review_download_title">Approve and download?</string>
+    <string name="review_download_body">Tracks selected for offline listening (%1$d). Only download audio you have permission to save.</string>
+    <string name="review_download_confirm">Approve and download</string>
+    <string name="review_download_cancel">Cancel</string>
+    <string name="download_failure_auth">Sign in again</string>
+    <string name="download_failure_storage">Storage unavailable</string>
+    <string name="download_failure_network">Connection failed</string>
+    <string name="download_failure_unavailable">Audio unavailable</string>
+    <string name="download_failure_encoding">Encoding failed</string>
+    <string name="download_failure_lookup">Recording lookup incomplete</string>
+    <string name="download_failure_restricted">Access restricted</string>
+    <string name="download_failure_file">Invalid audio file</string>
+    <string name="download_failure_target">The recording changed. Review your choice.</string>
+    <string name="download_failure_persistence">Unable to save to the library</string>
+    <string name="download_failure_unknown">Unknown error</string>
+</resources>

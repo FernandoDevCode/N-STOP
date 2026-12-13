@@ -215,12 +215,18 @@ internal fun parseTrackSummaryFromListItem(
         ?.firstArray()?.firstOrNull()?.asObject()
         ?.get("text")?.asString()
 
+    val directDuration = renderer["playlistItemData"]?.asObject()
+        ?.takeIf { it["videoId"]?.asString() == videoId }
+        ?.get("lengthSeconds")?.asString()?.toLongOrNull()?.takeIf { it > 0 }?.toDouble()
+    val durationSeconds = durationText?.let(::parseDurationToSeconds)?.takeIf { it > 0 }
+        ?: subtitle.durationSeconds.takeIf { it > 0 }
+        ?: directDuration ?: 0.0
     return TrackSummary(
         videoId = videoId,
         title = title,
         artist = artist,
         album = album,
-        durationSeconds = durationText?.let(::parseDurationToSeconds) ?: subtitle.durationSeconds,
+        durationSeconds = durationSeconds,
         thumbnailUrl = thumbnailUrl,
     )
 }

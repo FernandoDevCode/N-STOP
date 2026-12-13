@@ -13,6 +13,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -166,5 +170,30 @@ class StreamSourceRegistryTest {
         assertThat(outcome.getOrNull()).isNull()
         assertThat(log.recentResolves().single().servedBy).isEqualTo("none (timed out)")
         verifyNoExcludedSources()
+    }
+
+    @Test
+    fun cancellingFirstConsumerKeepsExtractionUntilTheLastConsumerLeaves() = runTest {
+        val resolver = registry(StandardTestDispatcher(testScheduler))
+        val entered = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        val selected = track().copy(youtubeId = "ABCDEFGHIJK")
+        coEvery { youtube.resolve(any(), any()) } coAnswers {
+            entered.complete(Unit)
+            try { awaitCancellation() } finally { stopped.complete(Unit) }
+        }
+        val first = async { resolver.resolve(selected) }
+        entered.await()
+        val second = async { resolver.resolve(selected.copy(id = 2L)) }
+        runCurrent()
+        first.cancel()
+        runCurrent()
+        assertThat(stopped.isCompleted).isFalse()
+        second.cancel()
+        runCurrent()
+        assertThat(stopped.isCompleted).isTrue()
+        coVerify(exactly = 1) { youtube.resolve(any(), any()) }
+        coEvery { youtube.resolve(any(), any()) } returns stream()
+        assertThat(resolver.resolve(selected)).isNotNull()
     }
 }

@@ -33,11 +33,13 @@ data class SearchSourceSelection(
     val isPinned: Boolean = false,
     val spotifyPrimary: Boolean = false,
 ) {
-    // Search sources are fixed: Music in YTM, videos in YouTube WEB.
+    // Production always opens the native music catalog. WEB requires explicit demand.
     // Normalize all old Spotify/pinned choices without touching stored catalog identities.
     fun normalizedVisibleFilters(): SearchSourceSelection = copy(enabled = activeCatalogs, isPinned = false)
 
-    val activeCatalogs: Set<CatalogSource> get() = if (spotifyPrimary) setOf(CatalogSource.SPOTIFY, CatalogSource.YOUTUBE) else DefaultSearchSources
+    val musicCatalog: CatalogSource
+        get() = if (spotifyPrimary) CatalogSource.SPOTIFY else CatalogSource.YOUTUBE_MUSIC
+    val activeCatalogs: Set<CatalogSource> get() = setOf(musicCatalog, CatalogSource.YOUTUBE)
 
     companion object {
         val Default = SearchSourceSelection()
@@ -95,6 +97,7 @@ data class UniversalSearchResult(
     val explicitKnown: Boolean = true,
     // Top-only hits must not change the provider's separate category order.
     val inCategory: Boolean = true,
+    val isrc: String? = null,
 ) {
     val stableKey: String = "${identity.source.name}:${type.name}:${identity.catalogId}"
 
@@ -125,10 +128,19 @@ data class UniversalSearchResult(
     fun supports(action: SearchResultAction): Boolean = action in supportedActions
 }
 
+enum class CatalogFailure { TIMEOUT, BUSY, INVALID_RESPONSE, UNKNOWN }
+
 enum class UnavailableReason {
     AUTHENTICATION_REQUIRED,
     NOT_IMPLEMENTED,
     SERVICE_DISABLED,
+}
+
+/** Only the session that received this cursor can consume it. Never persist or log its token. */
+class VideoContinuation(internal val token: String, internal val nextRank: Int) {
+    init {
+        require(token.isNotBlank() && nextRank >= 0)
+    }
 }
 
 sealed interface SourceSearchState {
@@ -150,13 +162,15 @@ sealed interface SourceSearchState {
     data class Data(
         val query: String,
         val items: List<UniversalSearchResult>,
-        val nextOffsets: Map<SearchResultType, Int> = emptyMap(),
-        val loadingPages: Set<SearchResultType> = emptySet(),
-        val pageErrors: Set<SearchResultType> = emptySet(),
+        val nextPage: VideoContinuation? = null,
+        val loadingPage: Boolean = false,
+        val pageError: Error? = null,
     ) : SourceSearchState {
         init {
             require(query.isNotBlank()) { "Data query must not be blank" }
-            require(items.isNotEmpty() || nextOffsets.isNotEmpty()) { "Data must contain an item or continuation" }
+            require(items.isNotEmpty() || nextPage != null) { "Data must contain an item or continuation" }
+            require(!loadingPage || (nextPage != null && pageError == null))
+            require(pageError == null || (nextPage != null && pageError.query == query))
         }
     }
 
@@ -179,6 +193,7 @@ sealed interface SourceSearchState {
         val query: String,
         val message: String,
         val canRetry: Boolean,
+        val kind: CatalogFailure = CatalogFailure.UNKNOWN,
     ) : SourceSearchState {
         init {
             require(query.isNotBlank()) { "Error query must not be blank" }
@@ -227,6 +242,8 @@ data class UniversalSearchUiState(
     val artworkOverrides: Map<String, String> = emptyMap(),
     /** Local taste affects previews only, never catalog identity or provider rank. */
     val personalizedPreviewKeys: List<String> = emptyList(),
+    /** Ephemeral, scoped to the current query in one navigation entry. */
+    val generation: Long = 0,
 ) {
     init {
         val resultsBySource = sourceStates.mapValues { (_, state) -> state.visibleItems().toHashSet() }
@@ -257,7 +274,8 @@ data class UniversalSearchUiState(
     val hasPartialSuccess: Boolean
         get() = orderedResults.isNotEmpty() && selection.activeCatalogs.any { source ->
             sourceStates[source] is SourceSearchState.Error ||
-                sourceStates[source] is SourceSearchState.Unavailable
+                sourceStates[source] is SourceSearchState.Unavailable ||
+                (sourceStates[source] as? SourceSearchState.Data)?.pageError != null
         }
 
     private fun SourceSearchState.queryOrNull(): String? = when (this) {

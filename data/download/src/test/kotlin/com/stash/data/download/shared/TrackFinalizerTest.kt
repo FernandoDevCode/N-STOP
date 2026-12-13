@@ -51,7 +51,7 @@ class TrackFinalizerTest {
             firstArg()
         }
         coEvery {
-            fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any())
+            fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any(), asNewFile = true)
         } returns FileOrganizer.CommittedTrack("/library/Drake/x.flac", 100)
         coEvery { audioExtractor.extract(any()) } returns null
 
@@ -77,7 +77,7 @@ class TrackFinalizerTest {
             firstArg()
         }
         coEvery {
-            fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any())
+            fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any(), asNewFile = true)
         } returns FileOrganizer.CommittedTrack("/library/Drake/x.flac", 100)
         coEvery { audioExtractor.extract(any()) } returns null
 
@@ -94,7 +94,7 @@ class TrackFinalizerTest {
 
     @Test fun `finalizeFile propagates cancellation from commit`() = runTest {
         coEvery {
-            fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any())
+            fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any(), asNewFile = true)
         } throws CancellationException("cancelled")
 
         var cancellationPropagated = false
@@ -115,7 +115,7 @@ class TrackFinalizerTest {
     @Test fun `the format reaches the library in lower case`() = runTest {
         val formats = mutableListOf<String>()
         coEvery {
-            fileOrganizer.commitDownload(any(), any(), any(), any(), capture(formats), any())
+            fileOrganizer.commitDownload(any(), any(), any(), any(), capture(formats), any(), asNewFile = true)
         } returns FileOrganizer.CommittedTrack("/library/Drake/x.flac", 100)
         coEvery { audioExtractor.extract(any()) } returns null
 

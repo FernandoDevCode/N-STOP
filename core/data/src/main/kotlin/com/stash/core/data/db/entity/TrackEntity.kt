@@ -1,5 +1,6 @@
 package com.stash.core.data.db.entity
 
+import com.stash.core.data.recording.manualRecordingVideoId
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
@@ -141,12 +142,9 @@ data class TrackEntity(
     val matchPickedAt: Long? = null,
 
     /**
-     * International Standard Recording Code — per-master unique identifier
-     * from Spotify's `external_ids.isrc`. Null for YouTube-sourced tracks
-     * and for legacy Spotify rows inserted before the matcher started
-     * requesting it. When present, the YouTube matcher can use it as the
-     * highest-precision signal to disambiguate clean vs. explicit masters
-     * and different remasters of the same song.
+     * International Standard Recording Code from track-level metadata.
+     * Use it as recording evidence only when both sides provide a reliable
+     * code for the exact identity. It does not establish master equality.
      */
     val isrc: String? = null,
 
@@ -385,6 +383,10 @@ data class TrackEntity(
     /** Individual offline ownership, independent of transient queue rows and collection switches. */
     @ColumnInfo(name = "offline_requested", defaultValue = "0")
     val offlineRequested: Boolean = false,
+
+    /** Approved audio for this edition. The same recording can serve multiple rows. */
+    @ColumnInfo(name = "recording_binding")
+    val recordingBinding: String? = null,
 )
 
 /** A separately verified Spotify selection can use an unbound catalog row without
@@ -392,4 +394,8 @@ data class TrackEntity(
  * callers must independently revalidate the selected recording before playback. */
 fun TrackEntity.acceptsVerifiedSpotifySelection(uri: String, videoId: String): Boolean =
     spotifyUri == uri && !matchFlagged && !matchDismissed &&
-        (youtubeId == videoId || (youtubeId == null && matchPickedAt == null && !isDownloaded))
+        (if (matchPickedAt != null) {
+            manualRecordingVideoId() == videoId
+        } else {
+            youtubeId == videoId || (youtubeId == null && !isDownloaded)
+        })

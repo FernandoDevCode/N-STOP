@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -49,6 +49,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,6 +59,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -114,6 +117,7 @@ import com.stash.core.ui.visual.LocalVisualAmoled
 import com.stash.core.ui.visual.LocalVisualDark
 import com.stash.core.ui.visual.VisualDesign
 import com.stash.data.ytmusic.model.AlbumSummary
+import com.stash.feature.search.contract.CatalogFailure
 import com.stash.feature.search.contract.CatalogIdentity
 import com.stash.feature.search.contract.CatalogSource
 import com.stash.feature.search.contract.RecentSearchItem
@@ -125,9 +129,10 @@ import com.stash.feature.search.contract.UniversalSearchActions
 import com.stash.feature.search.contract.UniversalSearchResult
 import com.stash.feature.search.contract.UniversalSearchUiState
 import com.stash.feature.search.engine.canPlayFromSearch
+import com.stash.feature.search.engine.queryKey
+import com.stash.feature.search.engine.musicHighlight
 import java.text.NumberFormat
 import java.util.Locale
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.awaitCancellation
 
 @Composable
@@ -141,12 +146,10 @@ fun SearchScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val currentArtist by rememberUpdatedState(onNavigateToArtist)
     val currentAlbum by rememberUpdatedState(onNavigateToAlbum)
-    val snackbar = remember { SnackbarHostState() }
-    val context = LocalContext.current
-    LaunchedEffect(viewModel, lifecycle, context) {
+    LaunchedEffect(viewModel, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             try {
-                viewModel.playErrors.collectLatest { snackbar.showSnackbar(context.getString(it)) }
+                awaitCancellation()
             } finally {
                 viewModel.cancelPendingPlayback()
             }
@@ -171,22 +174,13 @@ fun SearchScreen(
             CircularProgressIndicator(Modifier.size(24.dp))
         }
     } else {
-        LaunchedEffect(activeSession, lifecycle) {
-            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                activeSession.setCatalogVisible(true)
-                try {
-                    awaitCancellation()
-                } finally {
-                    activeSession.setCatalogVisible(false)
-                }
-            }
-        }
         val state by activeSession.state.collectAsStateWithLifecycle()
         val photos by viewModel.selectedArtistPhotos.collectAsStateWithLifecycle()
         val playingRequest by viewModel.playingRequest.collectAsStateWithLifecycle()
+        val notice by viewModel.playErrors.collectAsStateWithLifecycle()
         UniversalSearchContent(
             state, activeSession, artistPhotos = photos, preparingKey = playingRequest?.stableKey,
-            snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = bottomChromePadding(0.dp))) },
+            notice = notice, onNoticeDismissed = viewModel::dismissNotice,
         )
     }
 }
@@ -200,10 +194,10 @@ internal fun searchSurface(emphasis: Float = .055f): Color =
 
 private enum class SearchCategory(val label: Int) {
     TOP(R.string.universal_search_top),
+    SONGS(R.string.nostop_search_songs),
     ARTISTS(R.string.nostop_search_artists),
     ALBUMS(R.string.nostop_search_albums),
     YOUTUBE(R.string.universal_search_youtube),
-    SONGS(R.string.nostop_search_songs),
 }
 
 private val SearchCategory.musicType: SearchResultType?
@@ -223,6 +217,40 @@ private val UniversalSearchResult.category: SearchCategory?
         else -> null
     }
 
+private data class SearchAnchor(val key: String, val index: Int, val offset: Int)
+
+/** Saved by the Search back-stack entry. A fresh session never reopens videos on its own. */
+private class SearchViewport {
+    var selected by mutableStateOf(SearchCategory.TOP)
+    val anchors = mutableMapOf<SearchCategory, SearchAnchor>()
+
+    companion object {
+        fun saver(generation: Long) = listSaver<SearchViewport, Any>(
+            save = { viewport ->
+                buildList {
+                    add(generation)
+                    add(viewport.selected.name)
+                    for ((category, anchor) in viewport.anchors) {
+                        add(category.name)
+                        add(anchor.key)
+                        add(anchor.index)
+                        add(anchor.offset)
+                    }
+                }
+            },
+            restore = { saved ->
+                if (saved.firstOrNull() != generation) null else SearchViewport().apply {
+                    selected = SearchCategory.valueOf(saved[1] as String)
+                    for (i in 2 until saved.size step 4) {
+                        anchors[SearchCategory.valueOf(saved[i] as String)] =
+                            SearchAnchor(saved[i + 1] as String, saved[i + 2] as Int, saved[i + 3] as Int)
+                    }
+                }
+            },
+        )
+    }
+}
+
 @Composable
 internal fun UniversalSearchContent(
     state: UniversalSearchUiState,
@@ -230,56 +258,124 @@ internal fun UniversalSearchContent(
     autoFocus: Boolean = true,
     artistPhotos: Map<String, SelectedArtistPhoto> = emptyMap(),
     preparingKey: String? = null,
-    snackbarHost: @Composable () -> Unit = {},
+    notice: SearchNotice? = null,
+    onNoticeDismissed: (SearchNotice) -> Unit = {},
 ) {
-    val list = rememberLazyListState()
+    val snackbar = remember { SnackbarHostState() }
+    val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val active = state.query.isNotBlank()
-    var selectedCategory by rememberSaveable { mutableStateOf(SearchCategory.TOP) }
-    var listQuery by rememberSaveable { mutableStateOf(state.query) }
-    val category = if (active && listQuery == state.query) selectedCategory else SearchCategory.TOP
+    val viewport = rememberSaveable(state.generation, queryKey(state.query), saver = SearchViewport.saver(state.generation)) {
+        SearchViewport()
+    }
+    val category = viewport.selected
+    val source = if (category == SearchCategory.YOUTUBE) CatalogSource.YOUTUBE else state.selection.musicCatalog
+    val status = state.sourceStates[source] ?: SourceSearchState.Idle
     var detailsKey by remember(state.query) { mutableStateOf<String?>(null) }
     var detailsArtwork by remember(state.query) { mutableStateOf<String?>(null) }
     val ranked = state.orderedResults
-    val music = remember(ranked) { ranked.filter { it.category?.musicType != null } }
+    val music = remember(ranked, state.selection.musicCatalog) {
+        ranked.filter { it.identity.source == state.selection.musicCatalog && it.category?.musicType != null }
+    }
     val spotifyPrimary = state.selection.spotifyPrimary
     val grouped = remember(music, spotifyPrimary) {
-        music.filter { it.inCategory }.groupBy { checkNotNull(it.category) }.mapValues { (_, rows) ->
+        music.filter { it.inCategory }.groupBy { it.type }.mapValues { (_, rows) ->
             if (spotifyPrimary) rows.sortedBy { it.providerRank } else rows
         }
     }
-    // Never invent a cross-type best match when the Spotify Top response is absent.
-    val featured = if (spotifyPrimary) music.firstOrNull { it.topRank == 0 } else music.firstOrNull()
+    val highlight = remember(state.query, music) {
+        musicHighlight(state.query, music)
+    }
+    val featured = highlight.result
+    val missingVersion = category == SearchCategory.TOP && highlight.versionMissing == true &&
+        (status is SourceSearchState.Data || status is SourceSearchState.Empty)
     val topSections = remember(grouped, featured, music, spotifyPrimary, state.personalizedPreviewKeys) {
         val previewOrder = state.personalizedPreviewKeys.withIndex().associate { it.value to it.index }
         val sectionOrder = if (spotifyPrimary) {
-            (music.filter { it.topRank != null }.sortedBy { it.topRank }.mapNotNull { it.category } +
+            (music.filter { it.topRank != null }.sortedBy { it.topRank }.map { it.type } +
                 grouped.keys).distinct()
         } else grouped.keys.toList()
         sectionOrder.associateWith { grouped[it].orEmpty() }.mapValues { (_, results) ->
             val remaining = results.filterNot { it == featured }
-            if (spotifyPrimary && previewOrder.isNotEmpty()) {
+            if (previewOrder.isNotEmpty()) {
                 remaining.sortedBy { previewOrder[it.stableKey] ?: Int.MAX_VALUE }.take(3)
             } else remaining.take(3)
-        }.filter { (section, preview) ->
+        }.filter { (_, preview) ->
             preview.isNotEmpty()
         }
     }
     val visibleResults = remember(ranked, music, category) {
         when (category) {
             SearchCategory.TOP -> music
-            SearchCategory.YOUTUBE -> ranked.filter { it.identity.source == CatalogSource.YOUTUBE }
-            else -> grouped[category].orEmpty()
+            SearchCategory.YOUTUBE -> ranked.filter {
+                it.identity.source == CatalogSource.YOUTUBE && it.type == SearchResultType.VIDEO
+            }.sortedBy { it.providerRank }
+            else -> grouped[category.musicType].orEmpty()
         }
+    }
+
+    val list = remember(viewport, category) {
+        val anchor = viewport.anchors[category]
+        if (anchor == null) LazyListState() else {
+            val index = if (category == SearchCategory.TOP) {
+                buildList {
+                    if (missingVersion) add("versionNotice")
+                    if (featured != null) {
+                        add("featuredHeading")
+                        add(featured.stableKey)
+                        add("detailsHint")
+                    }
+                    for ((section, preview) in topSections) {
+                        add("section:${section.name}")
+                        preview.forEach { add(it.stableKey) }
+                    }
+                }.indexOf(anchor.key)
+            } else visibleResults.indexOfFirst { it.stableKey == anchor.key }
+            LazyListState(if (index >= 0) index else anchor.index, anchor.offset)
+        }
+    }
+    LaunchedEffect(list) {
+        snapshotFlow {
+            val index = list.firstVisibleItemIndex
+            val key = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key as? String
+            key?.let { SearchAnchor(it, index, list.firstVisibleItemScrollOffset) }
+        }.collect { if (it != null) viewport.anchors[category] = it }
     }
 
     fun selectCategory(next: SearchCategory) {
         if (category == next) return
-        selectedCategory = next
+        viewport.selected = next
         keyboard?.hide()
-        list.requestScrollToItem(0)
+        if (next == SearchCategory.YOUTUBE) actions.onVideosRequested(state.generation)
+    }
+
+    LaunchedEffect(notice, state.generation) {
+        if (notice == null) return@LaunchedEffect
+        if (notice.generation == state.generation) {
+            val copy = context.getString(notice.failure.message)
+            val recovery = notice.failure.recovery
+            val response = snackbar.showSnackbar(
+                message = if (notice.previousPlaying) context.getString(R.string.universal_search_previous_playing, copy) else copy,
+                actionLabel = when (recovery) {
+                    Recovery.RETRY -> context.getString(R.string.nostop_search_retry)
+                    Recovery.VIDEOS -> context.getString(R.string.universal_search_see_videos)
+                    null -> null
+                },
+                duration = SnackbarDuration.Long,
+            )
+            if (response == SnackbarResult.ActionPerformed) {
+                when (recovery) {
+                    Recovery.RETRY -> notice.result.primarySearchAction?.let {
+                        actions.onResultAction(notice.result, it)
+                    }
+                    Recovery.VIDEOS -> selectCategory(SearchCategory.YOUTUBE)
+                    null -> Unit
+                }
+            }
+        }
+        onNoticeDismissed(notice)
     }
 
     val query by rememberUpdatedState(state.query)
@@ -289,6 +385,7 @@ internal fun UniversalSearchContent(
     LaunchedEffect(list, actions, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             try {
+                var displayed = false
                 snapshotFlow {
                     val layout = list.layoutInfo
                     val visibleEnd = layout.viewportEndOffset - layout.afterContentPadding
@@ -299,22 +396,42 @@ internal fun UniversalSearchContent(
                         }
                     }
                     query to visibleKeys
-                }.collect { (visibleQuery, keys) -> actions.onVisibleResultsChanged(visibleQuery, keys) }
+                }.collect { (visibleQuery, keys) ->
+                    actions.onVisibleResultsChanged(visibleQuery, keys)
+                    if (!displayed && keys.isNotEmpty()) {
+                        // The mixed result set can change while this chip is hidden.
+                        // Only report after a visible row has been through a frame.
+                        withFrameNanos { }
+                        if (query == visibleQuery && list.layoutInfo.visibleItemsInfo.any { (it.key as? String)?.let(keys::contains) == true }) {
+                            actions.onResultsDisplayed(state.generation, source)
+                            displayed = true
+                        }
+                    }
+                }
             } finally {
                 actions.onVisibleResultsChanged(query, emptySet())
             }
         }
     }
-    LaunchedEffect(state.query) {
-        if (!active || listQuery != state.query) selectedCategory = SearchCategory.TOP
-        if (listQuery != state.query) {
-            listQuery = state.query
-            list.scrollToItem(0)
+    if (category == SearchCategory.YOUTUBE) {
+        // A stationary footer must not drain a feed or retry a failed page.
+        LaunchedEffect(list, lifecycle, actions) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                snapshotFlow {
+                    val layout = list.layoutInfo
+                    list.isScrollInProgress && layout.visibleItemsInfo.any {
+                        it.key == "webPage" && it.offset < layout.viewportEndOffset - layout.afterContentPadding
+                    }
+                }.collect { atEnd -> if (atEnd) actions.onLoadMore(query, SearchResultType.VIDEO) }
+            }
         }
     }
 
     // The window paints the neutral backdrop behind the system bars; Search owns its IME insets.
-    Scaffold(Modifier.imePadding(), containerColor = Color.Transparent, snackbarHost = snackbarHost) { insets ->
+    Scaffold(
+        Modifier.imePadding(), containerColor = Color.Transparent,
+        snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = bottomChromePadding(0.dp))) },
+    ) { insets ->
         Box(Modifier.fillMaxSize().padding(insets), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
                 SearchHeader(state, actions, autoFocus)
@@ -341,26 +458,24 @@ internal fun UniversalSearchContent(
                         }
                         return@LazyColumn
                     }
-                    val sources = if (category == SearchCategory.YOUTUBE)
-                        listOf(CatalogSource.YOUTUBE) else listOf(if (spotifyPrimary) CatalogSource.SPOTIFY else CatalogSource.YOUTUBE_MUSIC)
-
-                    val statuses = sources.map { state.sourceStates[it] ?: SourceSearchState.Idle }
-                    val finished = statuses.isNotEmpty() &&
-                        statuses.none { it is SourceSearchState.Loading || it == SourceSearchState.Idle }
-                    if (visibleResults.isEmpty() && finished) {
-                        when {
-                            statuses.any { it is SourceSearchState.Error } ->
-                                item("error") { SearchMessage(R.string.nostop_search_failed) }
-                            statuses.none { it is SourceSearchState.Unavailable } ->
-                                item("empty") { SearchMessage(R.string.nostop_search_no_results) }
+                    if (missingVersion) {
+                        item("versionNotice") {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = VisualDesign.Gutter)) {
+                                Text(
+                                    stringResource(R.string.universal_search_version_missing),
+                                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                    style = VisualDesign.Body, color = VisualDesign.Ink,
+                                )
+                                TextButton(onClick = { selectCategory(SearchCategory.YOUTUBE) }) {
+                                    Text(stringResource(R.string.universal_search_see_videos))
+                                }
+                            }
                         }
-                    }
-                    val showIndividualEmpty = category == SearchCategory.TOP && visibleResults.isEmpty() &&
-                        statuses.any { it is SourceSearchState.Error || it is SourceSearchState.Unavailable }
-                    for (source in sources) {
-                        val status = state.sourceStates[source] ?: continue
-                        if (status == SourceSearchState.Idle || status is SourceSearchState.Data) continue
-                        if (status is SourceSearchState.Empty && !showIndividualEmpty) continue
+                    } else if (status is SourceSearchState.Data) {
+                        if (visibleResults.isEmpty() && status.nextPage == null) {
+                            item("empty") { SearchMessage(R.string.nostop_search_no_results) }
+                        }
+                    } else if (status != SourceSearchState.Idle) {
                         item("status:${source.name}") { SourceStatus(source, status, actions) }
                     }
 
@@ -386,8 +501,9 @@ internal fun UniversalSearchContent(
                         }
                         for ((section, preview) in topSections) {
                             item("section:${section.name}") {
-                                SearchSectionHeading(section.label, R.string.universal_search_see_all) {
-                                    selectCategory(section)
+                                val chip = checkNotNull(preview.first().category)
+                                SearchSectionHeading(chip.label, R.string.universal_search_see_all) {
+                                    selectCategory(chip)
                                 }
                             }
                             items(preview, key = UniversalSearchResult::stableKey, contentType = { "result" }) {
@@ -397,6 +513,19 @@ internal fun UniversalSearchContent(
                     } else {
                         items(visibleResults, key = UniversalSearchResult::stableKey, contentType = { "result" }) {
                             row(it, false)
+                        }
+                        if (category == SearchCategory.YOUTUBE && status is SourceSearchState.Data && status.nextPage != null) {
+                            item("webPage") {
+                                when {
+                                    status.pageError != null ->
+                                        SourceStatus(source, status.pageError, actions, page = true)
+                                    status.loadingPage -> SearchMessage(R.string.universal_search_loading_source)
+                                    else -> TextButton(
+                                        onClick = { actions.onLoadMore(state.query, SearchResultType.VIDEO) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) { Text(stringResource(R.string.universal_search_more_videos)) }
+                                }
+                            }
                         }
                     }
 
@@ -566,12 +695,17 @@ private fun SourceStatus(
     source: CatalogSource,
     state: SourceSearchState,
     actions: UniversalSearchActions,
-    onRetry: () -> Unit = { actions.onRetrySource(source) },
+    page: Boolean = false,
 ) {
     val statusRes = when (state) {
         is SourceSearchState.Loading -> R.string.universal_search_loading_source
         is SourceSearchState.Empty -> R.string.universal_search_empty_source
-        is SourceSearchState.Error -> R.string.universal_search_error_source
+        is SourceSearchState.Error -> when (state.kind) {
+            CatalogFailure.TIMEOUT -> R.string.universal_search_timeout
+            CatalogFailure.BUSY -> R.string.universal_search_busy
+            CatalogFailure.INVALID_RESPONSE -> R.string.universal_search_invalid_response
+            CatalogFailure.UNKNOWN -> if (page) R.string.universal_search_page_error else R.string.universal_search_catalog_error
+        }
         is SourceSearchState.Unavailable -> R.string.universal_search_unavailable_source
         else -> return
     }
@@ -584,7 +718,8 @@ private fun SourceStatus(
             CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
         }
         Text(
-            stringResource(statusRes),
+            if (state is SourceSearchState.Error) stringResource(statusRes, stringResource(source.nameRes))
+            else stringResource(statusRes),
             Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
             color = VisualDesign.Muted,
             style = VisualDesign.Caption,
@@ -593,7 +728,7 @@ private fun SourceStatus(
             SourceStatusAction(
                 R.string.universal_search_retry_short,
                 stringResource(R.string.universal_search_retry_source),
-            ) { onRetry() }
+            ) { actions.onRetrySource(source) }
         }
     }
 }

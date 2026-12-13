@@ -12,6 +12,13 @@ import com.stash.core.data.db.SQLITE_BIND_LIMIT
 import com.stash.core.data.db.chunkedForBind
 import com.stash.core.data.db.chunkedForBindWrite
 import com.stash.core.data.db.entity.TrackEntity
+import com.stash.core.data.recording.approvedAutomaticBinding
+import com.stash.core.data.recording.manualRecordingBinding
+import com.stash.core.data.recording.manualRecordingVideoId
+import com.stash.core.data.recording.knownRecordingVideoId
+import com.stash.core.data.recording.recordingTarget
+import com.stash.core.model.YouTubeVideoId
+import com.stash.data.ytmusic.RecordingCandidate
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -364,6 +371,45 @@ interface TrackDao {
         if (updateYoutubeIdIfUnclaimed(current.id, video) != 1) return reject("conditional_binding_update_rejected")
         return current.id
     }
+
+    /** Commit proof for the unchanged catalog row without taking another edition's unique ID. */
+    @Transaction
+    suspend fun persistRecordingBinding(track: TrackEntity, candidate: RecordingCandidate): Boolean {
+        val current = getById(track.id) ?: return false
+        if (current.recordingTarget() != track.recordingTarget() ||
+            current.youtubeId != track.youtubeId || current.recordingBinding != track.recordingBinding ||
+            current.matchPickedAt != track.matchPickedAt) return false
+        val binding = current.approvedAutomaticBinding(candidate) ?: return false
+        return writeRecordingBinding(current.id, binding) == 1
+    }
+
+    @Query("UPDATE tracks SET recording_binding = :binding WHERE id = :trackId")
+    suspend fun writeRecordingBinding(trackId: Long, binding: String): Int
+
+    /**
+     * Record a deliberate selection. An existing different file goes through the atomic swap
+     * path, so a failed or cancelled replacement cannot change the file's recorded identity.
+     */
+    @Transaction
+    suspend fun approveManualRecording(track: TrackEntity, videoId: String, pickedAt: Long): Boolean {
+        if (!YouTubeVideoId.isValid(videoId)) return false
+        val current = getById(track.id) ?: return false
+        if (current.recordingTarget() != track.recordingTarget() ||
+            current.matchPickedAt != track.matchPickedAt || current.recordingBinding != track.recordingBinding ||
+            current.matchFlagged != track.matchFlagged || current.matchDismissed != track.matchDismissed ||
+            current.youtubeId != track.youtubeId || current.filePath != track.filePath) return false
+        val currentAudio = current.manualRecordingVideoId() ?: current.youtubeId
+        if ((current.isDownloaded || current.filePath != null) && currentAudio != videoId) return false
+        val owner = findByYoutubeId(videoId)
+        val legacyId = videoId.takeIf { owner == null || owner.id == current.id }
+        return writeManualRecording(current.id, legacyId, manualRecordingBinding(videoId), pickedAt) == 1
+    }
+
+    @Query(
+        "UPDATE tracks SET youtube_id = :legacyId, recording_binding = :binding, match_picked_at = :pickedAt, " +
+            "match_flagged = 0, match_dismissed = 0 WHERE id = :trackId",
+    )
+    suspend fun writeManualRecording(trackId: Long, legacyId: String?, binding: String, pickedAt: Long): Int
 
     // ── Update / Delete ─────────────────────────────────────────────────
 
@@ -1068,6 +1114,27 @@ interface TrackDao {
         bitsPerSample: Int? = null,
     ): Int
 
+    /** Confirm a direct YouTube selection only if ownership and file state are unchanged. */
+    @Transaction
+    suspend fun markExactDownload(
+        trackId: Long,
+        videoId: String,
+        filePath: String,
+        fileSizeBytes: Long,
+        sampleRateHz: Int?,
+        bitsPerSample: Int?,
+    ): Int {
+        val current = getById(trackId) ?: return 0
+        if (current.matchFlagged || current.matchDismissed || current.isDownloaded ||
+            current.filePath != null || !YouTubeVideoId.isValid(videoId)
+        ) return 0
+        val selectedId = if (current.matchPickedAt != null) current.knownRecordingVideoId() else current.youtubeId
+        if (selectedId != videoId) return 0
+        return markAsDownloaded(
+            trackId, filePath, fileSizeBytes, sampleRateHz = sampleRateHz, bitsPerSample = bitsPerSample,
+        )
+    }
+
     /**
      * The one write that finishes a wrong-match swap (#531): nothing about the
      * track changes before it, so a failure or the app dying mid-swap leaves
@@ -1099,6 +1166,7 @@ interface TrackDao {
             loudness_measured_at = NULL,
             match_flagged = 0,
             match_picked_at = :pickedAt,
+            recording_binding = NULL,
             youtube_id = :youtubeId,
             file_format = :fileFormat,
             quality_kbps = :qualityKbps,
@@ -1124,6 +1192,34 @@ interface TrackDao {
         pickedAt: Long,
         downloadedAt: Long,
     ): Int
+
+    /** Another manual pick or a library update while writing the file invalidates the swap. */
+    @Transaction
+    suspend fun completeSwapIfCurrent(
+        expected: TrackEntity,
+        youtubeId: String,
+        filePath: String,
+        fileSizeBytes: Long,
+        fileFormat: String,
+        qualityKbps: Int,
+        sampleRateHz: Int?,
+        bitsPerSample: Int?,
+        durationMs: Long?,
+        metadataEmbeddedAt: Long?,
+        pickedAt: Long,
+        downloadedAt: Long,
+    ): Int {
+        val current = getById(expected.id) ?: return 0
+        if (current.spotifyUri != expected.spotifyUri || current.youtubeId != expected.youtubeId ||
+            current.recordingBinding != expected.recordingBinding || current.matchPickedAt != expected.matchPickedAt ||
+            current.matchFlagged != expected.matchFlagged || current.matchDismissed != expected.matchDismissed ||
+            current.filePath != expected.filePath || current.isDownloaded != expected.isDownloaded
+        ) return 0
+        return completeSwap(
+            expected.id, youtubeId, filePath, fileSizeBytes, fileFormat, qualityKbps,
+            sampleRateHz, bitsPerSample, durationMs, metadataEmbeddedAt, pickedAt, downloadedAt,
+        )
+    }
 
     /**
      * v0.9.26 — fill `album` on a row that previously had no album recorded,
@@ -1341,6 +1437,9 @@ interface TrackDao {
         """
     )
     suspend fun tracksNeedingLoudness(afterId: Long, limit: Int): List<TrackEntity>
+
+    @Query("SELECT COUNT(*) FROM tracks WHERE loudness_measured_at IS NULL AND file_path IS NOT NULL AND id > 0")
+    suspend fun countTracksNeedingLoudness(): Int
 
     /**
      * Writes a successful loudness measurement: integrated loudness in
@@ -2258,7 +2357,7 @@ interface TrackDao {
     @Query(
         """
         UPDATE tracks SET youtube_id = :youtubeId
-        WHERE id = :trackId
+        WHERE id = :trackId AND (match_picked_at IS NULL OR youtube_id = :youtubeId)
           AND NOT EXISTS (
               SELECT 1 FROM tracks WHERE youtube_id = :youtubeId AND id != :trackId
           )
@@ -2276,7 +2375,7 @@ interface TrackDao {
     @Query("SELECT COUNT(*) FROM tracks WHERE file_path = :filePath AND id != :trackId")
     suspend fun countOtherTracksWithFilePath(filePath: String, trackId: Long): Int
 
-    @Query("UPDATE tracks SET youtube_id = :youtubeId WHERE id = :trackId")
+    @Query("UPDATE tracks SET youtube_id = :youtubeId WHERE id = :trackId AND match_picked_at IS NULL")
     suspend fun updateYoutubeId(trackId: Long, youtubeId: String)
 
     /**
@@ -2301,6 +2400,9 @@ interface TrackDao {
     /** Shared-mix descriptors carry ISRC; a matched library row without one gains it (lossless matches by ISRC). */
     @Query("UPDATE tracks SET isrc = :isrc WHERE id = :trackId AND (isrc IS NULL OR isrc = '')")
     suspend fun backfillIsrcIfMissing(trackId: Long, isrc: String)
+
+    @Query("UPDATE tracks SET explicit = :explicit WHERE id = :trackId AND explicit IS NULL")
+    suspend fun backfillExplicitIfUnknown(trackId: Long, explicit: Boolean)
 
     /**
      * Set the cached canonical ATV/OMV video id for this track. Called once

@@ -2,11 +2,27 @@ package com.stash.feature.search
 
 import com.google.common.truth.Truth.assertThat
 import com.stash.data.ytmusic.SearchUnavailableException
+import com.stash.core.media.PlaybackFailure
+import com.stash.core.media.StreamRoutingResult
 import kotlinx.coroutines.CancellationException
 import org.junit.Test
 
 /** [searchErrorMessage]: plain words for a failed search, never for a cancelled one. */
 class SearchErrorCopyTest {
+
+    @Test fun `routing keeps absence doubt timeout restrictions and access failures distinct`() {
+        val copy = PlaybackFailure.entries.associateWith { StreamRoutingResult.Failure(it).searchFailure()!! }
+        assertThat(copy.values.map { it.message }).containsNoDuplicates()
+        assertThat(copy.getValue(PlaybackFailure.NO_MATCH).recovery).isEqualTo(Recovery.VIDEOS)
+        assertThat(copy.getValue(PlaybackFailure.AMBIGUOUS).recovery).isEqualTo(Recovery.VIDEOS)
+        for (cause in listOf(PlaybackFailure.INCOMPLETE, PlaybackFailure.EXPIRED, PlaybackFailure.PLAYER)) {
+            assertThat(copy.getValue(cause).recovery).isEqualTo(Recovery.RETRY)
+        }
+        assertThat(copy.getValue(PlaybackFailure.RESTRICTED).recovery).isNull()
+        assertThat(copy.getValue(PlaybackFailure.AUTH_REQUIRED).recovery).isNull()
+        assertThat(StreamRoutingResult.Deduped.searchFailure()).isNull()
+        assertThat(StreamRoutingResult.NotAvailable.searchFailure()).isEqualTo(copy[PlaybackFailure.UNKNOWN])
+    }
 
     @Test fun `no connection reads as offline`() {
         assertThat(searchErrorMessage(java.net.UnknownHostException("Unable to resolve host music.youtube.com")))

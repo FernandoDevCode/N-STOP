@@ -1,0 +1,83 @@
+{
+  "library": [
+    {
+      "tracks": 1141,
+      "uris": 1070,
+      "youtube": 355,
+      "isrc": 0,
+      "manual": 0,
+      "paths": 0,
+      "downloaded": 0,
+      "marked_missing": 0,
+      "album": 1094,
+      "duration": 1141,
+      "explicitKnown": 1069,
+      "explicitTrue": 0,
+      "videoType": 0,
+      "artists": 714,
+      "loudnessPending": 0,
+      "noLufs": 0,
+      "localLikes": 24,
+      "spLikes": 0
+    }
+  ],
+  "origin": [
+    {
+      "source": "BOTH",
+      "n": 27,
+      "sp": 0,
+      "yt": 27,
+      "isrc": 0
+    },
+    {
+      "source": "SPOTIFY",
+      "n": 1077,
+      "sp": 1069,
+      "yt": 306,
+      "isrc": 0
+    },
+    {
+      "source": "YOUTUBE",
+      "n": 37,
+      "sp": 1,
+      "yt": 22,
+      "isrc": 0
+    }
+  ],
+  "catalog": [
+    {
+      "n": 1070,
+      "overlap": 299,
+      "isrc": 0,
+      "explicit": 1069,
+      "duration": 1070,
+      "album": 1069
+    }
+  ],
+  "special": [
+    {
+      "mentioned": 2
+    }
+  ],
+  "downloads": [],
+  "totals": {
+    "playlists": 38,
+    "playlist_tracks": 1125,
+    "listening_events": 0,
+    "track_tags": 0,
+    "download_queue": 0,
+    "spotify_resolution": 0
+  },
+  "worker": [
+    {
+      "state": 0,
+      "run_attempt_count": 0,
+      "interval_duration": 21600000,
+      "period_count": 0,
+      "stop_reason": -256,
+      "requires_charging": 1,
+      "requires_device_idle": 1,
+      "requires_battery_not_low": 1
+    }
+  ]
+}

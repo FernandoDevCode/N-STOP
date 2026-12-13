@@ -14,9 +14,17 @@ data class RecordingTarget(
     val explicit: Boolean? = null,
     val year: String? = null,
     val spotifyUri: String? = null,
+    val isrc: String? = null,
 )
 
 enum class RecordingEvidence { ALBUM_TRACK, MUSIC_TRACK, WEB_TOPIC, WEB_OFFICIAL_AUDIO }
+
+enum class AudioProvenance { ART_TRACK, UNSPECIFIED, CONFLICTING_CONTENT }
+
+private val isrcPattern = Regex("^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$")
+
+fun normalizedRecordingIsrc(value: String?): String? =
+    value?.trim()?.replace("-", "")?.uppercase(Locale.ROOT)?.takeIf(isrcPattern::matches)
 
 data class RecordingCandidate(
     val videoId: String,
@@ -27,9 +35,12 @@ data class RecordingCandidate(
     val explicit: Boolean?,
     val evidence: RecordingEvidence,
     val year: String? = null,
+    val isrc: String? = null,
+    val audioProvenance: AudioProvenance = AudioProvenance.ART_TRACK,
 )
 
 object RecordingEquivalence {
+    const val RULE_VERSION = 6
     private val spaces = Regex("\\s+")
     private val terminal = Regex("[!?！？]+$")
     private val presentation = Regex("\\s*[\\[(](?:official audio|audio oficial|audio)[\\])]\\s*$", RegexOption.IGNORE_CASE)
@@ -77,6 +88,7 @@ object RecordingEquivalence {
         .replace(Regex("""\s*-\s*(?:ao vivo|live)$"""), " - live")
         .replace(Regex("""\s*-\s*(?:acustico|acustica|acoustic)$"""), " - acoustic")
     internal fun foldedAlbum(value: String): String = folded(albumKey(value))
+    internal fun sameTitle(left: String, right: String): Boolean = foldedTitle(left) == foldedTitle(right)
     internal fun artistKey(value: String): String = folded(value)
         .replace(Regex("""\s*(?:,|;|&|\bfeat\.?\s+|\bft\.?\s+)\s*"""), " / ")
         .replace(spaces, " ").trim()
@@ -87,14 +99,15 @@ object RecordingEquivalence {
         fun reject(reason: String) = Assessment(0, reason)
         if (!YouTubeVideoId.isValid(candidate.videoId)) return reject("invalid_id")
         if (target.title.isBlank() || target.artist.isBlank()) return reject("missing_identity")
-        val originalDuration = target.durationMs ?: return reject("missing_duration")
-        val actualDuration = candidate.durationMs ?: return reject("missing_duration")
-        if (originalDuration <= 0 || actualDuration <= 0) return reject("missing_duration")
-        val difference = abs(originalDuration - actualDuration)
         // Exact title (after conservative orthographic normalization), full credits
         // and version are still required. No fuzzy words or popularity compensation.
         if (foldedTitle(target.title) != foldedTitle(candidate.title)) return reject("title_or_version")
         if (artistKey(target.artist) != artistKey(candidate.artist)) return reject("artist")
+        if (candidate.audioProvenance == AudioProvenance.CONFLICTING_CONTENT) return reject("audio_conflict")
+        val targetCode = normalizedRecordingIsrc(target.isrc)
+        val candidateCode = normalizedRecordingIsrc(candidate.isrc)
+        val sameIsrc = targetCode != null && targetCode == candidateCode
+        if (targetCode != null && candidateCode != null && !sameIsrc) return reject("isrc_conflict")
         if (target.explicit != null && candidate.explicit != null && target.explicit != candidate.explicit)
             return reject("explicit_conflict")
         val label = cleanLabel.find(candidate.title)?.groupValues?.get(1)?.lowercase(Locale.ROOT)
@@ -119,6 +132,10 @@ object RecordingEquivalence {
         if (target.explicit == true && candidate.explicit == null && !sameAlbum)
             return reject("explicit_unknown")
 
+        if (musical && candidate.audioProvenance != AudioProvenance.ART_TRACK) return reject("audio_unconfirmed")
+        val originalDuration = target.durationMs?.takeIf { it > 0 } ?: return reject("missing_duration")
+        val actualDuration = candidate.durationMs?.takeIf { it > 0 } ?: return reject("missing_duration")
+        val difference = abs(originalDuration - actualDuration)
         val tight = difference <= 3_000L
         // Allow a short release-dependent variation only with matching album,
         // official YTM evidence, and unqualified recordings. Never for WEB/live.
@@ -145,8 +162,14 @@ object RecordingEquivalence {
         val albumEvidence = if (sameAlbum) 12 else if (musical) 4 else 3
         val advisory = if (target.explicit != null && target.explicit == candidate.explicit) 2 else 0
         val yearEvidence = if (target.year != null && target.year == candidate.year) 3 else 0
-        return Assessment(54 + source + duration + albumEvidence + advisory + yearEvidence,
-            if (sameAlbum) "same_release" else if (musical) "cross_release" else "web_audio")
+        val isrcEvidence = if (sameIsrc) 30 else 0
+        return Assessment(54 + source + duration + albumEvidence + advisory + yearEvidence + isrcEvidence,
+            when {
+                sameIsrc -> "same_isrc"
+                sameAlbum -> "same_release"
+                musical -> "cross_release"
+                else -> "web_audio"
+            })
     }
 
     fun accepts(target: RecordingTarget, candidate: RecordingCandidate): Boolean =

@@ -47,10 +47,10 @@ class MigrationV55V56Test {
         val room = Room.databaseBuilder(
             ApplicationProvider.getApplicationContext<android.content.Context>(),
             StashDatabase::class.java, name,
-        ).addMigrations(StashDatabase.MIGRATION_55_56).allowMainThreadQueries().build()
+        ).addMigrations(StashDatabase.MIGRATION_55_56, StashDatabase.MIGRATION_56_57).allowMainThreadQueries().build()
         try {
             val db = room.openHelper.writableDatabase
-            assertEquals(56, db.version)
+            assertEquals(StashDatabase.ALL_MIGRATIONS.last().endVersion, db.version)
             db.query("SELECT aggregate_likes_offline FROM playlists WHERE id = 9").use { c ->
                 c.moveToFirst()
                 assertEquals(0, c.getInt(0))

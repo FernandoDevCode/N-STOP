@@ -1,11 +1,13 @@
 package com.stash.feature.search.spotify
 
+import com.stash.data.ytmusic.normalizedRecordingIsrc
 import com.stash.feature.search.contract.CatalogIdentity
 import com.stash.feature.search.contract.CatalogSource
 import com.stash.feature.search.contract.SearchReleaseMetadata
 import com.stash.feature.search.contract.SearchResultAction
 import com.stash.feature.search.contract.SearchResultType
 import com.stash.feature.search.contract.UniversalSearchResult
+import com.stash.feature.search.engine.versionFromTitle
 import org.json.JSONObject
 import java.io.IOException
 
@@ -108,6 +110,7 @@ internal object SpotifyWebCatalogParser {
             identity = CatalogIdentity(CatalogSource.SPOTIFY, id, uri),
             type = type,
             title = title,
+            versionLabel = if (type == SearchResultType.TRACK) versionFromTitle(title) else null,
             subtitle = artists.joinToString(", ").takeIf(String::isNotBlank),
             artworkUrl = art,
             durationMs = duration,
@@ -122,6 +125,7 @@ internal object SpotifyWebCatalogParser {
             artistIds = artistIds,
             topRank = topRank,
             inCategory = inCategory,
+            isrc = if (type == SearchResultType.TRACK) normalizedRecordingIsrc(row.opt("isrc") as? String) else null,
         )
     }
 }

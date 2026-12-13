@@ -16,6 +16,7 @@ internal fun Bundle.putSpotifySearchTarget(target: RecordingTarget) {
         target.explicit?.let { putBoolean("explicit", it) }
         putString("year", target.year)
         putString("uri", target.spotifyUri)
+        putString("isrc", target.isrc)
     })
 }
 
@@ -30,5 +31,6 @@ internal fun MediaItem.spotifySearchTarget(): RecordingTarget? =
             explicit = data.getBoolean("explicit").takeIf { data.containsKey("explicit") },
             year = data.getString("year"),
             spotifyUri = data.getString("uri"),
+            isrc = data.getString("isrc"),
         )
     }

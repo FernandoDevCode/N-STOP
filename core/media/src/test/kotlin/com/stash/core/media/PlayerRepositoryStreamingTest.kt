@@ -312,23 +312,24 @@ class PlayerRepositoryStreamingTest {
         // prefetch, allowYtDlp = TRUE) still finds only youtube, the track is
         // genuinely lossless-less — cache it so we don't re-attempt the Qobuz
         // proxies on every single play.
-        val track = streamable(id = 41L)
+        val track = streamable(id = 41L).copy(youtubeId = "ABCDEFGHIJK")
         every { streamingPreference.streamOnCellular } returns flowOf(true)
         coEvery { streamingPreference.current() } returns true
         every { connectivity.isConnected() } returns true
         every { connectivity.isCellular() } returns false
-        every { streamUrlCache.get(41L) } returns null
+        coEvery { streamUrlCache.readAccess(track) } returns null
         coEvery {
             streamResolver.resolve(track, allowYouTube = true, allowYtDlp = true)
         } returns StreamUrl(
             url = "https://yt.example/only",
+            videoId = "ABCDEFGHIJK",
             expiresAtMs = 9_999_000L,
             origin = "youtube",
         )
 
         repo.buildMediaItemForTrack(track) // defaults: all allowed
 
-        verify { streamUrlCache.put(eq(41L), match { it.url.contains("yt.example/only") }) }
+        verify { streamUrlCache.writeAccess(track, match { it.url.contains("yt.example/only") }) }
     }
 
     @Test

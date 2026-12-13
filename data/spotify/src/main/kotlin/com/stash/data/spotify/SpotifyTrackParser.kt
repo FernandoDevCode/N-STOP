@@ -51,7 +51,7 @@ internal fun parseWebApiPlaylistPage(responseBody: String): Pair<List<SpotifyTra
                 val name = trackObj["name"]?.jsonPrimitive?.contentOrNull ?: "Unknown"
                 val uri = trackObj["uri"]?.jsonPrimitive?.contentOrNull ?: "spotify:track:$id"
                 val durationMs = trackObj["duration_ms"]?.jsonPrimitive?.longOrNull ?: 0L
-                val explicit = trackObj["explicit"]?.jsonPrimitive?.booleanOrNull ?: false
+                val explicit = trackObj["explicit"]?.jsonPrimitive?.booleanOrNull
                 val isrc = trackObj["external_ids"]?.jsonObject
                     ?.get("isrc")?.jsonPrimitive?.contentOrNull
 
@@ -346,6 +346,8 @@ internal fun parseLibraryTracksPage(responseJson: JsonObject): SpotifyLikedSongs
                         album = album,
                         duration_ms = durationMs,
                         uri = uri,
+                        explicit = parseTrackExplicitness(trackData),
+                        isrc = (trackData["external_ids"] as? JsonObject)?.get("isrc")?.jsonPrimitive?.contentOrNull,
                     ),
                     addedAt = parseLibraryAddedAt(wrapper),
                 )
@@ -360,5 +362,14 @@ internal fun parseLibraryTracksPage(responseJson: JsonObject): SpotifyLikedSongs
     } catch (e: Exception) {
         Log.e(TAG, "parseLibraryTracksResponse: failed", e)
         null
+    }
+}
+
+internal fun parseTrackExplicitness(track: JsonObject): Boolean? {
+    (track["explicit"] as? JsonPrimitive)?.booleanOrNull?.let { return it }
+    return when ((track["contentRating"] as? JsonObject)?.get("label")?.jsonPrimitive?.contentOrNull) {
+        "EXPLICIT" -> true
+        "CLEAN", "NON_EXPLICIT" -> false
+        else -> null
     }
 }

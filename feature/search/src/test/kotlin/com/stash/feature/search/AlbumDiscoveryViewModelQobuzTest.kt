@@ -39,7 +39,7 @@ import org.mockito.kotlin.whenever
 /**
  * Verifies that retired album catalog identities fail closed without
  * querying obsolete sources, while approved YouTube album playback retains
- * its existing prefetch behavior. Pure album identity matching tests remain
+ * its local badges without requesting audio. Pure album identity matching tests remain
  * below to protect conservative distinction of editions/versions.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -62,7 +62,6 @@ class AlbumDiscoveryViewModelQobuzTest {
     private fun vm(
         source: AlbumSource,
         cache: AlbumCache,
-        prefetcher: PreviewPrefetcher = mock(),
         player: PlayerRepository = mock(),
         musicRepo: MusicRepository = mock(),
         delegate: TrackActionsDelegate = stubDelegate(),
@@ -85,7 +84,6 @@ class AlbumDiscoveryViewModelQobuzTest {
         ),
         albumCache = cache,
         ytMusicApiClient = yt,
-        prefetcher = prefetcher,
         playerRepository = player,
         musicRepository = musicRepo,
         streamingPreference = mock(),
@@ -142,24 +140,25 @@ class AlbumDiscoveryViewModelQobuzTest {
         verify(musicRepo, never()).ensureTrackPersisted(any())
     }
 
-    @Test fun `retired album does not prefetch using missing video ids`() = runTest {
+    @Test fun `retired album does not use missing video ids`() = runTest {
         val cache = mock<AlbumCache>()
-        val prefetcher = mock<PreviewPrefetcher>()
         val delegate = stubDelegate()
-        vm(AlbumSource.QOBUZ, cache, prefetcher = prefetcher, delegate = delegate)
+        vm(AlbumSource.QOBUZ, cache, delegate = delegate)
         advanceUntilIdle()
 
         verify(cache, never()).get(any(), any())
-        verify(prefetcher, never()).prefetch(any())
+        verify(delegate, never()).previewTrack(any())
         verify(delegate, never()).refreshDownloadedIds(any())
     }
 
-    @Test fun `youtube album still runs prefetch (regression)`() = runTest {
+    @Test fun `youtube album refreshes downloaded ids only`() = runTest {
         val cache = mock<AlbumCache>()
         whenever(cache.get(any(), any())).thenReturn(ytDetail())
-        val prefetcher = mock<PreviewPrefetcher>()
-        vm(AlbumSource.YOUTUBE, cache, prefetcher = prefetcher); advanceUntilIdle()
-        verify(prefetcher).prefetch(any())
+        val delegate = stubDelegate()
+        vm(AlbumSource.YOUTUBE, cache, delegate = delegate)
+        advanceUntilIdle()
+        verify(delegate).refreshDownloadedIds(listOf("vid1"))
+        verify(delegate, never()).previewTrack(any())
     }
 
     // Kept for conservative catalog identity matching compatibility tests.

@@ -18,7 +18,7 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
-import com.stash.core.data.audio.AudioDurationExtractor
+import com.stash.core.data.recording.knownRecordingVideoId
 import com.stash.core.data.db.dao.DownloadQueueDao
 import com.stash.core.data.db.dao.SyncHistoryDao
 import com.stash.core.data.db.dao.TrackDao
@@ -37,7 +37,6 @@ import com.stash.core.model.DownloadStatus
 import com.stash.core.model.SyncState
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
-import java.io.File
 
 /**
  * Third worker in the sync chain. Downloads new tracks discovered by [DiffWorker].
@@ -61,7 +60,7 @@ class TrackDownloadWorker @AssistedInject constructor(
     private val syncNotificationManager: SyncNotificationManager,
     private val trackDownloader: TrackDownloader,
     private val tokenManager: com.stash.core.auth.TokenManager,
-    private val audioDurationExtractor: AudioDurationExtractor,
+    private val publication: QueueDownloadPublication,
     private val blocklistGuard: com.stash.core.data.blocklist.BlocklistGuard,
     private val streamingPreference: com.stash.core.data.prefs.StreamingPreference,
     private val classifier: DownloadFailureClassifier,
@@ -308,19 +307,19 @@ class TrackDownloadWorker @AssistedInject constructor(
                                     artist = trackEntity.artist,
                                     title = trackEntity.title,
                                     spotifyUri = trackEntity.spotifyUri,
-                                    youtubeId = trackEntity.youtubeId,
+                                    youtubeId = trackEntity.knownRecordingVideoId() ?: trackEntity.youtubeId,
                                 )) {
-                                Log.d(TAG, "Skipping blocked track ${trackEntity.id} (${trackEntity.artist} - ${trackEntity.title})")
+                                Log.d(TAG, "Skipping blocked track")
                                 downloadQueueDao.deleteByTrackId(trackEntity.id)
                                 return@launch
                             }
 
-                            if (trackEntity.isDownloaded && trackEntity.filePath != null) {
-                                downloadQueueDao.completeIfInProgress(
-                                    id = queueItem.id,
-                                    completedAt = System.currentTimeMillis(),
-                                )
-                                downloadedCount.incrementAndGet()
+                            if (trackEntity.isDownloaded) {
+                                if (publication.complete(queueItem.id, trackEntity) != null) {
+                                    downloadedCount.incrementAndGet()
+                                } else {
+                                    failedCount.incrementAndGet()
+                                }
                                 return@launch
                             }
 
@@ -357,101 +356,18 @@ class TrackDownloadWorker @AssistedInject constructor(
                                     }
                                     if (cancelledMidFlight) return@launch
 
-                                    val fileSize = try {
-                                        File(outcome.filePath).length()
-                                    } catch (_: Exception) { 0L }
-
-                                    // Extract metadata BEFORE markAsDownloaded so we can
-                                    // persist bit-depth + sample-rate in the same row write.
-                                    // The file is on disk at this point — `outcome.filePath`
-                                    // is final, not a temp path.
-                                    val meta = audioDurationExtractor.extract(outcome.filePath)
-
-                                    val recorded = trackDao.markAsDownloaded(
-                                        trackId = queueItem.trackId,
-                                        filePath = outcome.filePath,
-                                        fileSizeBytes = fileSize,
-                                        sampleRateHz = meta?.sampleRateHz,
-                                        bitsPerSample = meta?.bitsPerSample,
-                                    )
-                                    // Only now that the row records the new file may the
-                                    // old one go: a cancel or a dead process before this
-                                    // write left the row on a deleted file.
-                                    if (recorded > 0) {
-                                        fileReplacement.deleteReplacedFile(
-                                            trackId = queueItem.trackId,
-                                            oldPath = trackEntity.filePath,
-                                            newPath = outcome.filePath,
-                                        )
+                                    val fileSize = publication.complete(queueItem.id, trackEntity, outcome)
+                                    if (fileSize == null) {
+                                        failedCount.incrementAndGet()
+                                        return@launch
                                     }
-
-                                    if (meta != null) {
-                                        // Format: source-of-truth for Library Health.
-                                        // Write whenever the codec is known, even when
-                                        // MMR couldn't compute a bitrate — variable-
-                                        // bitrate codecs (FLAC) routinely return
-                                        // bitrate=0 from MMR, and the prior gate
-                                        // `bitrateKbps > 0` silently dropped the
-                                        // format write for every FLAC download,
-                                        // leaving file_format stuck at the legacy
-                                        // 'opus' default. The DAO writes both columns
-                                        // in one statement; a 0 quality value is
-                                        // accepted and means "unknown" to readers
-                                        // (Library Health renders it as `—`).
-                                        if (meta.format != "unknown") {
-                                            runCatching {
-                                                trackDao.setFormatAndQuality(
-                                                    trackId = queueItem.trackId,
-                                                    fileFormat = meta.format,
-                                                    qualityKbps = meta.bitrateKbps,
-                                                )
-                                            }.onFailure { e ->
-                                                Log.w(TAG, "setFormatAndQuality failed for ${queueItem.trackId}", e)
-                                            }
-                                        }
-
-                                        // Duration reconciliation: the file is
-                                        // truth. Overwrite the DB when it's missing
-                                        // OR when the value diverges from the file
-                                        // by >10% — that gap is the signature of
-                                        // yt-dlp matching a different cut (live,
-                                        // extended) than Spotify's metadata
-                                        // implied.
-                                        if (meta.durationMs > 0) {
-                                            val dbMs = trackEntity.durationMs
-                                            val drift = if (dbMs > 0) {
-                                                kotlin.math.abs(meta.durationMs - dbMs).toDouble() /
-                                                    meta.durationMs.toDouble()
-                                            } else 1.0
-                                            if (dbMs == 0L || drift > 0.10) {
-                                                runCatching {
-                                                    trackDao.setDuration(queueItem.trackId, meta.durationMs)
-                                                }.onSuccess {
-                                                    if (dbMs > 0) {
-                                                        Log.i(
-                                                            TAG,
-                                                            "duration reconciled: ${track.artist} - ${track.title} " +
-                                                                "${dbMs}ms → ${meta.durationMs}ms (${(drift * 100).toInt()}% drift)",
-                                                        )
-                                                    }
-                                                }.onFailure { e ->
-                                                    Log.w(TAG, "setDuration failed for ${queueItem.trackId}", e)
-                                                }
-                                            }
-                                        }
-                                    }
-                                    downloadQueueDao.completeIfInProgress(
-                                        id = queueItem.id,
-                                        completedAt = System.currentTimeMillis(),
-                                    )
                                     totalBytesDownloaded.addAndGet(fileSize)
                                     downloadedCount.incrementAndGet()
                                     downloadedTrackIds.add(queueItem.trackId)
                                 }
                                 is TrackDownloadOutcome.Unmatched -> {
-                                    val err = "No YouTube match for: ${track.artist} - ${track.title}"
+                                    val err = DownloadFailureType.NO_MATCH.name
                                     Log.w(TAG, err)
-                                    downloadQueueDao.incrementRetryCount(queueItem.id)
                                     downloadQueueDao.failIfInProgress(
                                         id = queueItem.id,
                                         failureType = DownloadFailureType.NO_MATCH,
@@ -464,8 +380,8 @@ class TrackDownloadWorker @AssistedInject constructor(
                                     failedCount.incrementAndGet()
                                 }
                                 is TrackDownloadOutcome.Failed -> {
-                                    Log.e(TAG, "Download failed for ${track.artist} - ${track.title}: ${outcome.error}")
-                                    val type = classifier.classify(
+
+                                    val type = outcome.failureType ?: classifier.classify(
                                         FailureContext(
                                             phase = DownloadPhase.DOWNLOADING,
                                             errorText = outcome.error,
@@ -473,7 +389,7 @@ class TrackDownloadWorker @AssistedInject constructor(
                                             causeChain = emptyList(),
                                         )
                                     )
-                                    val truncated = outcome.error.take(1000)
+                                    val truncated = type.name
                                     val isTerminal = DownloadFailureClassifier.isTerminal(type)
                                     val exhausted = queueItem.retryCount >= TRANSIENT_RETRY_LIMIT
                                     if (isTerminal || exhausted) {
@@ -482,10 +398,9 @@ class TrackDownloadWorker @AssistedInject constructor(
                                         // markFailed bumps completed_at; retry_count is
                                         // incremented separately to match prior tally
                                         // semantics for terminal failures.
-                                        downloadQueueDao.incrementRetryCount(queueItem.id)
                                         downloadQueueDao.failIfInProgress(
                                             id = queueItem.id,
-                                            errorMessage = truncated,
+                                            errorMessage = type.name,
                                             failureType = type,
                                             completedAt = System.currentTimeMillis(),
                                         )
@@ -553,7 +468,7 @@ class TrackDownloadWorker @AssistedInject constructor(
                             }
                             throw ce
                         } catch (e: Exception) {
-                            Log.e(TAG, "Failed to download track ${queueItem.trackId}", e)
+                            Log.e(TAG, "Download interrupted")
                             // Cycle-safe cause-chain extraction: Throwable.getCause() can
                             // return `this` or form cycles, which would hang generateSequence
                             // and OOM .toList(). Guard with self-reference check + depth cap.
@@ -569,7 +484,7 @@ class TrackDownloadWorker @AssistedInject constructor(
                                     causeChain = causeChain,
                                 )
                             )
-                            val truncated = e.message?.take(1000)
+                            val truncated = type.name
                             val isTerminal = DownloadFailureClassifier.isTerminal(type)
                             val exhausted = queueItem.retryCount >= TRANSIENT_RETRY_LIMIT
                             if (isTerminal || exhausted) {
@@ -577,7 +492,7 @@ class TrackDownloadWorker @AssistedInject constructor(
                                 // happening — surface in Failed Downloads viewer.
                                 downloadQueueDao.failIfInProgress(
                                     id = queueItem.id,
-                                    errorMessage = truncated,
+                                    errorMessage = type.name,
                                     failureType = type,
                                     completedAt = System.currentTimeMillis(),
                                 )
@@ -595,7 +510,7 @@ class TrackDownloadWorker @AssistedInject constructor(
                                 )
                                 Log.i(
                                     TAG,
-                                    "Interrupted (type=$type), keeping queue ${queueItem.id} PENDING for next sync: ${truncated?.take(120)}",
+                                    "Interrupted (type=$type), keeping queue ${queueItem.id} PENDING for next sync: ${truncated.take(120)}",
                                 )
                             }
                         }
@@ -770,7 +685,7 @@ class TrackDownloadWorker @AssistedInject constructor(
         val track = trackEntity.toDomain()
         Log.i(
             TAG,
-            "Single-track mode: queueId=$queueId trackId=${entry.trackId} (${track.artist} - ${track.title})",
+            "Single-track download",
         )
 
         // Swap the foreground notification to single-track wording so the user
@@ -809,7 +724,7 @@ class TrackDownloadWorker @AssistedInject constructor(
         // resetStaleInProgress(), or until a tap on the song, which resets a row
         // whose job isn't live (MusicRepositoryImpl.queueDownload).
         return try {
-            downloadClaimed(entry, track)
+            downloadClaimed(entry, trackEntity)
         } catch (ce: kotlinx.coroutines.CancellationException) {
             withContext(NonCancellable) { downloadQueueDao.releaseClaim(entry.id) } // no-op unless IN_PROGRESS
             // A replacement stopped before its row recorded a new file keeps its
@@ -822,14 +737,26 @@ class TrackDownloadWorker @AssistedInject constructor(
     /** The claimed part of [runSingleTrackMode]; a stop in here hands the claim back. */
     private suspend fun downloadClaimed(
         entry: com.stash.core.data.db.entity.DownloadQueueEntity,
-        track: com.stash.core.model.Track,
+        original: com.stash.core.data.db.entity.TrackEntity,
     ): Result {
+        val track = original.toDomain()
         if (downloadQueueDao.getStatusById(entry.id) == DownloadStatus.SKIPPED) {
             // Cancelled as it was claimed: a replacement keeps its file.
             fileReplacement.restoreAfterStop(entry.trackId)
             return Result.success()
         }
 
+        if (blocklistGuard.isBlocked(
+                original.artist, original.title, original.spotifyUri, original.knownRecordingVideoId() ?: original.youtubeId,
+            )
+        ) {
+            downloadQueueDao.markCancelledIfActive(entry.id, System.currentTimeMillis())
+            return Result.success()
+        }
+        if (original.isDownloaded) {
+            publication.complete(entry.id, original)
+            return Result.success()
+        }
         val outcome = try {
             trackDownloader.downloadTrack(
                 track = track,
@@ -851,8 +778,7 @@ class TrackDownloadWorker @AssistedInject constructor(
             }
             throw ce
         } catch (e: Exception) {
-            Log.e(TAG, "Single-track downloader threw for queue ${entry.id}", e)
-            val truncated = (e.message ?: e::class.simpleName ?: "Unknown error").take(1000)
+            Log.e(TAG, "Single-track download interrupted")
             // Cycle-safe cause-chain extraction (see chain mode for rationale).
             val causeChain = generateSequence<Throwable>(e) { it.cause.takeIf { c -> c !== it } }
                 .take(16)
@@ -873,7 +799,7 @@ class TrackDownloadWorker @AssistedInject constructor(
             // A failed manual retry should show the user what went wrong.
             downloadQueueDao.failIfInProgress(
                 id = entry.id,
-                errorMessage = truncated,
+                errorMessage = type.name,
                 failureType = type,
                 completedAt = System.currentTimeMillis(),
             )
@@ -901,42 +827,11 @@ class TrackDownloadWorker @AssistedInject constructor(
                 if (cancelledMidFlight) {
                     return Result.success()
                 }
-                // Persist the downloaded state on the TRACK row, mirroring chain
-                // mode (doWork). Without this the file lands on disk but
-                // tracks.is_downloaded / file_path stay unset, so the UI keeps
-                // showing the track as not-downloaded and it isn't playable from
-                // disk. (Pre-v0.9.63 single-track mode skipped this entirely.)
-                val fileSize = try { File(outcome.filePath).length() } catch (_: Exception) { 0L }
-                val meta = audioDurationExtractor.extract(outcome.filePath)
-                val recorded = trackDao.markAsDownloaded(
-                    trackId = entry.trackId,
-                    filePath = outcome.filePath,
-                    fileSizeBytes = fileSize,
-                    sampleRateHz = meta?.sampleRateHz,
-                    bitsPerSample = meta?.bitsPerSample,
-                )
-                // The old file goes only once the row records the new one.
-                if (recorded > 0) {
-                    fileReplacement.deleteReplacedFile(entry.trackId, track.filePath, outcome.filePath)
-                }
-                if (meta != null && meta.format != "unknown") {
-                    runCatching {
-                        trackDao.setFormatAndQuality(
-                            trackId = entry.trackId,
-                            fileFormat = meta.format,
-                            qualityKbps = meta.bitrateKbps,
-                        )
-                    }.onFailure { e -> Log.w(TAG, "setFormatAndQuality failed for ${entry.trackId}", e) }
-                }
-                downloadQueueDao.completeIfInProgress(
-                    id = entry.id,
-                    completedAt = System.currentTimeMillis(),
-                )
-                Log.i(TAG, "Single-track mode: Success for queue ${entry.id}")
+                publication.complete(entry.id, original, outcome)
             }
             is TrackDownloadOutcome.Failed -> {
-                val truncated = outcome.error.take(1000)
-                val type = classifier.classify(
+
+                val type = outcome.failureType ?: classifier.classify(
                     FailureContext(
                         phase = DownloadPhase.DOWNLOADING,
                         errorText = outcome.error,
@@ -946,7 +841,7 @@ class TrackDownloadWorker @AssistedInject constructor(
                 )
                 downloadQueueDao.failIfInProgress(
                     id = entry.id,
-                    errorMessage = truncated,
+                    errorMessage = type.name,
                     failureType = type,
                     completedAt = System.currentTimeMillis(),
                 )
@@ -954,11 +849,11 @@ class TrackDownloadWorker @AssistedInject constructor(
                 fileReplacement.restoreKeptFile(entry.trackId, track.filePath)
                 Log.w(
                     TAG,
-                    "Single-track mode: Failed for queue ${entry.id} (type=$type): ${truncated.take(120)}",
+                    "Single-track mode: Failed for queue ${entry.id} (type=$type)",
                 )
             }
             is TrackDownloadOutcome.Unmatched -> {
-                val err = "No YouTube match for: ${track.artist} - ${track.title}"
+                val err = DownloadFailureType.NO_MATCH.name
                 downloadQueueDao.failIfInProgress(
                     id = entry.id,
                     errorMessage = err,

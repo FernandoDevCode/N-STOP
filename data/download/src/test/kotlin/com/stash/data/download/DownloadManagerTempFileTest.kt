@@ -1,22 +1,16 @@
 package com.stash.data.download
 
-import com.stash.core.data.db.dao.PlaylistDao
 import com.stash.core.data.db.dao.TrackDao
 import com.stash.core.model.QualityTier
 import com.stash.core.model.Track
+import com.stash.core.data.mapper.toEntity
 import com.stash.data.download.files.AlbumArtCache
 import com.stash.data.download.files.FileOrganizer
 import com.stash.data.download.files.MetadataEmbedder
-import com.stash.data.download.jiosaavn.JioSaavnResolver
 import com.stash.data.download.lossless.LosslessSourcePreferences
 import com.stash.data.download.lossless.LosslessSourceRegistry
 import com.stash.data.download.lossless.LosslessUrlDownloader
 import com.stash.data.download.lyrics.LyricsFetchTrigger
-import com.stash.data.download.matching.AlbumMatchExecutor
-import com.stash.data.download.matching.DuplicateDetectionService
-import com.stash.data.download.matching.HybridSearchExecutor
-import com.stash.data.download.matching.MatchScorer
-import com.stash.data.download.matching.YtLibraryCanonicalizer
 import com.stash.data.download.prefs.QualityPreferencesManager
 import com.stash.data.download.shared.TrackFinalizer
 import io.mockk.coEvery
@@ -58,7 +52,7 @@ class DownloadManagerTempFileTest {
     fun setUp() {
         every { qualityPrefs.qualityTier } returns flowOf(QualityTier.MAX)
         coEvery { losslessPrefs.enabledNow() } returns false
-        coEvery { trackDao.getById(any()) } returns null
+        coEvery { trackDao.getById(any()) } returns track.toEntity()
         coEvery { fileOrganizer.getTempDir() } returns tmp.root
         downloaded = tmp.newFile("dl_7_abcd1234.opus").apply { writeText("audio") }
         coEvery { downloadExecutor.download(any(), any(), any(), any(), any()) } returns
@@ -66,20 +60,14 @@ class DownloadManagerTempFileTest {
     }
 
     private fun newSubject(): DownloadManager = DownloadManager(
+        pendingFiles = mockk { io.mockk.every { recover(any(), any()) } returns null },
         downloadExecutor = downloadExecutor,
-        searchExecutor = mockk<HybridSearchExecutor>(relaxed = true),
-        albumMatchExecutor = mockk<AlbumMatchExecutor>(relaxed = true),
-        matchScorer = mockk<MatchScorer>(relaxed = true),
-        duplicateDetection = mockk<DuplicateDetectionService>(relaxed = true),
         fileOrganizer = fileOrganizer,
         qualityPrefs = qualityPrefs,
-        ytLibraryCanonicalizer = mockk<YtLibraryCanonicalizer>(relaxed = true),
         trackDao = trackDao,
-        playlistDao = mockk<PlaylistDao>(relaxed = true),
         losslessRegistry = mockk<LosslessSourceRegistry>(relaxed = true),
         losslessUrlDownloader = mockk<LosslessUrlDownloader>(relaxed = true),
         losslessPrefs = losslessPrefs,
-        jioSaavnResolver = mockk<JioSaavnResolver> { coEvery { resolve(any(), any()) } returns null },
         trackFinalizer = mockk<TrackFinalizer>(relaxed = true),
         loudnessMeasurer = mockk(relaxed = true),
         metadataEmbedder = metadataEmbedder,
@@ -103,7 +91,7 @@ class DownloadManagerTempFileTest {
 
     @Test
     fun `a failed commit deletes the temp file`() = runTest {
-        coEvery { fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any(), any(), any()) } throws
+        coEvery { fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any(), any(), any(), any()) } throws
             IOException("No space left on device")
 
         try {
@@ -126,13 +114,13 @@ class DownloadManagerTempFileTest {
         }
 
         assertFalse(downloaded.exists())
-        coVerify(exactly = 0) { fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
     fun `a failed embed still commits the file`() = runTest {
         coEvery { metadataEmbedder.embedMetadata(any(), any(), any()) } throws IllegalStateException("ffmpeg died")
-        coEvery { fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
             FileOrganizer.CommittedTrack("/music/evanescence-lacrymosa.opus", 5L)
 
         val result = newSubject().downloadTrack(track)

@@ -17,7 +17,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.stash.core.data.audio.AudioDurationExtractor
+import com.stash.core.data.recording.knownRecordingVideoId
 import com.stash.core.data.blocklist.BlocklistGuard
 import com.stash.core.data.db.dao.DownloadQueueDao
 import com.stash.core.data.db.dao.TrackDao
@@ -35,7 +35,6 @@ import com.stash.core.model.DownloadStatus
 import com.stash.core.model.Track
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
-import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -74,7 +73,7 @@ class DiscoveryDownloadWorker @AssistedInject constructor(
     private val downloadQueueDao: DownloadQueueDao,
     private val trackDao: TrackDao,
     private val trackDownloader: TrackDownloader,
-    private val audioDurationExtractor: AudioDurationExtractor,
+    private val publication: QueueDownloadPublication,
     private val blocklistGuard: BlocklistGuard,
     private val syncNotificationManager: SyncNotificationManager,
     private val downloadJobs: DownloadJobRegistry,
@@ -231,17 +230,14 @@ class DiscoveryDownloadWorker @AssistedInject constructor(
             if (blocklistGuard.isBlocked(
                     artist = trackEntity.artist,
                     title = trackEntity.title,
-                    spotifyUri = null,
-                    youtubeId = null,
+                    spotifyUri = trackEntity.spotifyUri,
+                    youtubeId = trackEntity.knownRecordingVideoId() ?: trackEntity.youtubeId,
                 )) {
                 downloadQueueDao.deleteByTrackId(trackEntity.id)
                 return@async false
             }
-            if (trackEntity.isDownloaded && trackEntity.filePath != null) {
-                return@async downloadQueueDao.completeIfInProgress(
-                    id = queueItem.id,
-                    completedAt = System.currentTimeMillis(),
-                ) == 1
+            if (trackEntity.isDownloaded) {
+                return@async publication.complete(queueItem.id, trackEntity) != null
             }
 
             val track = trackEntity.toDomain()
@@ -250,7 +246,7 @@ class DiscoveryDownloadWorker @AssistedInject constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                Log.e(TAG, "downloadTrack threw for ${track.artist} - ${track.title}", error)
+                Log.e(TAG, "Discovery transfer failed")
                 TrackDownloadOutcome.Failed(error.message.orEmpty())
             }
             when (outcome) {
@@ -274,19 +270,18 @@ class DiscoveryDownloadWorker @AssistedInject constructor(
                     if (cancelledMidFlight) {
                         false
                     } else {
-                        handleSuccess(queueItem, trackEntity, outcome)
-                        downloadQueueDao.getStatusById(queueItem.id) == DownloadStatus.COMPLETED
+                        publication.complete(queueItem.id, trackEntity, outcome) != null
                     }
                 }
                 is TrackDownloadOutcome.Unmatched -> {
-                    handleUnmatched(queueItem, track, outcome)
+                    handleUnmatched(queueItem, outcome)
                     // The row is FAILED: a file kept for this re-download
                     // (TrackDao.markForReplacement) is the track's download again.
                     fileReplacement.restoreKeptFile(trackEntity.id, trackEntity.filePath)
                     false
                 }
                 is TrackDownloadOutcome.Failed -> {
-                    handleFailed(queueItem, track, outcome)
+                    handleFailed(queueItem, outcome)
                     fileReplacement.restoreKeptFile(trackEntity.id, trackEntity.filePath)
                     false
                 }
@@ -296,62 +291,12 @@ class DiscoveryDownloadWorker @AssistedInject constructor(
         child.await()
     }
 
-    private suspend fun handleSuccess(
-        queueItem: DownloadQueueEntity,
-        trackEntity: TrackEntity,
-        outcome: TrackDownloadOutcome.Success,
-    ) {
-        val fileSize = try { File(outcome.filePath).length() } catch (_: Exception) { 0L }
-        val meta = audioDurationExtractor.extract(outcome.filePath)
-
-        val recorded = trackDao.markAsDownloaded(
-            trackId = trackEntity.id,
-            filePath = outcome.filePath,
-            fileSizeBytes = fileSize,
-            sampleRateHz = meta?.sampleRateHz,
-            bitsPerSample = meta?.bitsPerSample,
-        )
-        // The track's previous file goes only once the row records the new
-        // one: deleted any earlier, a cancel or a dead process in between left
-        // the row on a deleted file.
-        if (recorded > 0) {
-            fileReplacement.deleteReplacedFile(trackEntity.id, trackEntity.filePath, outcome.filePath)
-        }
-
-        if (meta != null && meta.format != "unknown") {
-            runCatching {
-                trackDao.setFormatAndQuality(
-                    trackId = trackEntity.id,
-                    fileFormat = meta.format,
-                    qualityKbps = meta.bitrateKbps,
-                )
-            }
-        }
-
-        // v0.9.21: Discovery downloads start as stubs with duration_ms=0
-        // (no Spotify metadata to seed from). Without this fill, every
-        // discovery track shows 0:00 in playlist UI and contributes 0 to
-        // the header's total-length sum. The sync path's TrackDownloadWorker
-        // has its own duration update; this is the discovery equivalent.
-        if (meta != null && meta.durationMs > 0) {
-            runCatching { trackDao.fillMissingDuration(trackEntity.id, meta.durationMs) }
-                .onFailure { Log.w(TAG, "fillMissingDuration failed for ${trackEntity.id}", it) }
-        }
-
-        downloadQueueDao.completeIfInProgress(
-            id = queueItem.id,
-            completedAt = System.currentTimeMillis(),
-        )
-    }
-
     private suspend fun handleUnmatched(
         queueItem: DownloadQueueEntity,
-        track: Track,
         outcome: TrackDownloadOutcome.Unmatched,
     ) {
-        val err = "No YouTube match for: ${track.artist} - ${track.title}"
+        val err = DownloadFailureType.NO_MATCH.name
         Log.w(TAG, err)
-        downloadQueueDao.incrementRetryCount(queueItem.id)
         downloadQueueDao.failIfInProgress(
             id = queueItem.id,
             failureType = DownloadFailureType.NO_MATCH,
@@ -363,17 +308,15 @@ class DiscoveryDownloadWorker @AssistedInject constructor(
 
     private suspend fun handleFailed(
         queueItem: DownloadQueueEntity,
-        track: Track,
         outcome: TrackDownloadOutcome.Failed,
     ) {
-        Log.e(TAG, "Download failed for ${track.artist} - ${track.title}: ${outcome.error}")
-        downloadQueueDao.incrementRetryCount(queueItem.id)
+        val type = outcome.failureType ?: DownloadFailureClassifier().classify(
+            FailureContext(phase = DownloadPhase.DOWNLOADING, errorText = outcome.error),
+        )
         downloadQueueDao.failIfInProgress(
             id = queueItem.id,
-            failureType = DownloadFailureClassifier().classify(
-                FailureContext(phase = DownloadPhase.DOWNLOADING, errorText = outcome.error),
-            ),
-            errorMessage = outcome.error.take(500),
+            failureType = type,
+            errorMessage = type.name,
             completedAt = System.currentTimeMillis(),
         )
     }

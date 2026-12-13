@@ -640,6 +640,7 @@ class FileOrganizer @Inject constructor(
         trackId: Long? = null,
         nameSuffix: String? = null,
         asNewFile: Boolean = false,
+        beforeWrite: ((String) -> Unit)? = null,
     ): CommittedTrack {
         requireSafeFormat(format)
         val size = tempFile.length()
@@ -660,6 +661,7 @@ class FileOrganizer @Inject constructor(
             }
             var written = false
             try {
+                beforeWrite?.invoke(finalFile.absolutePath)
                 writeInternalFile(tempFile, finalFile, replace = !asNewFile)
                 written = true
             } finally {
@@ -670,7 +672,7 @@ class FileOrganizer @Inject constructor(
         } else {
             val location = resolveLocation(artist, album, title, trackId)
             val safUriString = if (asNewFile) {
-                writeNewToSafTree(tempFile, externalTree, location, format, nameSuffix, trackId)
+                writeNewToSafTree(tempFile, externalTree, location, format, nameSuffix, trackId, beforeWrite)
             } else {
                 writeToSafTree(
                     tempFile,
@@ -903,6 +905,7 @@ class FileOrganizer @Inject constructor(
         format: String,
         nameSuffix: String?,
         trackId: Long?,
+        beforeWrite: ((String) -> Unit)?,
     ): String {
         val cursor = openSafDir(treeUri, location)
         val taken = cursor.listFiles().mapNotNullTo(HashSet()) { it.name }
@@ -917,6 +920,7 @@ class FileOrganizer @Inject constructor(
                     taken += filename
                     continue
                 }
+                beforeWrite?.invoke(target.uri.toString())
                 copyIntoDocument(tempFile, target, filename)
                 kept = true
                 return target.uri.toString()
@@ -956,7 +960,7 @@ class FileOrganizer @Inject constructor(
         }
         // A failed rename still leaves a complete file, under the staging name.
         if (!staging.renameTo(filename)) {
-            android.util.Log.w("FileOrganizer", "commit: kept '$stagingName'; renaming it to '$filename' failed")
+            android.util.Log.w("FileOrganizer", "SAF rename failed, preserving staging document")
         }
         return staging.uri.toString()
     }

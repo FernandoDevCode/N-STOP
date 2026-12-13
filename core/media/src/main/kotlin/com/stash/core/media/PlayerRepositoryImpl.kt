@@ -19,6 +19,21 @@ import com.stash.core.data.db.dao.TrackDao
 import com.stash.core.data.db.entity.TrackEntity
 import com.stash.core.data.db.entity.acceptsVerifiedSpotifySelection
 import com.stash.core.data.mapper.toDomain
+import com.stash.core.data.recording.knownRecordingVideoId
+import com.stash.core.data.recording.recordingTarget
+import com.stash.core.media.streaming.lookup
+import com.stash.core.media.streaming.resolveQueueAccess
+import com.stash.core.media.streaming.STASH_RESOLVE_SCHEME
+import com.stash.core.media.streaming.remember
+import com.stash.core.media.streaming.spotifySearchTarget
+import com.stash.core.model.MusicEngineTrace.Stage
+import com.stash.core.model.MusicSource
+import com.stash.data.download.preview.StreamAccessException
+import com.stash.data.download.preview.StreamAccessReason
+import com.stash.data.ytmusic.RecordingResolver
+import com.stash.data.ytmusic.RecordingLookupIssue
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import com.stash.core.data.prefs.StreamingPreference
 import com.stash.core.data.repository.MusicRepository
 import com.stash.core.media.diagnostics.PlaybackDiagnosticsLog
@@ -121,7 +136,10 @@ class PlayerRepositoryImpl @Inject constructor(
     private val listenTogether: com.stash.core.media.listen.ListenTogetherController? = null,
     // The diagnostics bundle's "Recent playback errors". A fresh, unshared one in hand-built tests.
     private val diagnosticsLog: PlaybackDiagnosticsLog = PlaybackDiagnosticsLog(),
+    private val recordingResolver: RecordingResolver? = null,
 ) : PlayerRepository {
+    private val selections = PlaybackSelections()
+
 
     /**
      * Visible-for-testing indirection so unit tests can stub out the
@@ -144,7 +162,8 @@ class PlayerRepositoryImpl @Inject constructor(
     internal var filePathExistsOnDisk: (String) -> Boolean = { path ->
         val bytes = try {
             if (path.startsWith("content://")) {
-                DocumentFile.fromSingleUri(context, path.toUri())?.length() ?: 0L
+                val document = DocumentFile.fromSingleUri(context, path.toUri())
+                if (document?.canRead() == true) document.length() else 0L
             } else {
                 // Handle both plain paths and file:// URIs.
                 val plainPath = if (path.startsWith("file://")) {
@@ -152,7 +171,7 @@ class PlayerRepositoryImpl @Inject constructor(
                 } else {
                     path
                 }
-                File(plainPath).length()
+                File(plainPath).takeIf { it.isFile && it.canRead() }?.length() ?: 0L
             }
         } catch (e: Exception) {
             0L
@@ -245,7 +264,7 @@ class PlayerRepositoryImpl @Inject constructor(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        Log.w(TAG, "Listen Together: restoring the queue failed", e)
+                        Log.w(TAG, "Listen Together: restoring the queue failed")
                     }
                 }
             }
@@ -323,32 +342,18 @@ class PlayerRepositoryImpl @Inject constructor(
                         com.stash.core.data.radio.RadioSeed.Song(track.title, track.artist, track.youtubeId),
                         keepCurrent = true,
                     )
-                    Log.i(TAG, "autoplay radio from '${track.title}' by ${track.artist}: $result")
+                    Log.i(TAG, "autoplay radio outcome=$result")
                 }
         }
 
-        // Next-track prefetch watcher. Whenever the player advances (currentIndex
-        // changes), eagerly resolve currentQueueTracks[currentIndex+1] so its URL
-        // is cached + the controller's MediaItem URI is refreshed BEFORE ExoPlayer
-        // starts pre-buffering the next track. Eliminates the 5-10s pause that
-        // happens when the next track's URL has expired or wasn't covered by
-        // background fill (e.g. an iOS-miss straggler skipped because the
-        // background fill uses the fast lane allowYtDlp=false, so prefetch
-        // re-resolves it here with allowYtDlp=true).
-        //
-        // Bounded to 1 track ahead — does NOT prefetch idx+2 or further. The
-        // reactive design handles skip-ahead: on a skip, the watcher re-fires
-        // with the new currentIndex and prefetches the new next-up.
+        // The first request owns startup. Warm only Media3's actual successor once playback starts.
         scope.launch {
-            playerState
-                .map { it.currentIndex }
-                .distinctUntilChanged()
-                .collect { idx ->
-                    // Quality layer: upgrade the immediate next-up via the full
-                    // chain (qbdlx FLAC) so the common auto-advance never
-                    // falls back to the cold LazyResolvingDataSource path.
-                    prefetchNextTrack()
-                }
+            playerState.map { state ->
+                if (!state.isPlaying) null else Triple(state.currentIndex, state.currentTrack?.id,
+                    controllerDeferred?.nextMediaItemIndex)
+            }.distinctUntilChanged().collectLatest { active ->
+                if (active != null) prefetchNextTrack()
+            }
         }
     }
 
@@ -478,6 +483,8 @@ class PlayerRepositoryImpl @Inject constructor(
      * the full timeline holds every queue track.
      */
     private var cachedTimelineQueue: List<Track> = emptyList()
+    private var timelineSelections: List<QueueSelection?> = emptyList()
+    private var savedSelections: List<QueueSelection?> = emptyList()
 
     /**
      * #468: while shuffle is on, the published queue is the controller's shuffle walk
@@ -530,7 +537,7 @@ class PlayerRepositoryImpl @Inject constructor(
      * concurrent identical resolves (each spends lossless quota). A [java.util.concurrent.ConcurrentHashMap]-backed set so adds are
      * atomic across the resolves running on the scope's dispatcher.
      */
-    private val prefetchInFlight: MutableSet<Long> =
+    private val prefetchInFlight: MutableSet<Pair<Int, Uri>> =
         java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     private val cascadeGuard = StreamErrorCascadeGuard()
@@ -737,18 +744,10 @@ class PlayerRepositoryImpl @Inject constructor(
         tracks: List<Track>,
         startIndex: Int,
         source: com.stash.core.model.PlaybackSource,
-    ) = setQueueInternal(tracks, startIndex, startPositionMs = 0L, source = source)
-
-    /**
-     * Backing implementation for [setQueue] that also accepts a start
-     * position. Kept private (not on the interface) so the public
-     * [setQueue] signature — and every test that stubs/verifies it with
-     * argument matchers — stays unchanged apart from the new [source]
-     * parameter. [resumeLastQueue] uses this to continue from the saved
-     * position AND the saved source.
-     */
-    /** Bumped by every [setQueueInternal]; a build that finishes behind a newer one is dropped. */
-    private val setQueueGeneration = java.util.concurrent.atomic.AtomicInteger()
+    ) = selections.choose(superseded = Unit) { request ->
+        setQueueInternal(tracks, startIndex, startPositionMs = 0L, source = source,
+            generation = request.generation)
+    }
 
     private suspend fun setQueueInternal(
         tracks: List<Track>,
@@ -756,10 +755,12 @@ class PlayerRepositoryImpl @Inject constructor(
         startPositionMs: Long,
         source: com.stash.core.model.PlaybackSource = com.stash.core.model.PlaybackSource.Unknown,
         play: Boolean = true,
+        generation: Long = selections.generation,
+        picks: List<QueueSelection?> = emptyList(),
     ) {
         queueBuildsInFlight.incrementAndGet()
         try {
-            setQueueBuilding(tracks, startIndex, startPositionMs, source, play)
+            setQueueBuilding(tracks, startIndex, startPositionMs, source, play, generation, picks)
         } finally {
             queueBuildsInFlight.decrementAndGet()
         }
@@ -772,19 +773,10 @@ class PlayerRepositoryImpl @Inject constructor(
         startPositionMs: Long,
         source: com.stash.core.model.PlaybackSource,
         play: Boolean,
+        generation: Long,
+        picks: List<QueueSelection?>,
     ) {
-        // Any explicit setQueue (playlist tap, single-song play, etc.) leaves
-        // library-shuffle mode behind. Snapshot is cleared so a stale Track
-        // list doesn't grow back into a different queue later. A radio station
-        // also ends (the user picked something else).
-        libraryShuffleActive = false
-        librarySnapshot = emptyList()
-        radioActive = false
-        radioSession = null
-        _radioSeedLabel.value = null
-        currentSource = source
-        val generation = setQueueGeneration.incrementAndGet()
-
+        if (generation != selections.generation) return
         val controller = ensureController() ?: return
         if (tracks.isEmpty()) return
 
@@ -800,16 +792,18 @@ class PlayerRepositoryImpl @Inject constructor(
         // Construction stays on IO for the selected SAF probe and the large
         // allocation, but tap-to-audio no longer scales with filesystem work.
         val builtItems = withContext(Dispatchers.IO) {
-            tracks.mapIndexedNotNull { index, track ->
+            tracks.mapIndexedNotNull { index, input ->
+                ensureActive()
+                val track = if (picks.getOrNull(index) == null) input.forPlayback() else input
                 track.toInitialQueueMediaItem(
                     validateLocalFile = index == safeStart,
-                )?.let { Triple(index, track, it) }
+                )?.let { Triple(index, track, it.withSelection(picks.getOrNull(index))) }
             }
         }
         // A later setQueue started while this one built (two quick taps, each its own
         // viewModelScope.launch): the first tap's selected-item SAF probe can be the slow one,
         // and without this its build landed last and replaced the song the user tapped second.
-        if (generation != setQueueGeneration.get()) {
+        if (generation != selections.generation) {
             Log.i(TAG, "setQueue: superseded by a later one while building, dropped")
             return
         }
@@ -818,7 +812,7 @@ class PlayerRepositoryImpl @Inject constructor(
         // file:// one. (Until 2026-09-17 Offline mode dropped the placeholders.)
         val acceptedItems = builtItems
         val playable = acceptedItems.map { it.second }
-        val items = acceptedItems.map { it.third }
+        val items = acceptedItems.mapTo(mutableListOf()) { it.third }
         if (items.isEmpty()) {
             _userMessages.tryEmit("Nothing in this queue is playable right now.")
             return
@@ -833,26 +827,28 @@ class PlayerRepositoryImpl @Inject constructor(
         }
 
         if (!play && listenTogether?.active?.value == true) return // a session started while the items were built
-        currentQueueTracks = playable
-        // A paused restore must not inherit the session's playWhenReady = true: a later prepare (the
-        // defensive one in onMediaItemTransition, a media button) would then start the music.
-        if (!play) controller.playWhenReady = false
-        resetPlayHistory()
-        controller.setMediaItems(items, startInPlayable, startPositionMs)
-        // After Listen Together the user's queue comes back paused and unprepared, like the cold-start
-        // ghost: nothing resolves until they press play (Media3 prepares an idle player on play).
-        if (play) {
-            controller.prepare()
-            controller.play()
+        currentCoroutineContext().ensureActive()
+        selections.publish(generation) {
+            resetSingleItemQueueModes()
+            currentSource = source
+            currentQueueTracks = playable
+            if (!play) controller.playWhenReady = false
+            resetPlayHistory()
+            selections.activeRequest(generation)?.let { request ->
+                items[startInPlayable] = playbackSessionBus.traceQueue(items[startInPlayable], request, scope)
+            }
+            controller.setMediaItems(items, startInPlayable, startPositionMs)
+            if (play) {
+                controller.prepare()
+                controller.play()
+            }
         }
-
-        Log.i(TAG, "setQueue: full timeline, ${items.size} items, start=$startInPlayable")
-
-        // Warm the next-up URL so auto-advance never waits on a cold resolve
-        // (the placeholder path is the cold-jump fallback, not the happy path).
-        // Not for a paused restore: nothing resolves until the user presses play.
-        if (play) scope.launch { prefetchNextTrack() }
     }
+
+    private fun Track.forPlayback(): Track =
+        if (source == MusicSource.YOUTUBE && spotifyUri == null && YouTubeVideoId.isValid(youtubeId) &&
+            (id == 0L || id == youtubeId.hashCode().toLong())) copy(id = transientPlaybackId())
+        else this
 
     override suspend fun restoreHandoff(plan: com.stash.core.media.handoff.HandoffQueuePlan): Boolean {
         if (inListenTogether || plan.first.isEmpty()) return false
@@ -869,7 +865,7 @@ class PlayerRepositoryImpl @Inject constructor(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "handoff: matching the rest failed", e)
+                Log.w(TAG, "handoff: matching the rest failed")
                 null
             } ?: return@launch
             val c = controllerDeferred ?: return@launch
@@ -906,7 +902,7 @@ class PlayerRepositoryImpl @Inject constructor(
             }
             Log.i(TAG, "handoff: queue filled, ${beforeItems.size} before, ${afterItems.size} after, shuffled=${order != null}")
             plan.onFilled(all.size - next)
-            prefetchNextTrack()
+            if (c.isPlaying) prefetchNextTrack()
         }
         return true
     }
@@ -962,7 +958,9 @@ class PlayerRepositoryImpl @Inject constructor(
 
     /** Restores the persisted queue: playing ([resumeLastQueue]) or paused and unprepared (after Listen Together). */
     private suspend fun resumeQueue(play: Boolean) {
+        val generation = selections.idleGeneration() ?: return
         restoreMutex.withLock {
+            if (selections.generation != generation) return
             try {
                 // A tap on the #462 ghost loaded the session while this waited: play it, rather than put
                 // the saved song back over the one just tapped.
@@ -974,6 +972,7 @@ class PlayerRepositoryImpl @Inject constructor(
                     }
                 }
                 val plan = playbackResumer.buildResumePlan()
+                if (generation != selections.generation) return
                 if (plan != null) {
                     // A new session started while the plan was being built: it owns the player now. Its own
                     // end restores again; the finally below still clears this restore's flag (`active` covers the gap).
@@ -988,7 +987,7 @@ class PlayerRepositoryImpl @Inject constructor(
                 val fallback = trackDao.getLastPlayedTrack()
                     ?: trackDao.getRecentlyAdded(1).first().firstOrNull()
                 if (fallback != null) {
-                    setQueueInternal(listOf(fallback.toDomain()), startIndex = 0, startPositionMs = 0L)
+                    setQueueInternal(listOf(fallback.toDomain()), startIndex = 0, startPositionMs = 0L, generation = generation)
                 } else {
                     Log.i(TAG, "resumeLastQueue: nothing to resume")
                 }
@@ -1006,11 +1005,13 @@ class PlayerRepositoryImpl @Inject constructor(
         startPositionMs: Long,
         play: Boolean,
     ) {
+        val generation = selections.generation
         val tracks = plan.tracks.map { it.toDomain() }
         val controller = ensureController()
+        if (generation != selections.generation) return
         controller?.shuffleModeEnabled = plan.isShuffled
         controller?.repeatMode = plan.repeatMode.toPlayerRepeatMode()
-        setQueueInternal(tracks, startIndex, startPositionMs, plan.source, play)
+        setQueueInternal(tracks, startIndex, startPositionMs, plan.source, play, generation, plan.selections)
     }
 
     /**
@@ -1031,98 +1032,46 @@ class PlayerRepositoryImpl @Inject constructor(
         if (listenTogetherOwnsQueue) return
         val controller = controllerDeferred ?: return
         val tracks = currentQueueTracks
-        val nextTimelineIndex = controller.nextMediaItemIndex
-        if (nextTimelineIndex !in 0 until controller.mediaItemCount) return
-        val nextId = controller.getMediaItemAt(nextTimelineIndex)
-            .mediaMetadata.extras?.getLong(EXTRA_TRACK_ID, -1L) ?: return
-        val next = tracks.firstOrNull { it.id == nextId } ?: return
-        val nextLocalPath = next.filePath
-        val hasRecordedDownload = next.isDownloaded && !nextLocalPath.isNullOrBlank()
-        val knownTooSmall = next.fileSizeBytes in 1 until StashConstants.MIN_PLAYABLE_LOCAL_BYTES
-        if (hasRecordedDownload && !knownTooSmall) {
-            // Full-library startup intentionally validates only the selected
-            // item. Validate the immediate successor here, after playback has
-            // started, so a stale tail path can still fall back to streaming
-            // without restoring an O(queue-size) disk/SAF scan on tap.
-            val hasUsableLocal = withContext(Dispatchers.IO) {
-                filePathExistsOnDisk(nextLocalPath)
-            }
-            if (hasUsableLocal) return
-        }
-        // Only a CONFIRMED-unstreamable row (checked and false) is skipped.
-        // Synced-library rows are all "never checked" (isStreamable=false,
-        // isStreamableCheckedAt=null) — the bare-flag gate silently killed
-        // next-track prefetch for every synced track.
+        val slot = controller.nextMediaItemIndex
+        if (slot !in 0 until controller.mediaItemCount) return
+        val item = controller.getMediaItemAt(slot)
+        val next = queueTrackAtTimelineIndex(controller, slot) ?: return
         if (next.isUnavailableForDisplay) return
-
-        // Fresh-cache check — avoid redundant resolve work when the URL is
-        // good. Still upgrade the timeline slot before returning: the URL may
-        // have been cached by LazyResolvingDataSource (cold jump), which can't
-        // touch item metadata, so the placeholder would keep its unstamped
-        // extras and Now Playing would read the "opus" fallback for it.
-        val cached = streamUrlCache.get(next.id)
-        val nowMs = System.currentTimeMillis()
-        if (cached != null && cached.expiresAtMs > nowMs + PREFETCH_FRESH_THRESHOLD_MS) {
-            refreshControllerMediaItem(controller, nextTimelineIndex, next, cached)
-            return
+        val path = next.filePath
+        if (next.isDownloaded && !path.isNullOrBlank() &&
+            next.fileSizeBytes !in 1 until StashConstants.MIN_PLAYABLE_LOCAL_BYTES &&
+            withContext(Dispatchers.IO) { filePathExistsOnDisk(path) }) return
+        // A stale download is still a local queue slot. Do not start a remote lookup
+        // or replace its URI when playback cannot use the network.
+        if (checkStreamingAccess() != null) return
+        val originalUri = item.localConfiguration?.uri
+        if (originalUri?.scheme in setOf("https", "http")) return
+        val uri = originalUri?.takeIf { it.scheme == STASH_RESOLVE_SCHEME }
+            ?: next.toStreamPlaceholderMediaItem().withSelection(item.queueSelection()).localConfiguration?.uri ?: return
+        val key = slot to uri
+        if (!prefetchInFlight.add(key)) return
+        try {
+            val resolved = resolveQueueAccess(uri, trackDao, streamResolver, streamUrlCache,
+                PREFETCH_FRESH_THRESHOLD_MS, prefetch = true) ?: return
+            currentCoroutineContext().ensureActive()
+            if (tracks !== currentQueueTracks || controller !== controllerDeferred || listenTogetherOwnsQueue ||
+                controller.nextMediaItemIndex != slot || slot !in 0 until controller.mediaItemCount ||
+                controller.getMediaItemAt(slot) != item) return
+            // Preserve the placeholder for lazy access so a later correction is checked at open.
+            if (resolved.origin == YouTubeStreamResolver.ORIGIN) {
+                if (originalUri?.scheme != STASH_RESOLVE_SCHEME) {
+                    replaceMediaItemKeepingShuffle(controller, slot, next.toStreamPlaceholderMediaItem().withSelection(item.queueSelection()))
+                }
+            } else refreshControllerMediaItem(controller, slot, next, resolved)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            Log.w(TAG, "next track preparation failed")
+        } finally {
+            prefetchInFlight.remove(key)
         }
-
-        // In-flight dedup. Both the current-index watcher and setQueue's
-        // explicit kick can fire for the same next-up, and
-        // the fresh-cache check above can't dedup CONCURRENT resolves of the
-        // same next-up (none has cached yet). Without this guard a single
-        // advance fans out up to 3 identical resolves — 3× the quota burn on a
-        // capped lossless source (verified on-device 2026-06-21). Claim the id; a racing call for
-        // the same next-up returns immediately and lets the winner cache it.
-        if (!prefetchInFlight.add(next.id)) return
-
-        val t0 = System.currentTimeMillis()
-        Log.d("LATDIAG", "prefetch-next-start id=${next.id} youtubeId=${next.youtubeId}")
-        val entity = trackDao.getById(next.id) ?: next.toEntity()
-        val resolved = try {
-            // Full-fat resolve (allowYtDlp = true) for the single next-up track
-            // during active playback, so auto-advance stays seamless during a
-            // Qobuz-proxy outage even if it falls through to the YouTube path.
-            streamResolver.resolve(entity, allowYouTube = true, allowYtDlp = true)
-        } catch (ce: CancellationException) {
-            prefetchInFlight.remove(next.id)
-            throw ce
-        } catch (e: Exception) {
-            prefetchInFlight.remove(next.id)
-            Log.w(TAG, "prefetch-next failed for id=${next.id}: ${e.message}")
-            Log.d("LATDIAG", "prefetch-next-end id=${next.id} dt=${System.currentTimeMillis() - t0}ms outcome=throw:${e.javaClass.simpleName}")
-            return
-        }
-        prefetchInFlight.remove(next.id)
-        if (resolved == null) {
-            Log.d("LATDIAG", "prefetch-next-end id=${next.id} dt=${System.currentTimeMillis() - t0}ms outcome=null")
-            return
-        }
-        streamUrlCache.put(next.id, resolved)
-        Log.d("LATDIAG", "prefetch-next-end id=${next.id} dt=${System.currentTimeMillis() - t0}ms outcome=url expiresAt=${resolved.expiresAtMs}")
-
-        // Upgrade the next-up's timeline slot in place: the full-timeline queue
-        // seeds every stream track as a stash-resolve:// placeholder, and this
-        // swap gives it a real resolved URL + quality extras BEFORE ExoPlayer
-        // reaches it — so the common auto-advance never blocks on the cold
-        // LazyResolvingDataSource resolve (that path is the cold-jump fallback;
-        // see docs/superpowers/plans/2026-07-04-full-timeline-lazy-resolve.md).
-        // The URL is also in StreamUrlCache, so even an unswapped placeholder
-        // opens instantly on a cache hit.
-        refreshControllerMediaItem(controller, nextTimelineIndex, next, resolved)
     }
 
-    /**
-     * Swap the exact [timelineIndex] chosen by Media3 to the freshly-[resolved]
-     * stream after verifying it still holds [next]. This avoids refreshing an
-     * earlier duplicate of the same track id. The slot is usually a
-     * stash-resolve:// placeholder (or a stale earlier resolve), and
-     * the prefetch upgrades it to the real lossless URL; without refreshing
-     * [EXTRA_STREAM_ORIGIN]/codec/bit-depth Now Playing would keep showing the
-     * stale badge even though the audio is now FLAC. Preserves mediaId and the
-     * rest of the metadata. Returns `false` if the timeline changed while the
-     * resolve was in flight; the URL remains cached for lazy playback.
-     */
     private fun refreshControllerMediaItem(
         controller: MediaController,
         timelineIndex: Int,
@@ -1181,7 +1130,11 @@ class PlayerRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun shuffleLibrary(): Boolean {
+    override suspend fun shuffleLibrary(): Boolean = selections.choose(superseded = false) { request ->
+        shuffleSelection(request)
+    }
+
+    private suspend fun shuffleSelection(request: PlaybackSelections.Request): Boolean {
         ensureController() ?: return false
         // #332: Library is downloaded-only BY DESIGN, and so is its shuffle.
         // The fix here is the failure mode: the old silent return on an
@@ -1193,6 +1146,8 @@ class PlayerRepositoryImpl @Inject constructor(
         val pool = musicRepository.getAllDownloadedTracks()
         if (pool.isEmpty()) return false
 
+        currentCoroutineContext().ensureActive()
+        if (!request.current()) return false
         val shuffled = pool.shuffled()
         librarySnapshot = shuffled
         libraryShuffleActive = true
@@ -1208,6 +1163,7 @@ class PlayerRepositoryImpl @Inject constructor(
             startIndex = 0,
             startPositionMs = 0L,
             source = com.stash.core.model.PlaybackSource.Library,
+            generation = request.generation,
         )
         return true
     }
@@ -1216,9 +1172,25 @@ class PlayerRepositoryImpl @Inject constructor(
         seed: com.stash.core.data.radio.RadioSeed,
         keepCurrent: Boolean,
     ): RadioStartResult {
+        if (keepCurrent) {
+            val generation = selections.idleGeneration() ?: return RadioStartResult.NoStation
+            return startRadioSelection(seed, true, generation)
+        }
+        return selections.choose(superseded = RadioStartResult.NoStation) { request ->
+            startRadioSelection(seed, false, request.generation)
+        }
+    }
+
+    private suspend fun startRadioSelection(
+        seed: com.stash.core.data.radio.RadioSeed,
+        keepCurrent: Boolean,
+        generation: Long,
+    ): RadioStartResult {
         val controller = ensureController() ?: return RadioStartResult.PlayerNotReady
-        val (session, firstBatch) = radioGenerator.start(seed)
-        if (firstBatch.isEmpty()) return RadioStartResult.NoStation
+        val (session, generated) = radioGenerator.start(seed)
+        val firstBatch = generated.map { it.forPlayback() }
+        currentCoroutineContext().ensureActive()
+        if (firstBatch.isEmpty() || generation != selections.generation) return RadioStartResult.NoStation
         radioSession = session
         radioActive = true
         // Only ONE grower may run: startRadio bypasses setQueueInternal (which is
@@ -1262,7 +1234,11 @@ class PlayerRepositoryImpl @Inject constructor(
             // replace the queue and start from the top.
             currentQueueTracks = firstBatch
             resetPlayHistory()
-            controller.setMediaItems(firstBatch.map { it.toQueueMediaItem() }, 0, 0L)
+            val items = firstBatch.mapTo(mutableListOf()) { it.toQueueMediaItem() }
+            selections.activeRequest(generation)?.let { request ->
+                items[0] = playbackSessionBus.traceQueue(items[0], request, scope)
+            }
+            controller.setMediaItems(items, 0, 0L)
             controller.prepare()
             controller.play()
         }
@@ -1292,7 +1268,9 @@ class PlayerRepositoryImpl @Inject constructor(
             // An empty player has no station queue to extend: appending would make the batch a new queue.
             val controller = controllerDeferred?.takeIf { it.mediaItemCount > 0 } ?: return
             val session = radioSession ?: return
-            val batch = radioGenerator.nextBatch(session)
+            val generation = selections.generation
+            val batch = radioGenerator.nextBatch(session).map { it.forPlayback() }
+            if (generation != selections.generation || radioSession !== session) return
             if (batch.isEmpty()) return
             if (!radioActive) {
                 stopRadio()
@@ -1522,7 +1500,7 @@ class PlayerRepositoryImpl @Inject constructor(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "play next: the service didn't answer, inserting through the controller", e)
+            Log.w(TAG, "play next: the service didn't answer, inserting through the controller")
             return false
         }
         if (result.resultCode != SessionResult.RESULT_SUCCESS) {
@@ -1660,9 +1638,12 @@ class PlayerRepositoryImpl @Inject constructor(
         timelineIndex: Int,
     ): Track? {
         if (timelineIndex !in 0 until controller.mediaItemCount) return null
-        val trackId = controller.getMediaItemAt(timelineIndex)
-            .mediaMetadata.extras?.getLong(EXTRA_TRACK_ID, -1L) ?: return null
-        return currentQueueTracks.firstOrNull { it.id == trackId }
+        val item = controller.getMediaItemAt(timelineIndex)
+        val trackId = item.mediaMetadata.extras?.getLong(EXTRA_TRACK_ID, -1L) ?: return null
+        val video = item.mediaMetadata.extras?.getString(EXTRA_TRACK_YOUTUBE_ID)
+        fun matches(track: Track) = track.id == trackId && (video == null || video == track.youtubeId)
+        return currentQueueTracks.getOrNull(timelineIndex)?.takeIf(::matches)
+            ?: currentQueueTracks.firstOrNull(::matches)
     }
 
     /**
@@ -1963,13 +1944,15 @@ class PlayerRepositoryImpl @Inject constructor(
      * nothing, when the ghost retired while the saved queue was read. Called under [restoreMutex].
      */
     private suspend fun loadGhost(tappedId: Long?, tappedCopy: Int, play: Boolean): Boolean {
+        val generation = selections.idleGeneration() ?: return true
         val plan = playbackResumer.buildResumePlan()
+        if (generation != selections.generation) return true
         if (!ghostQueueActive()) return false
         val ghost = _playerState.value
         val planIds = plan?.tracks?.map { it.id }.orEmpty()
         val planIdSet = planIds.toHashSet()
-        if (plan != null && ghost.queue.all { it.id in planIdSet }) {
-            val start = tappedId?.let { planIds.indexOfCopy(it, tappedCopy) ?: planIds.indexOf(it) } ?: plan.startIndex
+        if (plan != null && (plan.selections.isNotEmpty() || ghost.queue.all { it.id in planIdSet })) {
+            val start = tappedId?.let { planIds.indexOfCopy(it, tappedCopy) ?: return true } ?: plan.startIndex
             loadPlan(plan, start, if (tappedId == null) plan.positionMs else 0L, play)
             return true
         }
@@ -1981,6 +1964,7 @@ class PlayerRepositoryImpl @Inject constructor(
         val library = plan?.tracks.orEmpty().associate { it.id to it.toDomain() }
         val logical = currentQueueTracks.associateBy { it.id }
         val controller = ensureController()
+        if (generation != selections.generation) return true
         controller?.shuffleModeEnabled = ghost.isShuffleEnabled
         controller?.repeatMode = ghost.repeatMode.toPlayerRepeatMode()
         setQueueInternal(
@@ -1989,6 +1973,7 @@ class PlayerRepositoryImpl @Inject constructor(
             startPositionMs = if (tappedId == null) ghost.positionMs else 0L,
             source = ghost.source,
             play = play,
+            generation = generation,
         )
         return true
     }
@@ -2024,9 +2009,9 @@ class PlayerRepositoryImpl @Inject constructor(
         // The persisted queue may be in another order (timeline order under a shuffle-walk ghost),
         // so drop the same copy of the song rather than the same position.
         val copy = ghost.queue.subList(0, index).count { it.id == removed.id }
-        persistGhostQueue { ids ->
-            val at = ids.indexOfCopy(removed.id, copy)
-            if (at == null) ids else ids.filterIndexed { i, _ -> i != at }
+        persistGhostQueue { slots ->
+            val at = slots.map { it.first }.indexOfCopy(removed.id, copy)
+            if (at != null) slots.removeAt(at)
         }
     }
 
@@ -2045,9 +2030,9 @@ class PlayerRepositoryImpl @Inject constructor(
         // so anchor on the same copy of the row that follows, as removeFromGhostQueue does.
         val follower = ghost.queue.getOrNull(pos)
         val followerCopy = follower?.let { f -> ghost.queue.subList(0, pos).count { it.id == f.id } } ?: 0
-        persistGhostQueue { ids ->
-            val before = follower?.let { ids.indexOfCopy(it.id, followerCopy) }
-            ids.toMutableList().apply { if (before != null) add(before, track.id) else add(track.id) }
+        persistGhostQueue { slots ->
+            val before = follower?.let { f -> slots.map { it.first }.indexOfCopy(f.id, followerCopy) }
+            slots.add(before ?: slots.size, track.id to track.toQueueMediaItem().queueSelection())
         }
         return true
     }
@@ -2072,7 +2057,9 @@ class PlayerRepositoryImpl @Inject constructor(
             },
         )
         // Shuffle off: the ghost lists the queue in its persisted order, so the new rows are the queue.
-        persistGhostQueue { queue.map { it.id } }
+        persistGhostQueue { slots ->
+            if (from in slots.indices && to in slots.indices) slots.add(to, slots.removeAt(from))
+        }
     }
 
     /**
@@ -2080,17 +2067,20 @@ class PlayerRepositoryImpl @Inject constructor(
      * Not cancellable by the screen: the edit is on screen already. Skipped once the ghost has
      * retired, when the live queue's own saves own the store.
      */
-    private suspend fun persistGhostQueue(edit: (List<Long>) -> List<Long>) {
+    private suspend fun persistGhostQueue(edit: (MutableList<Pair<Long, QueueSelection?>>) -> Unit) {
         try {
             withContext(NonCancellable) {
                 restoreMutex.withLock {
                     if (!ghostQueueActive()) return@withLock
                     val saved = playbackStateStore.getLastPlaybackState() ?: return@withLock
                     if (!ghostQueueActive()) return@withLock // it retired during the read
-                    val ids = edit(saved.queueTrackIds)
-                    if (ids.isEmpty() || ids == saved.queueTrackIds) return@withLock
-                    playbackStateStore.saveQueue(ids, saved.isShuffled, saved.repeatMode, saved.source)
-                    // updateState's "already saved" check must compare against what is stored now.
+                    val slots = saved.queueTrackIds.mapIndexed { i, id -> id to saved.selections.getOrNull(i) }.toMutableList()
+                    edit(slots)
+                    val ids = slots.map { it.first }
+                    val picks = slots.map { it.second }.takeIf { list -> list.any { it != null } }.orEmpty()
+                    if (ids.isEmpty() || (ids == saved.queueTrackIds && picks == saved.selections)) return@withLock
+                    playbackStateStore.saveQueue(ids, saved.isShuffled, saved.repeatMode, saved.source, picks)
+                    savedSelections = picks
                     lastSavedQueueIds = ids
                 }
             }
@@ -2098,7 +2088,7 @@ class PlayerRepositoryImpl @Inject constructor(
             throw e
         } catch (e: Exception) {
             // The edit is on screen already; failing to keep it must not crash the swipe.
-            Log.w(TAG, "ghost queue: saving the edited queue failed", e)
+            Log.w(TAG, "ghost queue: saving the edited queue failed")
         }
     }
 
@@ -2149,195 +2139,207 @@ class PlayerRepositoryImpl @Inject constructor(
 
     // ---- Streaming routing ----
 
-    override suspend fun playTrack(track: Track): StreamRoutingResult {
-        val entity = trackDao.getById(track.id) ?: track.toEntity()
-        val result = buildMediaItemForTrack(entity)
-        if (result is StreamRoutingResult.Item) {
-            // Single-track play replaces the whole queue — the logical queue
-            // must follow, or a stale playlist list would keep hijacking the
-            // queue display whenever this track happens to be in it.
-            currentQueueTracks = listOf(track)
-            currentSource = com.stash.core.model.PlaybackSource.Unknown
-            playSingleMediaItem(result.mediaItem)
+    override suspend fun playTrack(track: Track): StreamRoutingResult =
+        route(track) { request ->
+            val selected = track.forPlayback()
+            val entity = if (selected.id > 0) trackDao.getById(selected.id) ?: selected.toEntity()
+                else selected.toEntity()
+            val result = buildMediaItemForTrack(entity)
+            if (result !is StreamRoutingResult.Item) return@route result
+            commitSingle(request, result, listOf(selected), com.stash.core.model.PlaybackSource.Unknown)
         }
-        return result
+
+    override suspend fun playFromStream(item: TrackItem): StreamRoutingResult =
+        route("stream" to item) { request ->
+            if (!YouTubeVideoId.isValid(item.videoId)) return@route StreamRoutingResult.NotAvailable
+            val trackId = try {
+                musicRepository.ensureTrackPersisted(item.toSearchTrack())
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                transientPlaybackId()
+            }
+            currentCoroutineContext().ensureActive()
+            val controller = controllerDeferred
+            val current = controller?.currentMediaItem
+            if (current != null && current.mediaId == trackId.toString() &&
+                current.mediaMetadata.extras?.getString(EXTRA_TRACK_YOUTUBE_ID) == item.videoId &&
+                controller.playbackState in setOf(Player.STATE_BUFFERING, Player.STATE_READY)) {
+                return@route StreamRoutingResult.Item(current)
+            }
+            val row = if (trackId > 0) trackDao.getById(trackId)?.takeIf { it.youtubeId == item.videoId } else null
+            val local = row?.let { localMediaItem(it) }
+            if (local != null && row != null) {
+                val pick = QueueSelection(trackId, item.videoId, item.title, item.artist, item.album,
+                    (item.durationSeconds * 1000).roundToLong(), explicit = item.explicit, isrc = item.isrc)
+                return@route commitSingle(request, StreamRoutingResult.Item(local.mediaItem.withSelection(pick))) {
+                    val live = trackDao.getById(trackId)
+                    live != null && live.youtubeId == item.videoId && live.isDownloaded && live.filePath == row.filePath
+                }
+            }
+            val result = buildMediaItemForTrack(item.toSearchEntity(trackId))
+            if (result !is StreamRoutingResult.Item) return@route result
+            commitSingle(request, result)
+        }
+
+    private suspend fun route(
+        key: Any,
+        block: suspend (PlaybackSelections.Request) -> StreamRoutingResult,
+    ): StreamRoutingResult = selections.choose<StreamRoutingResult>(key, StreamRoutingResult.Deduped) { request ->
+        try {
+            block(request)
+        } catch (timeout: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            StreamRoutingResult.Failure(PlaybackFailure.INCOMPLETE)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: StreamAccessException) {
+            StreamRoutingResult.Failure(when (error.reason) {
+                StreamAccessReason.AUTHENTICATION -> PlaybackFailure.AUTH_REQUIRED
+                StreamAccessReason.RESTRICTED -> PlaybackFailure.RESTRICTED
+                StreamAccessReason.UNCHANGED -> PlaybackFailure.EXPIRED
+                StreamAccessReason.UNAVAILABLE -> PlaybackFailure.UNKNOWN
+            })
+        } catch (_: Exception) {
+            StreamRoutingResult.Failure(PlaybackFailure.UNKNOWN)
+        }
     }
 
-    override suspend fun playFromStream(item: TrackItem): StreamRoutingResult {
-        // A Search play takes the same identity road as a queue addition: ensureTrackPersisted
-        // dedupes by video id / Spotify URI / canonical identity and inserts otherwise, so the
-        // queue carries a LIBRARY id that every resume path (Resume shortcut, idle-resume,
-        // the #462 cold-start ghost) and every per-row bookkeeping (art upgrades, quality
-        // stamps, "now playing" markers) can find. It used to be a hash of the video id that
-        // lived only in memory: the persisted queue then held an id no row answered to.
-        val trackId = runCatching { musicRepository.ensureTrackPersisted(item.toSearchTrack()) }
-            .getOrElse { e ->
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                Log.w(TAG, "playFromStream: could not persist '${item.title}' — playing under a transient id", e)
-                item.videoId.hashCode().toLong()
-            }
-        // Idempotency guard #1 (already-playing): if the controller's
-        // current MediaItem is THIS track and is in an active state,
-        // skip. Mirrors the preview path's original guard.
-        val targetMediaId = trackId.toString()
-        val controller = controllerDeferred
-        if (controller != null) {
-            val currentId = controller.currentMediaItem?.mediaId
-            val state = controller.playbackState
-            val activeStates = setOf(Player.STATE_BUFFERING, Player.STATE_READY)
-            if (currentId == targetMediaId && state in activeStates) {
-                return StreamRoutingResult.Item(controller.currentMediaItem!!)
-            }
-        }
+    override suspend fun playExactSearchResult(item: TrackItem): StreamRoutingResult =
+        route("exact" to item) { request -> playExact(item, request) }
 
-        // Idempotency guard #2 (in-flight resolve): the user may tap N
-        // times before the FIRST resolve has completed — at that point
-        // the controller still shows the previous track, so guard #1
-        // misses. Track in-flight videoIds in a synchronised set; rapid
-        // duplicate taps short-circuit until the original resolve
-        // finishes. Without this, 30 rapid taps = 30 separate resolves
-        // and 30 setMediaItem calls.
-        synchronized(inFlightStreamingTaps) {
-            if (item.videoId in inFlightStreamingTaps) {
-                return StreamRoutingResult.Deduped
-            }
-            inFlightStreamingTaps.add(item.videoId)
+    private suspend fun playExact(item: TrackItem, request: PlaybackSelections.Request): StreamRoutingResult {
+        val spotifyId = item.spotifyId
+        val search = spotifyId != null && item.videoId.isEmpty()
+        if (!search && !YouTubeVideoId.isValid(item.videoId)) return StreamRoutingResult.NotAvailable
+        if (spotifyId != null && !spotifyId.matches(Regex("[A-Za-z0-9]{22}"))) return StreamRoutingResult.NotAvailable
+        val target = spotifyId?.let {
+            RecordingTarget(item.title, item.artist, item.album, (item.durationSeconds * 1000).roundToLong(),
+                item.explicit, item.spotifyReleaseYear, "spotify:track:$it", item.isrc)
         }
-        try {
-            return playFromStreamInner(item, trackId)
-        } finally {
-            synchronized(inFlightStreamingTaps) {
-                inFlightStreamingTaps.remove(item.videoId)
+        request.trace.mark(Stage.LOCAL)
+        val prior = if (search) trackDao.findBySpotifyUri(requireNotNull(target?.spotifyUri)) else null
+        if (prior != null && target != null) {
+            val local = localMediaItem(prior)
+            if (local != null) {
+                return commitSingle(request, local) {
+                    val current = trackDao.getById(prior.id)
+                    current?.spotifyUri == target.spotifyUri && current?.filePath == prior.filePath &&
+                        current?.isDownloaded == true
+                }
             }
+            if (prior.matchFlagged || prior.matchDismissed) return StreamRoutingResult.NotAvailable
         }
-    }
-
-    private val inFlightStreamingTaps = mutableSetOf<String>()
-
-    private class ExactSearchRequest(val videoId: String, val spotifyId: String?, val job: Job?)
-    private val exactSearchLock = Any()
-    private var latestExactSearchRequest: ExactSearchRequest? = null
-
-    override suspend fun playExactSearchResult(item: TrackItem): StreamRoutingResult {
-        // Only the Spotify route is instrumented here; exact YouTube playback is unchanged.
-        fun unavailable(reason: String): StreamRoutingResult {
-            if (item.spotifyId != null) {
-                Log.d("SpotifyPlaybackDiag", "stage=search_routing outcome=$reason")
-            }
-            return StreamRoutingResult.NotAvailable
-        }
-        if (!YouTubeVideoId.isValid(item.videoId)) return unavailable("invalid_video_id")
-        val caller = currentCoroutineContext()
-        caller.ensureActive()
-        val request = synchronized(exactSearchLock) {
-            val previous = latestExactSearchRequest
-            if (previous?.videoId == item.videoId && previous.spotifyId == item.spotifyId && previous.job?.isActive != false) {
-                return StreamRoutingResult.Deduped
-            }
-            ExactSearchRequest(item.videoId, item.spotifyId, caller[Job]).also { latestExactSearchRequest = it }
-        }
-        try {
+        request.trace.mark(Stage.BINDING)
+        val known = if (target != null) prior?.knownRecordingVideoId(target) else null
+        if (prior?.matchPickedAt != null && known == null) return StreamRoutingResult.NotAvailable
+        val candidate = if (search && known == null) {
             checkStreamingAccess()?.let { return it }
-            val spotifyId = item.spotifyId
-            val trackId = if (spotifyId != null) {
-                if (!spotifyId.matches(Regex("[A-Za-z0-9]{22}"))) return unavailable("invalid_spotify_id")
-                musicRepository.ensureVerifiedSpotifyTrack(
-                    item.toSearchTrack().copy(source = com.stash.core.model.MusicSource.SPOTIFY,
-                        spotifyUri = "spotify:track:$spotifyId", explicit = item.explicit,
-                        durationMs = (item.durationSeconds * 1000).roundToLong()),
-                ) ?: return unavailable("verified_binding_rejected")
-            } else musicRepository.ensureExactTrackPersisted(
-                SharedTrack(
-                    title = item.title,
-                    artist = item.artist,
-                    album = item.album,
-                    durationMs = (item.durationSeconds * 1000).toLong(),
-                    youtubeId = request.videoId,
-                    artUrl = item.thumbnailUrl,
-                ),
+            request.trace.mark(Stage.LOOKUP)
+            val lookup = withTimeoutOrNull(25_000L) {
+                recordingResolver?.resolveForDownload(requireNotNull(target))
+            } ?: return StreamRoutingResult.Failure(PlaybackFailure.INCOMPLETE)
+            lookup.candidate ?: return StreamRoutingResult.Failure(when (lookup.issue) {
+                RecordingLookupIssue.INCOMPLETE -> PlaybackFailure.INCOMPLETE
+                RecordingLookupIssue.AMBIGUOUS, RecordingLookupIssue.INSUFFICIENT_EVIDENCE -> PlaybackFailure.AMBIGUOUS
+                else -> if (lookup.incomplete) PlaybackFailure.INCOMPLETE else PlaybackFailure.NO_MATCH
+            })
+        } else null
+        currentCoroutineContext().ensureActive()
+        val videoId = known ?: candidate?.videoId ?: item.videoId
+        if (!YouTubeVideoId.isValid(videoId)) return StreamRoutingResult.NotAvailable
+        val selected = item.copy(videoId = videoId)
+        val trackId = when {
+            known != null && prior != null -> prior.id
+            target != null -> musicRepository.ensureVerifiedSpotifyTrack(
+                selected.toSearchTrack().copy(source = MusicSource.SPOTIFY, spotifyUri = target.spotifyUri,
+                    durationMs = target.durationMs ?: 0L),
+            ) ?: run {
+                Log.d("SpotifyPlaybackDiag", "stage=search_routing outcome=verified_binding_rejected")
+                return StreamRoutingResult.NotAvailable
+            }
+            else -> musicRepository.ensureExactTrackPersisted(
+                SharedTrack(title = item.title, artist = item.artist, album = item.album,
+                    durationMs = (item.durationSeconds * 1000).toLong(), youtubeId = videoId,
+                    artUrl = item.thumbnailUrl, isrc = item.isrc),
             )
-            fun matchesSelection(row: TrackEntity): Boolean = if (spotifyId == null) {
-                row.youtubeId == request.videoId
-            } else {
-                row.acceptsVerifiedSpotifySelection("spotify:track:$spotifyId", request.videoId)
+        }
+        fun matches(row: TrackEntity): Boolean {
+            if (target == null) return row.youtubeId == videoId
+            if (!row.acceptsVerifiedSpotifySelection(requireNotNull(target.spotifyUri), videoId)) return false
+            val binding = row.knownRecordingVideoId(target)
+            return if (known != null || binding != null) binding == videoId else row.matchPickedAt == null
+        }
+        val track = trackDao.getById(trackId)?.takeIf(::matches) ?: return StreamRoutingResult.NotAvailable
+        currentCoroutineContext().ensureActive()
+        if (candidate != null && target != null && track.matchPickedAt == null) {
+            // Validate the proof independently against the library's current metadata.
+            // A selected edition may differ from the older row and remain session-only.
+            if (!trackDao.persistRecordingBinding(track, candidate)) {
+                val current = trackDao.getById(trackId) ?: return StreamRoutingResult.NotAvailable
+                if (!matches(current) || current.recordingTarget() != track.recordingTarget()) return StreamRoutingResult.NotAvailable
             }
-            val track = trackDao.getById(trackId)?.takeIf(::matchesSelection)
-                ?: return unavailable("persisted_identity_mismatch")
-            caller.ensureActive()
-            streamUrlCache.invalidate(trackId)
-            // Spotify Search already selected this exact audio from the current catalog.
-            // Revalidate with the identical catalog metadata, not a stale library snapshot.
-            // The persisted row still supplies the identity, manual binding and protection flags.
-            val selectedTarget = spotifyId?.let {
-                RecordingTarget(item.title, item.artist, item.album,
-                    (item.durationSeconds * 1000).roundToLong(), item.explicit,
-                    item.spotifyReleaseYear, "spotify:track:$it")
-            }
-            val stream = (if (selectedTarget != null) {
-                streamResolver.resolveVerifiedSpotifySearch(track.copy(youtubeId = request.videoId), selectedTarget)
-            } else streamResolver.resolveYouTubeRefresh(track))
-                ?: return checkStreamingAccess() ?: unavailable("stream_resolution_failed")
-            caller.ensureActive()
-            val controller = checkNotNull(ensureController()) { "Playback controller unavailable" }
+        }
+        val local = localMediaItem(track)
+        val result = if (local != null) {
+            val pick = QueueSelection(trackId, videoId, selected.title, selected.artist, selected.album,
+                (selected.durationSeconds * 1000).roundToLong(), target?.spotifyUri, selected.explicit,
+                target?.year, selected.isrc)
+            StreamRoutingResult.Item(local.mediaItem.withSelection(pick))
+        } else {
+            checkStreamingAccess()?.let { return it }
+            request.trace.mark(Stage.ACCESS)
+            val stream = when {
+                search -> streamResolver.accessApproved(videoId)
+                target != null -> streamResolver.resolveVerifiedSpotifySearch(track.copy(youtubeId = videoId), target)
+                // A YouTube selection can share a row with Spotify. Its own video is authoritative.
+                else -> streamResolver.resolveYouTubeRefresh(track.copy(spotifyUri = null, matchPickedAt = null,
+                    matchFlagged = false, matchDismissed = false))
+            } ?: return checkStreamingAccess() ?: StreamRoutingResult.NotAvailable
+            if (stream.videoId != null && stream.videoId != videoId) return StreamRoutingResult.NotAvailable
+            streamingMediaItem(selected.toSearchEntity(trackId), stream, item.thumbnailUrl, exactYouTube = true,
+                spotifySearchTarget = target)
+        }
+        return commitSingle(request, result) {
             val current = trackDao.getById(trackId)
-            if (current == null || !matchesSelection(current)) {
-                return unavailable("identity_changed_after_resolution")
-            }
-            val result = streamingMediaItem(item.toSearchEntity(trackId), stream, item.thumbnailUrl, exactYouTube = true,
-                spotifySearchTarget = selectedTarget)
-            synchronized(exactSearchLock) {
-                caller.ensureActive()
-                if (latestExactSearchRequest !== request) return StreamRoutingResult.Deduped
-                currentQueueTracks = emptyList()
-                currentSource = com.stash.core.model.PlaybackSource.Search
-                resetSingleItemQueueModes()
-                startSingleMediaItem(controller, result.mediaItem)
-            }
-            return result
-        } finally {
-            synchronized(exactSearchLock) {
-                if (latestExactSearchRequest === request) latestExactSearchRequest = null
-            }
+            current != null && matches(current) &&
+                (local == null || (current.isDownloaded && current.filePath == track.filePath))
         }
     }
 
-    /** The library-shaped view of a Search result, id 0 until [MusicRepository.ensureTrackPersisted] answers. */
+    private suspend fun commitSingle(
+        request: PlaybackSelections.Request,
+        result: StreamRoutingResult.Item,
+        tracks: List<Track> = emptyList(),
+        source: com.stash.core.model.PlaybackSource = com.stash.core.model.PlaybackSource.Search,
+        stillValid: suspend () -> Boolean = { true },
+    ): StreamRoutingResult {
+        val controller = ensureController() ?: return StreamRoutingResult.Failure(PlaybackFailure.PLAYER)
+        if (!stillValid()) return StreamRoutingResult.NotAvailable
+        currentCoroutineContext().ensureActive()
+        val published = request.commit {
+            currentQueueTracks = tracks
+            currentSource = source
+            resetSingleItemQueueModes()
+            startSingleMediaItem(controller, playbackSessionBus.traceQueue(result.mediaItem, request, scope))
+        }
+        return if (published) result else StreamRoutingResult.Deduped
+    }
+
     private fun TrackItem.toSearchTrack(): Track = Track(
-        id = 0L,
-        title = title,
-        artist = artist,
-        album = album ?: "",
-        durationMs = (durationSeconds * 1000).toLong(),
-        source = com.stash.core.model.MusicSource.YOUTUBE,
-        youtubeId = videoId,
-        albumArtUrl = thumbnailUrl,
-        isDownloaded = false,
-        isStreamable = true,
-    )
-
-    private suspend fun playFromStreamInner(item: TrackItem, trackId: Long): StreamRoutingResult {
-        val result = buildMediaItemForTrack(item.toSearchEntity(trackId))
-        if (result is StreamRoutingResult.Item) {
-            // Single-item replacement: drop the stale logical queue so the
-            // queue display falls back to the (one-item) timeline.
-            currentQueueTracks = emptyList()
-            currentSource = com.stash.core.model.PlaybackSource.Search
-            playSingleMediaItem(result.mediaItem)
-        }
-        return result
-    }
-
-    private fun TrackItem.toSearchEntity(trackId: Long) = TrackEntity(
-        id = trackId,
         title = title,
         artist = artist,
         album = album.orEmpty(),
         durationMs = (durationSeconds * 1000).toLong(),
-        isDownloaded = false,
-        isStreamable = true,
-        albumArtUrl = thumbnailUrl,
+        source = MusicSource.YOUTUBE,
         youtubeId = videoId,
+        isrc = isrc,
+        explicit = explicit,
+        albumArtUrl = thumbnailUrl,
+        isStreamable = true,
     )
+
+    private fun TrackItem.toSearchEntity(trackId: Long) = toSearchTrack().copy(id = trackId).toEntity()
 
     private suspend fun checkStreamingAccess(): StreamRoutingResult? = when {
         !connectivity.isConnected() -> StreamRoutingResult.NoConnectivity
@@ -2373,10 +2375,16 @@ class PlayerRepositoryImpl @Inject constructor(
         allowYouTube: Boolean = true,
         allowYtDlp: Boolean = true,
     ): StreamRoutingResult {
+        localMediaItem(track)?.let { return it }
+        return streamMediaItem(track, allowYouTube, allowYtDlp)
+    }
+
+    private suspend fun localMediaItem(track: TrackEntity): StreamRoutingResult.Item? {
         val localPath = track.filePath
         // The disk check off the main thread (playTrack runs on the caller's, Main from a
         // viewModelScope): on a SAF tree it is a ContentResolver query a slow provider stalls.
         if (track.isDownloaded && !localPath.isNullOrBlank() &&
+            track.fileSizeBytes !in 1 until StashConstants.MIN_PLAYABLE_LOCAL_BYTES &&
             withContext(Dispatchers.IO) { filePathExistsOnDisk(localPath) }
         ) {
             val uri = if (localPath.startsWith("/")) Uri.parse("file://$localPath") else Uri.parse(localPath)
@@ -2407,9 +2415,17 @@ class PlayerRepositoryImpl @Inject constructor(
                     .build()
             )
         }
+        return null
+    }
+
+    private suspend fun streamMediaItem(
+        track: TrackEntity,
+        allowYouTube: Boolean,
+        allowYtDlp: Boolean,
+    ): StreamRoutingResult {
         checkStreamingAccess()?.let { return it }
 
-        val cached = streamUrlCache.get(track.id)
+        val cached = if (allowYouTube && allowYtDlp) streamUrlCache.lookup(track) else null
         val stream = cached ?: streamResolver.resolve(
             track,
             allowYouTube = allowYouTube,
@@ -2430,7 +2446,7 @@ class PlayerRepositoryImpl @Inject constructor(
             val provisionalLossyFallback =
                 !allowYtDlp && resolved.origin == YouTubeStreamResolver.ORIGIN
             if (!provisionalLossyFallback) {
-                streamUrlCache.put(track.id, resolved)
+                streamUrlCache.remember(track, resolved)
             }
         } ?: return StreamRoutingResult.NotAvailable
 
@@ -2446,7 +2462,7 @@ class PlayerRepositoryImpl @Inject constructor(
         val currentArt = track.albumArtUrl
         val needsUpgrade = currentArt.isNullOrBlank() ||
             com.stash.core.common.ArtUrlUpgrader.isYouTubeVideoThumbnail(currentArt)
-        if (betterArt != null && needsUpgrade && betterArt != currentArt) {
+        if (track.id > 0 && track.spotifyUri == null && betterArt != null && needsUpgrade && betterArt != currentArt) {
             scope.launch { trackDao.updateAlbumArtUrl(track.id, betterArt) }
         }
         val displayArtUrl = if (betterArt != null && needsUpgrade) {
@@ -2455,13 +2471,16 @@ class PlayerRepositoryImpl @Inject constructor(
             track.albumArtPath ?: currentArt
         }
 
-        val resolvedTrack = if (track.spotifyUri != null && track.youtubeId == null &&
-            stream.origin == YouTubeStreamResolver.ORIGIN && track.id > 0) {
-            // The verified resolver can safely fill a missing binding in Room.
-            trackDao.getById(track.id)?.takeIf { it.spotifyUri == track.spotifyUri } ?: track
-        } else track
-        return streamingMediaItem(resolvedTrack, stream, displayArtUrl,
-            exactYouTube = resolvedTrack.spotifyUri != null && resolvedTrack.youtubeId != null)
+        val actualId = stream.videoId ?: track.knownRecordingVideoId()
+        if (actualId != null && track.spotifyUri != null && track.id > 0) {
+            val current = trackDao.getById(track.id) ?: return StreamRoutingResult.NotAvailable
+            if (current.spotifyUri != track.spotifyUri || current.knownRecordingVideoId() != actualId) {
+                return StreamRoutingResult.NotAvailable
+            }
+        }
+        return streamingMediaItem(track.copy(youtubeId = actualId ?: track.youtubeId), stream, displayArtUrl,
+            exactYouTube = actualId != null,
+            spotifySearchTarget = track.spotifyUri?.let { track.recordingTarget() })
     }
 
     private fun streamingMediaItem(
@@ -2486,6 +2505,8 @@ class PlayerRepositoryImpl @Inject constructor(
                         .setExtras(Bundle().apply {
                             putLong(EXTRA_TRACK_ID, track.id)
                             track.youtubeId?.let { putString(EXTRA_TRACK_YOUTUBE_ID, it) }
+                            track.isrc?.let { putString(EXTRA_ISRC, it) }
+                            track.explicit?.let { putBoolean(EXTRA_EXPLICIT, it) }
                             if (exactYouTube) {
                                 putString(StreamingMediaSourceFactory.EXTRA_EXACT_YOUTUBE_ID, track.youtubeId)
                             }
@@ -2506,23 +2527,7 @@ class PlayerRepositoryImpl @Inject constructor(
                 .build()
         )
 
-    /**
-     * Helper used by [playTrack] and [playFromStream]: replace the queue
-     * with a single MediaItem and start playback. Mirrors the prepare()
-     * + play() pattern used by [setQueue].
-     *
-     * Also clears the library-shuffle armed state since the user has
-     * navigated into a specific track — same invariant as [setQueue]. A radio
-     * station ends too: left armed, its grow watcher saw a one-song queue near
-     * its tail and appended the OLD station behind a song tapped in Search,
-     * under a stale "Radio: X" label.
-     */
-    private suspend fun playSingleMediaItem(mediaItem: MediaItem) {
-        resetSingleItemQueueModes()
-        val controller = ensureController() ?: return
-        startSingleMediaItem(controller, mediaItem)
-    }
-
+    /** Commit a fresh timeline only after the preceding selection is superseded. */
     private fun resetSingleItemQueueModes() {
         libraryShuffleActive = false
         librarySnapshot = emptyList()
@@ -2538,18 +2543,7 @@ class PlayerRepositoryImpl @Inject constructor(
         controller.play()
     }
 
-    /**
-     * Lossy mapping from the domain [Track] back to a [TrackEntity] for
-     * the routing decision tree. Used only when [trackDao.getById] returns
-     * null — i.e. the track was resolved from a non-Room source. Carries
-     * the routing-relevant fields ([isDownloaded], [filePath],
-     * [isStreamable]) and the metadata fields the MediaItem builder reads.
-     *
-     * [Track] doesn't currently carry [isStreamable]; pessimistically
-     * defaults to `false` here, which is safe — if a Track lookup misses
-     * Room and isn't already downloaded, treating it as not-streamable
-     * surfaces a [NotAvailable] rather than mysteriously falling through.
-     */
+    /** Preserve the resolver inputs even for transient, non-Room tracks. */
     private fun Track.toEntity(): TrackEntity = TrackEntity(
         id = id,
         title = title,
@@ -2558,7 +2552,13 @@ class PlayerRepositoryImpl @Inject constructor(
         durationMs = durationMs,
         filePath = filePath,
         isDownloaded = isDownloaded,
-        isStreamable = false,
+        isStreamable = isStreamable,
+        source = source,
+        youtubeId = youtubeId,
+        spotifyUri = spotifyUri,
+        explicit = explicit,
+        matchDismissed = matchDismissed,
+        fileSizeBytes = fileSizeBytes,
         albumArtUrl = albumArtUrl,
         albumArtPath = albumArtPath,
         isrc = isrc,
@@ -2662,20 +2662,23 @@ class PlayerRepositoryImpl @Inject constructor(
             if (!listenTogetherOwnsQueue && controller.playbackParameters.speed != _playbackSpeed.value) {
                 controller.setPlaybackSpeed(_playbackSpeed.value)
             }
-            // Defense in depth: the existing onPlayerError recovery catches
-            // PlaybackException-driven failures, but some failure modes (audio
-            // offload sink stalls before we removed offload, plus any future
-            // codec/format edge case) can leave the player in STATE_IDLE on the
-            // next track WITHOUT firing onPlayerError. The user-visible symptom
-            // is "next song appears, play button does nothing." A single
-            // prepare() call is a no-op when the player is already READY and
-            // rescues the IDLE case automatically.
-            // Only when it should be playing: a paused, unprepared restore (after Listen Together) is IDLE on purpose.
-            if (controller.playbackState == Player.STATE_IDLE && controller.currentMediaItem != null &&
-                controller.playWhenReady
+            // Media3 can send the transition and the source error in the same update.
+            // Only rescue an unexplained IDLE after that update has finished. Preparing
+            // an already failed placeholder here races the error handler's advance.
+            if (!listenTogetherOwnsQueue && mediaItem != null && controller.playerError == null &&
+                controller.playbackState == Player.STATE_IDLE && controller.playWhenReady
             ) {
-                Log.w(TAG, "onMediaItemTransition landed in STATE_IDLE — defensive prepare()")
-                controller.prepare()
+                val index = controller.currentMediaItemIndex
+                scope.launch {
+                    if (controller === controllerDeferred && !listenTogetherOwnsQueue &&
+                        controller.currentMediaItemIndex == index && controller.currentMediaItem == mediaItem &&
+                        controller.playerError == null && controller.playbackState == Player.STATE_IDLE &&
+                        controller.playWhenReady
+                    ) {
+                        Log.w(TAG, "idle transition without a playback error, preparing")
+                        controller.prepare()
+                    }
+                }
             }
             // v0.9.37 (Mixes Stream-Only Task 6): silent-skip stream-only
             // tracks while offline. Connectivity is dynamic — the user may
@@ -2696,7 +2699,7 @@ class PlayerRepositoryImpl @Inject constructor(
             // (REASON_PLAYLIST_CHANGED) bypass it — those surfaces have
             // their own gating (tap-time guard in Task 5, user intent for
             // repeat, consumer choice for queue mutations).
-            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && controller.playerError == null) {
                 mediaItem?.let { maybeSkipOfflineStreamOnly(controller, it) }
             }
             updateState(controller)
@@ -2746,14 +2749,14 @@ class PlayerRepositoryImpl @Inject constructor(
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
             controllerDeferred?.let {
                 updateState(it)
-                scope.launch { prefetchNextTrack() }
+                if (it.isPlaying) scope.launch { prefetchNextTrack() }
             }
         }
 
         override fun onRepeatModeChanged(repeatMode: Int) {
             controllerDeferred?.let {
                 updateState(it)
-                scope.launch { prefetchNextTrack() }
+                if (it.isPlaying) scope.launch { prefetchNextTrack() }
             }
         }
 
@@ -2792,7 +2795,6 @@ class PlayerRepositoryImpl @Inject constructor(
         override fun onPlayerError(error: PlaybackException) {
             val controller = controllerDeferred
             val current = controller?.currentMediaItem
-            val failingTitle = current?.mediaMetadata?.title?.toString()
             val scheme = current?.localConfiguration?.uri?.scheme
             val streamOrigin = current?.mediaMetadata?.extras?.getString(EXTRA_STREAM_ORIGIN)
             // Every error lands in the diagnostics bundle with the branch it took: the track id,
@@ -2812,19 +2814,32 @@ class PlayerRepositoryImpl @Inject constructor(
             // cascade guard, so a degraded source machine-gunned the whole queue
             // (hundreds of skip-nexts in seconds). Decide on the item's URI
             // scheme instead: only genuinely-local files are per-track skips.
-            when (classifyPlaybackError(scheme)) {
+            // A file:// data source cannot report a network connection failure. A late
+            // error from the previous placeholder must not skip the new local file.
+            // Do not infer this from requestMetadata: it can outlive an online fallback.
+            if (scheme == "file" && error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) {
+                note("STALE_NETWORK_ON_FILE")
+                if (controller.playbackState == Player.STATE_IDLE && controller.playWhenReady &&
+                    controller.playerError === error
+                ) controller.prepare()
+                return
+            }
+            // The controller may omit localConfiguration. A stale downloaded slot can
+            // also have a lazy URI. Offline, neither case warrants a stream retry.
+            val offlineDownload = current != null && (scheme == null || scheme == STASH_RESOLVE_SCHEME) &&
+                streamOrigin == null && !connectivity.isConnected() &&
+                (classifyPlaybackError(current.requestMetadata.mediaUri?.scheme) == PlaybackErrorPolicy.LOCAL_SKIP ||
+                    currentQueueTracks.getOrNull(controller.currentMediaItemIndex)?.let {
+                        it.id == failingId && it.isDownloaded && !it.filePath.isNullOrBlank()
+                    } == true)
+            when (if (offlineDownload) PlaybackErrorPolicy.LOCAL_SKIP else classifyPlaybackError(scheme)) {
                 PlaybackErrorPolicy.LOCAL_SKIP -> {
                     // A downloaded/local file failed to open or decode. Retry
                     // that same track as a stream when online; otherwise use the
                     // established per-track skip. This is not a backend outage,
                     // so the local failure itself does not arm the cascade.
                     note("LOCAL (stream instead, or skip)")
-                    Log.w(
-                        TAG,
-                        "onPlayerError: '$failingTitle' code=${error.errorCode} " +
-                            "(${error.errorCodeName}) — stream-fallback-or-skip (local)",
-                        error,
-                    )
+                    Log.w(TAG, "local playback error code=${error.errorCode}")
                     if (controller == null) return
                     if (current == null) {
                         controller.recoverOrStop()
@@ -2866,14 +2881,15 @@ class PlayerRepositoryImpl @Inject constructor(
                     // threshold, then HALT (pause + notify) instead of skip-storming
                     // the queue. `origin` is logged so a diagnostics capture reveals
                     // which source (kennyy/squid/youtube) served the bad URL.
-                    val verdict = cascadeGuard.onError(current?.mediaId)
+                    // 403/410 already spent their one identity-checked renewal in the data source.
+                    val offlinePlaceholder = scheme == STASH_RESOLVE_SCHEME && !connectivity.isConnected()
+                    val exhausted = offlinePlaceholder || generateSequence<Throwable>(error) { it.cause }.take(8).any {
+                        it is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException &&
+                            (it.responseCode == 403 || it.responseCode == 410)
+                    }
+                    val verdict = cascadeGuard.onError(if (exhausted) null else current?.mediaId)
                     note("STREAMING_CASCADE → $verdict")
-                    Log.w(
-                        TAG,
-                        "onPlayerError: '$failingTitle' code=${error.errorCode} " +
-                            "(${error.errorCodeName}) streaming origin=$streamOrigin — verdict=$verdict",
-                        error,
-                    )
+                    Log.w(TAG, "stream playback error code=${error.errorCode}")
                     when (val v = verdict) {
                         // Transient stream failure (mobile-network stall, dropped
                         // CDN connection, expired URL): re-prepare the SAME item
@@ -2918,7 +2934,7 @@ class PlayerRepositoryImpl @Inject constructor(
                             controller?.pause()
                             _streamingHaltedEvents.tryEmit(
                                 StreamingHaltedEvent(
-                                    failingTitle = failingTitle,
+                                    failingTitle = current?.mediaMetadata?.title?.toString(),
                                     consecutiveErrorCount = v.consecutiveErrors,
                                 ),
                             )
@@ -2946,7 +2962,8 @@ class PlayerRepositoryImpl @Inject constructor(
             ?.getLong(EXTRA_TRACK_ID, -1L) ?: return false
         val mediaTrackId = failedItem.mediaId.toLongOrNull() ?: return false
         if (mediaTrackId != failedId) return false
-        val track = currentQueueTracks.firstOrNull { it.id == failedId }
+        val track = currentQueueTracks.getOrNull(failedIndex)?.takeIf { it.id == failedId }
+            ?: currentQueueTracks.firstOrNull { it.id == failedId }
             ?: failedId.takeIf { it > 0L }
                 ?.let { id ->
                     // Android Auto and service-resumed queues are built by the
@@ -2987,8 +3004,10 @@ class PlayerRepositoryImpl @Inject constructor(
             album = track.album,
             durationMs = track.durationMs,
             isrc = track.isrc,
+            spotifyUri = track.spotifyUri,
+            explicit = track.explicit,
         )
-        val replacement = failedItem.buildUpon().setUri(placeholder).build()
+        val replacement = failedItem.buildUpon().setUri(placeholder).build().withSelection(failedItem.queueSelection())
         replaceMediaItemKeepingShuffle(controller, failedIndex, replacement)
         controller.prepare()
         controller.play()
@@ -3058,17 +3077,16 @@ class PlayerRepositoryImpl @Inject constructor(
         if (connectivity.isConnected()) return
         val isStreamable = item.mediaMetadata.extras?.getBoolean(EXTRA_TRACK_IS_STREAMABLE, false) == true
         if (!isStreamable) return
-        val failingTitle = item.mediaMetadata.title?.toString()
         if (controller.hasNextMediaItem()) {
             Log.i(
                 TAG,
-                "silent-skip: offline + stream-only '$failingTitle' — advancing to next item",
+                "silent-skip: offline + stream-only — advancing to next item",
             )
             controller.seekToNextMediaItem()
         } else {
             Log.i(
                 TAG,
-                "silent-skip: offline + stream-only '$failingTitle' — end of queue, pausing",
+                "silent-skip: offline + stream-only — end of queue, pausing",
             )
             controller.pause()
             _userMessages.tryEmit("End of offline Mix")
@@ -3122,20 +3140,14 @@ class PlayerRepositoryImpl @Inject constructor(
 
     internal fun maybeStampCurrentItemQuality(controller: MediaController) {
         val item = controller.currentMediaItem ?: return
-        val extras = item.mediaMetadata.extras ?: run {
-            Log.d(STAMP_TAG, "skip: current item has no extras")
-            return
-        }
+        val extras = item.mediaMetadata.extras ?: return
         if (extras.getString(EXTRA_STREAM_CODEC) != null) return // already stamped
         // Sentinel 0 = absent. Radio/search-synthetic ids are videoId.hashCode(),
         // which is frequently NEGATIVE — the old `<= 0L` guard skipped the stamp
         // for those, so the badge stayed "opus" and the art stayed the low-res
         // placeholder. Allow any non-zero id.
         val trackId = extras.getLong(EXTRA_TRACK_ID, 0L)
-        if (trackId == 0L) {
-            Log.d(STAMP_TAG, "skip: no track id in extras")
-            return
-        }
+        if (trackId == 0L) return
         // The self-disarm this function's KDoc promises ("once the codec extra
         // is present it no-ops") DOES NOT HOLD: the extras written by
         // replaceMediaItem do not survive the session round-trip, so the
@@ -3153,19 +3165,14 @@ class PlayerRepositoryImpl @Inject constructor(
         // Room default instead of what actually streamed" was undiagnosable from
         // a log: the badge looked plausible and nothing said the stamp had been
         // skipped or why.
-        val stream = streamUrlCache.get(trackId) ?: run {
+        val stream = displayStream(trackId, extras.getString(EXTRA_TRACK_YOUTUBE_ID)) ?: run {
             // Downloaded rows legitimately have nothing to stamp. For a STREAMED
             // track this is the bug signature: the resolve populated the cache
             // (LazyResolvingDataSource line ~140) but no player event re-ran
             // updateState afterwards, so the badge keeps the Room default.
-            Log.d(STAMP_TAG, "skip: nothing cached for track $trackId (downloaded, or resolve hasn't landed yet)")
             return
         }
-        if (stream.codec == null && stream.origin == null && stream.coverArtUrl == null) {
-            Log.d(STAMP_TAG, "skip: cached stream for $trackId carries no codec/origin/art")
-            return
-        }
-        Log.i(STAMP_TAG, "stamping track $trackId codec=${stream.codec} origin=${stream.origin}")
+        if (stream.codec == null && stream.origin == null && stream.coverArtUrl == null) return
         val newExtras = Bundle(extras).apply {
             stream.codec?.let { putString(EXTRA_STREAM_CODEC, it) }
             stream.bitsPerSample?.let { putInt(EXTRA_STREAM_BIT_DEPTH, it) }
@@ -3190,7 +3197,7 @@ class PlayerRepositoryImpl @Inject constructor(
             // thumbnail forever on queue-driven playback (mixes resolve via
             // prefetch/LazyResolvingDataSource, which never hit routeStream's
             // on-stream art swap).
-            persistArtUpgradeAsync(trackId, art)
+            if (trackId > 0 && extras.getString(EXTRA_SPOTIFY_URI) == null) persistArtUpgradeAsync(trackId, art)
         }
         val stamped = item.buildUpon()
             .setMediaMetadata(metaBuilder.build())
@@ -3223,7 +3230,7 @@ class PlayerRepositoryImpl @Inject constructor(
         // A downloaded row has no cache entry and must keep Room's truth — its
         // codec comes from the file on disk, which is more authoritative than
         // anything a resolver reported.
-        val stream = streamUrlCache.get(trackId) ?: return track
+        val stream = displayStream(trackId, track.youtubeId) ?: return track
         return track.copy(
             fileFormat = stream.codec ?: track.fileFormat,
             bitsPerSample = stream.bitsPerSample ?: track.bitsPerSample,
@@ -3232,6 +3239,10 @@ class PlayerRepositoryImpl @Inject constructor(
             streamOrigin = stream.origin ?: track.streamOrigin,
         )
     }
+
+    private fun displayStream(id: Long, video: String?): StreamUrl? =
+        if (video != null && YouTubeVideoId.isValid(video)) streamUrlCache.nowPlaying(id, video)
+        else streamUrlCache.get(id)
 
     internal fun updateState(controller: MediaController) {
         // A ghost survives refreshes from an empty player (idle events, reconnects);
@@ -3255,11 +3266,9 @@ class PlayerRepositoryImpl @Inject constructor(
         // player event, and with the full timeline holding the whole queue a
         // per-event O(n) rebuild of a 2.6k-item list would jank the main thread.
         if (timelineDirty || cachedTimelineQueue.size != controller.mediaItemCount) {
-            cachedTimelineQueue = buildList {
-                for (i in 0 until controller.mediaItemCount) {
-                    add(controller.getMediaItemAt(i).toTrack())
-                }
-            }
+            val items = List(controller.mediaItemCount) { controller.getMediaItemAt(it) }
+            cachedTimelineQueue = items.map { it.toTrack() }
+            timelineSelections = items.map { it.queueSelection() }.takeIf { slots -> slots.any { it != null } }.orEmpty()
             timelineDirty = false
         }
         val timelineQueue = cachedTimelineQueue
@@ -3349,7 +3358,7 @@ class PlayerRepositoryImpl @Inject constructor(
         val pauseEdge = lastObservedIsPlaying && !newState.isPlaying
         lastObservedIsPlaying = newState.isPlaying
         if (track != null) {
-            savePositionIfDue(track.id, newState.positionMs, newState.currentIndex, pauseEdge)
+            savePositionIfDue(track.id, newState.positionMs, if (shuffledDisplayIndices != null) controller.currentMediaItemIndex else newState.currentIndex, pauseEdge)
         }
 
         // Persist the full queue so Bluetooth/Android Auto resumption can
@@ -3363,12 +3372,24 @@ class PlayerRepositoryImpl @Inject constructor(
         // next), not the queue. Persist the timeline order, or a restart would adopt one
         // shuffle as the unshuffled order and shuffle again on top of it.
         val queueIds = if (shuffledDisplayIndices != null) cachedTimelineQueue.map { it.id } else newState.queue.map { it.id }
-        if (queueIds != lastSavedQueueIds ||
+        val picks = if (timelineSelections.isEmpty()) emptyList()
+        else if (queueIds.size == cachedTimelineQueue.size && queueIds.indices.all { queueIds[it] == cachedTimelineQueue[it].id }) timelineSelections
+        else {
+            val byId = cachedTimelineQueue.indices.groupBy { cachedTimelineQueue[it].id }
+            val counts = mutableMapOf<Long, Int>()
+            queueIds.map { id ->
+                val offset = counts[id] ?: 0
+                counts[id] = offset + 1
+                byId[id]?.getOrNull(offset)?.let { timelineSelections[it] }
+            }
+        }
+        if (queueIds != lastSavedQueueIds || savedSelections != picks ||
             newState.isShuffleEnabled != lastSavedShuffle ||
             newState.repeatMode != lastSavedRepeatMode ||
             newState.source != lastSavedSource
         ) {
             lastSavedQueueIds = queueIds
+            savedSelections = picks
             lastSavedShuffle = newState.isShuffleEnabled
             lastSavedRepeatMode = newState.repeatMode
             lastSavedSource = newState.source
@@ -3379,6 +3400,7 @@ class PlayerRepositoryImpl @Inject constructor(
                         newState.isShuffleEnabled,
                         newState.repeatMode,
                         newState.source,
+                        picks,
                     )
                 }
             }
@@ -3417,7 +3439,7 @@ class PlayerRepositoryImpl @Inject constructor(
         val controller = controllerDeferred?.takeIf { it.isConnected } ?: return
         val state = _playerState.value
         val track = state.currentTrack ?: return
-        savePositionIfDue(track.id, controller.currentPosition.coerceAtLeast(0), state.currentIndex, pauseEdge = false)
+        savePositionIfDue(track.id, controller.currentPosition.coerceAtLeast(0), if (shuffledDisplayIndices != null) controller.currentMediaItemIndex else state.currentIndex, pauseEdge = false)
     }
 
     // ---- Mappers ----
@@ -3430,7 +3452,6 @@ class PlayerRepositoryImpl @Inject constructor(
          * per-state-refresh) diagnostics can be filtered independently of
          * playback errors on the shared [TAG].
          */
-        private const val STAMP_TAG = "StashQualityStamp"
         private const val POSITION_UPDATE_INTERVAL_MS = 250L
 
         /** Auto-grow fires once the remaining queue tail drops below this many tracks. */
@@ -3501,6 +3522,8 @@ class PlayerRepositoryImpl @Inject constructor(
             album = album,
             durationMs = durationMs,
             isrc = isrc,
+            spotifyUri = spotifyUri,
+            explicit = explicit,
         )
         return toMediaItem().buildUpon().setUri(placeholder).build()
     }
@@ -3520,6 +3543,9 @@ class PlayerRepositoryImpl @Inject constructor(
             )
             .setExtras(Bundle().apply {
                 putLong(EXTRA_TRACK_ID, id)
+                spotifyUri?.let { putString(EXTRA_SPOTIFY_URI, it) }
+                isrc?.let { putString(EXTRA_ISRC, it) }
+                explicit?.let { putBoolean(EXTRA_EXPLICIT, it) }
                 youtubeId?.let { putString(EXTRA_TRACK_YOUTUBE_ID, it) }
                 if (durationMs > 0) putLong(EXTRA_TRACK_DURATION_MS, durationMs)
                 // "Stream-only" means no local file (as AutoBrowse computes it): a
@@ -3582,7 +3608,10 @@ class PlayerRepositoryImpl @Inject constructor(
             // (issue #105 follow-up).
             youtubeId = extras?.getString(EXTRA_TRACK_YOUTUBE_ID)
                 ?: if (trackId == 0L) mediaId else null,
-            source = if (trackId == 0L) com.stash.core.model.MusicSource.YOUTUBE else com.stash.core.model.MusicSource.SPOTIFY,
+            source = if (trackId <= 0L) MusicSource.YOUTUBE else MusicSource.SPOTIFY,
+            spotifyUri = spotifySearchTarget()?.spotifyUri ?: extras?.getString(EXTRA_SPOTIFY_URI),
+            isrc = spotifySearchTarget()?.isrc ?: extras?.getString(EXTRA_ISRC),
+            explicit = spotifySearchTarget()?.explicit ?: extras?.takeIf { it.containsKey(EXTRA_EXPLICIT) }?.getBoolean(EXTRA_EXPLICIT),
             fileFormat = streamCodec ?: "opus",
             bitsPerSample = streamBitDepth,
             sampleRateHz = streamSampleRate,

@@ -1,0 +1,83 @@
+{
+  "fonte": "SQLite em memória, DAOs e migração 56→57, quatro linhas sintéticas",
+  "sqlite": "3.50.4",
+  "sha256_normalizado": {
+    "DownloadQueueDao.kt": "5d6adc4ce372bfd3458096a5275da7dcabd393bbf84abf7a71b7803ecaf06e8f",
+    "TrackDao.kt": "76e5a7630f85c696f54d817fb5b0568f27aa328fcec135d074aaaccb8fc7676e",
+    "56.json": "0c726c777636f7b59b4d4dab49dc8e983b2fd0971e8c55e1a3ed3b3c422f9a4b",
+    "StashDatabase.kt": "ccc08c4c21362de463b5ef5bf735c1591532763ec29e910a4ae4ccd160a8452d",
+    "FailedMatchesViewModel.kt": "a85bf41da4e2c644108e1b6531c48d008b1dce46a697ed412ae49e4bd9250ee1"
+  },
+  "apos_migracao_sem_demanda": [],
+  "com_demanda_nova": [
+    3
+  ],
+  "apos_aprovar_4": {
+    "id": 4,
+    "status": "PENDING",
+    "failure_type": "NONE",
+    "retry_count": 1,
+    "user_requested": 1,
+    "is_downloaded": 0,
+    "has_file": 0,
+    "manual": 1,
+    "has_video": 1
+  },
+  "apos_interromper_4": {
+    "id": 4,
+    "status": "PENDING",
+    "failure_type": "NONE",
+    "retry_count": 1,
+    "user_requested": 1,
+    "is_downloaded": 0,
+    "has_file": 0,
+    "manual": 1,
+    "has_video": 1
+  },
+  "apos_falha_4": {
+    "id": 4,
+    "status": "FAILED",
+    "failure_type": "INVALID_FILE",
+    "retry_count": 2,
+    "user_requested": 1,
+    "is_downloaded": 0,
+    "has_file": 0,
+    "manual": 1,
+    "has_video": 1
+  },
+  "historico_4": [
+    {
+      "attempt_no": 1,
+      "status": "FAILED",
+      "failure_type": "NO_MATCH",
+      "retry_count": 1,
+      "reason": "LEGACY_ERROR"
+    },
+    {
+      "attempt_no": 2,
+      "status": "PENDING",
+      "failure_type": "NONE",
+      "retry_count": 1,
+      "reason": "INTERRUPTED"
+    },
+    {
+      "attempt_no": 3,
+      "status": "FAILED",
+      "failure_type": "INVALID_FILE",
+      "retry_count": 2,
+      "reason": "INVALID_FILE"
+    }
+  ],
+  "historico_2_apos_retry_explicito": [
+    {
+      "attempt_no": 1,
+      "status": "FAILED",
+      "failure_type": "UNKNOWN",
+      "retry_count": 4,
+      "reason": "LEGACY_LOOKUP_INCOMPLETE"
+    }
+  ],
+  "rollback_preservou_1": true,
+  "violacoes_fk": 0,
+  "exclusao_em_cascata": true
+}

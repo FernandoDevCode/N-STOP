@@ -34,7 +34,7 @@ class DiagnosticsBundleBuilderTest {
         every { allCrashFiles() } returns emptyList()
     }
     private val logcatCapture: LogcatCapture = mockk {
-        every { recentLogs(any()) } returns "log line one"
+        every { recentLogs(any()) } returns "SonoraHttp: http=200 elapsedMs=7"
         every { logFiles() } returns emptyList()
     }
     private val syncHistoryDao: SyncHistoryDao = mockk { every { getRecentSyncs(any()) } returns flowOf(emptyList()) }
@@ -73,7 +73,7 @@ class DiagnosticsBundleBuilderTest {
     @Test fun `bundle text includes header, sections, and logs`() = runTest {
         val text = builder().buildText()
         assertTrue(text.contains("App version:"))
-        assertTrue(text.contains("log line one"))
+        assertTrue(text.contains("SonoraHttp: http=200 elapsedMs=7"))
         assertTrue(text.contains("Blocklist: 3"))
         assertTrue(text.contains("Tracks: 120 · downloaded 80 · file missing 2"))
         assertTrue(text.contains("  SPOTIFY/DAILY_MIX: 6 · on 4 · never synced 1 · empty 2"))
@@ -93,12 +93,12 @@ class DiagnosticsBundleBuilderTest {
 
     @Test fun `a throwing contributor degrades to an unavailable line, like a builder section`() = runTest {
         val text = builder(setOf(contributor("Lossless") { error("relay client not ready") })).buildText()
-        assertTrue(text.contains("[Lossless unavailable: relay client not ready]"))
-        assertTrue(text.contains("log line one")) // the rest still built
+        assertTrue(text.contains("[Lossless unavailable]"))
+        assertTrue(text.contains("SonoraHttp: http=200 elapsedMs=7")) // the rest still built
     }
 
     @Test fun `build writes a zip with the report, the whole log capture and crash files, each redacted`() = runTest {
-        val log = tmp.newFile("applog.txt").apply { writeText("I OkHttp: Cookie: sp_dc=TOPSECRETVALUE\nplain line\n") }
+        val log = tmp.newFile("applog.txt").apply { writeText("I OkHttp: Cookie: sp_dc=TOPSECRETVALUE\nprivate title\nSonoraHttp: http=200 elapsedMs=7\n") }
         val crash = tmp.newFile("crash-1.txt").apply { writeText("Stash crash report\nuser=alice@example.com\n") }
         every { logcatCapture.logFiles() } returns listOf(log)
         every { crashFileStore.allCrashFiles() } returns listOf(crash)
@@ -114,7 +114,8 @@ class DiagnosticsBundleBuilderTest {
             assertEquals(bundle.text, report)
             val logs = zip.getInputStream(zip.getEntry("logs/applog.txt")).bufferedReader().readText()
             assertFalse(logs.contains("TOPSECRETVALUE"))
-            assertTrue(logs.contains("plain line"))
+            assertFalse(logs.contains("private title"))
+            assertTrue(logs.contains("SonoraHttp: http=200 elapsedMs=7"))
             val crashText = zip.getInputStream(zip.getEntry("crashes/crash-1.txt")).bufferedReader().readText()
             assertFalse(crashText.contains("alice@example.com"))
         }
@@ -136,7 +137,7 @@ class DiagnosticsBundleBuilderTest {
         io.mockk.every { logcatCapture.recentLogs(any()) } returns
             "12:00 I OkHttp: Cookie: sp_dc=TOPSECRETVALUE; user=alice@example.com"
         val text = builder().buildText()
-        assertTrue(text.contains("[REDACTED")) // redaction fired
+        assertFalse(text.contains("OkHttp"))
         org.junit.Assert.assertFalse(text.contains("TOPSECRETVALUE"))
         org.junit.Assert.assertFalse(text.contains("alice@example.com"))
     }
@@ -145,6 +146,6 @@ class DiagnosticsBundleBuilderTest {
         coEvery { downloadQueueDao.getStatusCounts() } throws RuntimeException("db locked")
         val text = builder().buildText()
         assertTrue(text.contains("unavailable"))
-        assertTrue(text.contains("log line one")) // rest still built
+        assertTrue(text.contains("SonoraHttp: http=200 elapsedMs=7")) // rest still built
     }
 }

@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.ColumnInfo
 import androidx.room.Transaction
 import com.stash.core.data.db.chunkedForBindWrite
+import com.stash.core.data.db.entity.DownloadAttemptEntity
 import com.stash.core.data.db.entity.DownloadQueueEntity
 import com.stash.core.model.DownloadFailureType
 import com.stash.core.model.DownloadStatus
@@ -95,8 +96,63 @@ private const val ASKED_FOR = "(user_requested = 1 OR " + WANTED_BY_A_PLAYLIST +
  * Manages the download work queue with insert, status updates,
  * retry tracking, and cleanup operations.
  */
+// An explicit Retry moves any chosen row back to PENDING. Automatic retries only
+// accompany real work. A legacy UNKNOWN or an ambiguous match needs a user decision.
+private const val RETRY_TYPES = "('NONE', 'NETWORK', 'LOOKUP_INCOMPLETE')"
+private const val ELIGIBLE_DOWNLOAD = "(status = 'PENDING' OR (status = 'FAILED' AND retry_count < 3 AND failure_type IN " + RETRY_TYPES + "))"
+
 @Dao
 interface DownloadQueueDao {
+    @Query("SELECT * FROM download_attempts WHERE queue_id = :id ORDER BY attempt_no")
+    suspend fun attempts(id: Long): List<DownloadAttemptEntity>
+
+    // Capture the old row once, lazily, in the transaction that would overwrite it.
+    // This does not queue, reclassify or duplicate the contents of legacy failures.
+    @Query("""
+        INSERT INTO download_attempts
+            (queue_id, attempt_no, status, failure_type, retry_count, reason, recorded_at)
+        SELECT q.id, 1, q.status, q.failure_type, q.retry_count,
+            CASE WHEN q.error_message IN ('Recording lookup incomplete; retry later', 'Recording lookup failed; retry later')
+                 THEN 'LEGACY_LOOKUP_INCOMPLETE'
+                 WHEN q.error_message IS NOT NULL THEN 'LEGACY_ERROR'
+                 ELSE 'LEGACY_STATUS' END,
+            COALESCE(q.completed_at, q.created_at)
+        FROM download_queue q WHERE q.id IN (:ids)
+          AND (q.status IN ('FAILED', 'COMPLETED', 'SKIPPED') OR q.failure_type != 'NONE' OR q.error_message IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM download_attempts a WHERE a.queue_id = q.id)
+    """)
+    suspend fun preserveLegacyAttempts(ids: List<Long>)
+
+    @Query("""
+        INSERT INTO download_attempts
+            (queue_id, attempt_no, status, failure_type, retry_count, reason, recorded_at)
+        SELECT q.id, 1 + COALESCE((SELECT MAX(a.attempt_no) FROM download_attempts a WHERE a.queue_id = q.id), 0),
+            q.status, q.failure_type, q.retry_count,
+            CASE WHEN q.failure_type != 'NONE' THEN q.failure_type
+                 WHEN q.status = 'PENDING' THEN 'INTERRUPTED' ELSE q.status END,
+            :now
+        FROM download_queue q WHERE q.id = :id
+    """)
+    suspend fun recordOutcome(id: Long, now: Long)
+
+    @Query("""
+        UPDATE download_queue SET status = 'PENDING', sync_id = NULL, user_requested = 1,
+            youtube_url = NULL, error_message = NULL, failure_type = 'NONE',
+            rejected_video_id = NULL, completed_at = NULL
+        WHERE id = :id AND track_id = :trackId AND status = 'FAILED'
+          AND failure_type IN ('NO_MATCH', 'AMBIGUOUS', 'INSUFFICIENT_EVIDENCE')
+    """)
+    suspend fun queueApprovedRaw(id: Long, trackId: Long): Int
+
+    @Transaction
+    suspend fun queueApproved(id: Long, trackId: Long): Boolean {
+        preserveLegacyAttempts(listOf(id))
+        return queueApprovedRaw(id, trackId) == 1
+    }
+
+    @Query("SELECT status FROM download_queue WHERE id = :id")
+    fun observeQueueStatus(id: Long): Flow<DownloadStatus?>
+
 
     // ── Inserts ─────────────────────────────────────────────────────────
 
@@ -195,7 +251,7 @@ interface DownloadQueueDao {
     @Query("""
         UPDATE download_queue SET sync_id = NULL
         WHERE sync_id IS NOT NULL
-          AND (status = 'PENDING' OR (status = 'FAILED' AND retry_count < 3))
+          AND """ + ELIGIBLE_DOWNLOAD + """
           AND track_id IN (
               SELECT track_id FROM playlist_tracks
               WHERE playlist_id = :playlistId AND removed_at IS NULL
@@ -325,7 +381,7 @@ interface DownloadQueueDao {
             ON bl.canonical_key = (t.canonical_artist || '|' || t.canonical_title)
             OR (bl.spotify_uri IS NOT NULL AND bl.spotify_uri = t.spotify_uri)
             OR (bl.youtube_id  IS NOT NULL AND bl.youtube_id  = t.youtube_id)
-        WHERE dq.status = 'FAILED' AND dq.retry_count < 3
+        WHERE dq.status = 'FAILED' AND dq.retry_count < 3 AND dq.failure_type IN """ + RETRY_TYPES + """
           AND t.source IN (:sources)
           AND bl.canonical_key IS NULL
           -- A track the user asked for by hand (Library & Storage ->
@@ -386,7 +442,7 @@ interface DownloadQueueDao {
         """
         SELECT * FROM download_queue
         WHERE sync_id IS NULL
-          AND (status = 'PENDING' OR (status = 'FAILED' AND retry_count < 3))
+          AND """ + ELIGIBLE_DOWNLOAD + """
           AND """ + ASKED_FOR + """
         ORDER BY created_at ASC
         """
@@ -424,7 +480,7 @@ interface DownloadQueueDao {
             rejected_video_id = :rejectedVideoId
         WHERE id = :id
     """)
-    suspend fun updateStatus(
+    suspend fun updateStatusRaw(
         id: Long,
         status: DownloadStatus,
         errorMessage: String? = null,
@@ -433,14 +489,36 @@ interface DownloadQueueDao {
         rejectedVideoId: String? = null,
     )
 
+    @Transaction
+    suspend fun updateStatus(
+        id: Long,
+        status: DownloadStatus,
+        errorMessage: String? = null,
+        completedAt: Long? = null,
+        failureType: DownloadFailureType = DownloadFailureType.NONE,
+        rejectedVideoId: String? = null,
+    ) {
+        preserveLegacyAttempts(listOf(id))
+        updateStatusRaw(id, status, errorMessage, completedAt, failureType, rejectedVideoId)
+        if (status in setOf(DownloadStatus.FAILED, DownloadStatus.SKIPPED, DownloadStatus.COMPLETED)) {
+            recordOutcome(id, completedAt ?: System.currentTimeMillis())
+        }
+    }
+
     /** Atomically claims a pending row for a worker. */
     @Query("""
         UPDATE download_queue
            SET status = 'IN_PROGRESS', error_message = NULL,
                failure_type = 'NONE', completed_at = NULL
-         WHERE id = :id AND status IN ('PENDING', 'FAILED')
+         WHERE id = :id AND """ + ELIGIBLE_DOWNLOAD + """
     """)
-    suspend fun claimForDownload(id: Long): Int
+    suspend fun claimForDownloadRaw(id: Long): Int
+
+    @Transaction
+    suspend fun claimForDownload(id: Long): Int {
+        preserveLegacyAttempts(listOf(id))
+        return claimForDownloadRaw(id)
+    }
 
     /** Cancels an active row without allowing a terminal state to be overwritten. */
     @Query("""
@@ -450,7 +528,15 @@ interface DownloadQueueDao {
          WHERE id = :id
            AND status IN ('PENDING', 'IN_PROGRESS', 'WAITING_FOR_LOSSLESS')
     """)
-    suspend fun markCancelledIfActive(id: Long, completedAt: Long): Int
+    suspend fun markCancelledIfActiveRaw(id: Long, completedAt: Long): Int
+
+    @Transaction
+    suspend fun markCancelledIfActive(id: Long, completedAt: Long): Int {
+        preserveLegacyAttempts(listOf(id))
+        val changed = markCancelledIfActiveRaw(id, completedAt)
+        if (changed > 0) recordOutcome(id, completedAt)
+        return changed
+    }
 
     /** Completes only the worker claim that is still in progress. */
     @Query("""
@@ -472,26 +558,42 @@ interface DownloadQueueDao {
     @Transaction
     suspend fun completeIfInProgress(id: Long, completedAt: Long): Int {
         val changed = completeIfInProgressRaw(id, completedAt)
-        if (changed > 0) preserveIndividualClaimForCompletedRow(id)
+        if (changed > 0) {
+            preserveIndividualClaimForCompletedRow(id)
+            recordOutcome(id, completedAt)
+        }
         return changed
     }
 
     /** Fails only the worker claim that is still in progress. */
     @Query("""
         UPDATE download_queue
-           SET status = 'FAILED', error_message = :errorMessage,
+           SET status = 'FAILED', error_message = :errorMessage, retry_count = retry_count + 1,
                failure_type = :failureType,
                rejected_video_id = :rejectedVideoId,
                completed_at = :completedAt
          WHERE id = :id AND status = 'IN_PROGRESS'
     """)
-    suspend fun failIfInProgress(
+    suspend fun failIfInProgressRaw(
         id: Long,
         errorMessage: String?,
         failureType: DownloadFailureType,
         completedAt: Long,
         rejectedVideoId: String? = null,
     ): Int
+
+    @Transaction
+    suspend fun failIfInProgress(
+        id: Long,
+        errorMessage: String?,
+        failureType: DownloadFailureType,
+        completedAt: Long,
+        rejectedVideoId: String? = null,
+    ): Int {
+        val changed = failIfInProgressRaw(id, errorMessage, failureType, completedAt, rejectedVideoId)
+        if (changed > 0) recordOutcome(id, completedAt)
+        return changed
+    }
 
     /** Defers only the worker claim that is still in progress. */
     @Query("""
@@ -570,7 +672,7 @@ interface DownloadQueueDao {
           INNER JOIN tracks t ON t.id = dq.track_id
          WHERE dq.status = 'FAILED'
            AND dq.failure_type != 'NONE'
-           AND dq.failure_type != 'NO_MATCH'
+           AND dq.failure_type NOT IN ('NO_MATCH', 'AMBIGUOUS', 'INSUFFICIENT_EVIDENCE')
          ORDER BY COALESCE(dq.completed_at, dq.created_at) DESC
     """)
     fun getFailedDownloads(): Flow<List<FailedDownloadRow>>
@@ -603,14 +705,20 @@ interface DownloadQueueDao {
          WHERE id = :queueId AND status IN ('FAILED', 'SKIPPED')
         """
     )
-    suspend fun atomicallyClaimForRetry(queueId: Long): Int
+    suspend fun atomicallyClaimForRetryRaw(queueId: Long): Int
+
+    @Transaction
+    suspend fun atomicallyClaimForRetry(queueId: Long): Int {
+        preserveLegacyAttempts(listOf(queueId))
+        return atomicallyClaimForRetryRaw(queueId)
+    }
 
     /** Internal helper for [atomicallyClaimGroupForRetry]. */
     @Query("SELECT id FROM download_queue WHERE status = 'FAILED' AND failure_type = :type")
     suspend fun selectFailedIdsByType(type: DownloadFailureType): List<Long>
 
     /** Internal helper for [atomicallyClaimAllForRetry]. */
-    @Query("SELECT id FROM download_queue WHERE status = 'FAILED' AND failure_type NOT IN ('NONE', 'NO_MATCH')")
+    @Query("SELECT id FROM download_queue WHERE status = 'FAILED' AND failure_type NOT IN ('NONE', 'NO_MATCH', 'AMBIGUOUS', 'INSUFFICIENT_EVIDENCE')")
     suspend fun selectAllNonMatchFailedIds(): List<Long>
 
     /**
@@ -628,7 +736,13 @@ interface DownloadQueueDao {
          WHERE id IN (:ids)
         """
     )
-    suspend fun resetToPendingRaw(ids: List<Long>)
+    suspend fun resetFailedRows(ids: List<Long>)
+
+    @Transaction
+    suspend fun resetToPendingRaw(ids: List<Long>) {
+        preserveLegacyAttempts(ids)
+        resetFailedRows(ids)
+    }
 
     /**
      * A tap reuses the song's old row (#474): PENDING again, and a download the user
@@ -644,7 +758,13 @@ interface DownloadQueueDao {
            SET status = 'PENDING', error_message = NULL, failure_type = 'NONE', user_requested = 1
          WHERE id = :id
     """)
-    suspend fun requeueForTap(id: Long): Int
+    suspend fun requeueForTapRaw(id: Long): Int
+
+    @Transaction
+    suspend fun requeueForTap(id: Long): Int {
+        preserveLegacyAttempts(listOf(id))
+        return requeueForTapRaw(id)
+    }
 
     /**
      * A tap on a song that is downloading right now: its row becomes a download
@@ -668,7 +788,13 @@ interface DownloadQueueDao {
                failure_type = 'NONE', rejected_video_id = NULL, user_requested = 1
          WHERE id = :id
     """)
-    suspend fun deferForTap(id: Long)
+    suspend fun deferForTapRaw(id: Long)
+
+    @Transaction
+    suspend fun deferForTap(id: Long) {
+        preserveLegacyAttempts(listOf(id))
+        deferForTapRaw(id)
+    }
 
     /**
      * Chunked wrapper for [resetToPendingRaw]: a retry-all over a large failed
@@ -726,10 +852,6 @@ interface DownloadQueueDao {
         )
     }
 
-    /** Increment the retry count for a download queue entry. */
-    @Query("UPDATE download_queue SET retry_count = retry_count + 1 WHERE id = :id")
-    suspend fun incrementRetryCount(id: Long)
-
     /**
      * Used when a download attempt is interrupted by a transient cause
      * (network drop, storage hiccup, mid-run auth expiry, etc.). Leaves the
@@ -753,13 +875,24 @@ interface DownloadQueueDao {
                failure_type = :lastFailureType,
                retry_count = retry_count + 1,
                completed_at = NULL
-         WHERE id = :queueId
+         WHERE id = :queueId AND status = 'IN_PROGRESS'
     """)
+    suspend fun revertToPendingAfterInterruptionRaw(
+        queueId: Long,
+        lastErrorMessage: String?,
+        lastFailureType: DownloadFailureType,
+    ): Int
+
+    @Transaction
     suspend fun revertToPendingAfterInterruption(
         queueId: Long,
         lastErrorMessage: String?,
         lastFailureType: DownloadFailureType,
-    )
+    ) {
+        if (revertToPendingAfterInterruptionRaw(queueId, lastErrorMessage, lastFailureType) > 0) {
+            recordOutcome(queueId, System.currentTimeMillis())
+        }
+    }
 
     /**
      * Stamp a YouTube URL onto a pending queue row that doesn't have one
@@ -801,7 +934,8 @@ interface DownloadQueueDao {
     @Query(
         """
         DELETE FROM download_queue
-        WHERE status = 'PENDING'
+        WHERE NOT EXISTS (SELECT 1 FROM download_attempts a WHERE a.queue_id = download_queue.id)
+          AND status = 'PENDING'
           -- Sync partition only. A NULL sync_id is a user's explicit "download
           -- this" tap, which is the strongest statement of intent there is — this
           -- sweep drains phantom rows a SYNC created, never a request the user
@@ -895,7 +1029,9 @@ interface DownloadQueueDao {
     @Query(
         """
         DELETE FROM download_queue
-        WHERE sync_id IS NULL
+        WHERE NOT EXISTS (SELECT 1 FROM download_attempts a WHERE a.queue_id = download_queue.id)
+          AND NOT (status = 'FAILED' AND (failure_type != 'NONE' OR error_message IS NOT NULL))
+          AND sync_id IS NULL
           AND (status IN ('PENDING', 'WAITING_FOR_LOSSLESS') OR (status = 'FAILED' AND search_query = ''))
           AND NOT """ + ASKED_FOR
     )
@@ -908,9 +1044,7 @@ interface DownloadQueueDao {
      * ([hasRowToLeaveAlone]; a dismissed match is never queued), so the button leaves them out of
      * its "N of M" instead of sitting at "Downloading 11 of 12" forever.
      *
-     * Every FAILED row counts, not only an exhausted one (retry_count >= 3): [resetExhaustedRetries]
-     * gives those another chance at each app start and sync, and a drain only starts for a PENDING
-     * row ([hasPendingDiscoveryDownload]), so "retries left" can mean waiting for nothing. A retry
+     * A failed row alone cannot start a drain ([hasPendingDiscoveryDownload]). A retry
      * that does run makes the row IN_PROGRESS, and the song counts again.
      *
      * ponytail: a song with a FAILED row AND a newer live row (rare: [getByTrackId] reuses the
@@ -970,9 +1104,15 @@ interface DownloadQueueDao {
     @Query("UPDATE download_queue SET user_requested = 0 WHERE track_id = :trackId")
     suspend fun clearIndividualQueueClaim(trackId: Long)
 
-    /** Reset retry count for all failed entries so they can be retried after a bug fix. */
-    @Query("UPDATE download_queue SET retry_count = 0, status = 'FAILED' WHERE status = 'FAILED' AND retry_count >= 3")
-    suspend fun resetExhaustedRetries()
+    @Query("""
+        INSERT INTO download_attempts
+            (queue_id, attempt_no, status, failure_type, retry_count, reason, recorded_at)
+        SELECT q.id, 1 + COALESCE((SELECT MAX(a.attempt_no) FROM download_attempts a WHERE a.queue_id = q.id), 0),
+            'PENDING', q.failure_type, q.retry_count, 'INTERRUPTED', :now
+        FROM download_queue q
+        WHERE q.status = 'IN_PROGRESS' AND (:syncOnly = 0 OR q.sync_id IS NOT NULL)
+    """)
+    suspend fun recordInterruptedClaims(syncOnly: Boolean, now: Long)
 
     /**
      * Reset stale IN_PROGRESS entries back to PENDING. Called at the start
@@ -984,7 +1124,13 @@ interface DownloadQueueDao {
      * @return Number of entries reset.
      */
     @Query("UPDATE download_queue SET status = 'PENDING' WHERE status = 'IN_PROGRESS'")
-    suspend fun resetStaleInProgress(): Int
+    suspend fun resetStaleInProgressRaw(): Int
+
+    @Transaction
+    suspend fun resetStaleInProgress(): Int {
+        recordInterruptedClaims(syncOnly = false, now = System.currentTimeMillis())
+        return resetStaleInProgressRaw()
+    }
 
     /**
      * [resetStaleInProgress] for the sync's own rows only. A sync's reconcile runs
@@ -994,7 +1140,13 @@ interface DownloadQueueDao {
      * the global reset.
      */
     @Query("UPDATE download_queue SET status = 'PENDING' WHERE status = 'IN_PROGRESS' AND sync_id IS NOT NULL")
-    suspend fun resetStaleSyncInProgress(): Int
+    suspend fun resetStaleSyncInProgressRaw(): Int
+
+    @Transaction
+    suspend fun resetStaleSyncInProgress(): Int {
+        recordInterruptedClaims(syncOnly = true, now = System.currentTimeMillis())
+        return resetStaleSyncInProgressRaw()
+    }
 
     /**
      * Hands one claimed row back (IN_PROGRESS → PENDING) when its worker is stopped
@@ -1003,7 +1155,14 @@ interface DownloadQueueDao {
      * user skipped, or one that already finished, is never resurrected.
      */
     @Query("UPDATE download_queue SET status = 'PENDING' WHERE id = :id AND status = 'IN_PROGRESS'")
-    suspend fun releaseClaim(id: Long): Int
+    suspend fun releaseClaimRaw(id: Long): Int
+
+    @Transaction
+    suspend fun releaseClaim(id: Long): Int {
+        val changed = releaseClaimRaw(id)
+        if (changed > 0) recordOutcome(id, System.currentTimeMillis())
+        return changed
+    }
 
     /**
      * Bulk requeue: flip every WAITING_FOR_LOSSLESS row back to PENDING.
@@ -1162,7 +1321,9 @@ interface DownloadQueueDao {
      */
     @Query("""
         DELETE FROM download_queue
-        WHERE status IN ('PENDING', 'FAILED', 'WAITING_FOR_LOSSLESS', 'SKIPPED')
+        WHERE NOT EXISTS (SELECT 1 FROM download_attempts a WHERE a.queue_id = download_queue.id)
+          AND NOT (status = 'FAILED' AND (failure_type != 'NONE' OR error_message IS NOT NULL))
+          AND status IN ('PENDING', 'FAILED', 'WAITING_FOR_LOSSLESS', 'SKIPPED')
           -- Sync partition only — see cancelDownloadsWithNoEnabledPlaylist. A
           -- manual (sync_id NULL) row is a download the user asked for; sweeping
           -- it is how search-tab downloads went missing on relaunch.
@@ -1202,7 +1363,7 @@ interface DownloadQueueDao {
                dq.search_query AS searchQuery
         FROM download_queue dq
         INNER JOIN tracks t ON dq.track_id = t.id
-        WHERE dq.failure_type = 'NO_MATCH'
+        WHERE dq.failure_type IN ('NO_MATCH', 'AMBIGUOUS', 'INSUFFICIENT_EVIDENCE')
           AND dq.status = 'FAILED'
           AND t.match_dismissed = 0
         ORDER BY dq.created_at DESC
@@ -1214,7 +1375,7 @@ interface DownloadQueueDao {
         SELECT COUNT(*)
         FROM download_queue dq
         INNER JOIN tracks t ON dq.track_id = t.id
-        WHERE dq.failure_type = 'NO_MATCH'
+        WHERE dq.failure_type IN ('NO_MATCH', 'AMBIGUOUS', 'INSUFFICIENT_EVIDENCE')
           AND dq.status = 'FAILED'
           AND t.match_dismissed = 0
     """)

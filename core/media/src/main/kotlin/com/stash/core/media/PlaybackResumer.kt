@@ -41,6 +41,7 @@ class PlaybackResumer @Inject constructor(
         val isShuffled: Boolean,
         val repeatMode: com.stash.core.model.RepeatMode,
         val source: com.stash.core.model.PlaybackSource,
+        val selections: List<QueueSelection?> = emptyList(),
     )
 
     suspend fun buildResumePlan(): ResumePlan? {
@@ -49,18 +50,21 @@ class PlaybackResumer @Inject constructor(
 
         // `IN` doesn't preserve order, so re-sort into the saved queue order.
         // Tracks that no longer exist in the DB are silently dropped.
-        val byId = trackDao.getByIds(saved.queueTrackIds).associateBy { it.id }
-        val ordered = saved.queueTrackIds.mapNotNull { byId[it] }
-        if (ordered.isEmpty()) return null
-
-        // Prefer locating the saved current track by id (robust to dropped
-        // rows shifting positions); fall back to the saved index clamped
-        // into range if that track is gone. The saved index wins when it
-        // still holds that track: with the song queued twice, the first
-        // match resumed at the EARLIER copy and replayed everything between.
-        val startIndex = saved.queueIndex.takeIf { ordered.getOrNull(it)?.id == saved.trackId }
-            ?: ordered.indexOfFirst { it.id == saved.trackId }
-                .let { if (it >= 0) it else saved.queueIndex.coerceIn(0, ordered.size - 1) }
+        val ids = saved.queueTrackIds.filter { it > 0 }
+        val byId = if (ids.isEmpty()) emptyMap() else trackDao.getByIds(ids).associateBy { it.id }
+        val kept = saved.queueTrackIds.mapIndexedNotNull { slot, id ->
+            val pick = saved.selections.getOrNull(slot)
+            val track = if (pick != null) pick.restore(id, byId[id]) else byId[id]
+            track?.let { slot to it }
+        }
+        if (kept.isEmpty()) return null
+        val ordered = kept.map { it.second }
+        val original = kept.indexOfFirst { it.first == saved.queueIndex && it.second.id == saved.trackId }
+        // Only legacy queues can have a shuffle-display index unrelated to timeline order.
+        val same = if (original < 0 && saved.selections.isEmpty()) ordered.indexOfFirst { it.id == saved.trackId }
+            else original
+        val startIndex = if (same >= 0) same else kept.indexOfFirst { it.first >= saved.queueIndex }
+            .takeIf { it >= 0 } ?: kept.lastIndex
 
         return ResumePlan(
             tracks = ordered,
@@ -69,7 +73,8 @@ class PlaybackResumer @Inject constructor(
             // gone the start is whatever now sits at its index (under shuffle a
             // walk index, so possibly anything): starting THAT song 3:40 in, or
             // auto-advancing past it when it is shorter, was the old result.
-            positionMs = if (ordered[startIndex].id == saved.trackId) saved.positionMs.coerceAtLeast(0) else 0L,
+            positionMs = if (same >= 0) saved.positionMs.coerceAtLeast(0) else 0L,
+            selections = if (saved.selections.isEmpty()) emptyList() else kept.map { saved.selections.getOrNull(it.first) },
             isShuffled = saved.isShuffled,
             repeatMode = saved.repeatMode,
             source = saved.source,

@@ -1,11 +1,16 @@
 package com.stash.data.download
 
 import android.util.Log
-import com.stash.core.data.db.dao.PlaylistDao
 import com.stash.core.data.db.dao.TrackDao
 import com.stash.core.data.files.LocalFileOps
 import com.stash.core.data.mapper.toDomain
-import com.stash.core.model.MusicSource
+import com.stash.core.data.recording.knownRecordingVideoId
+import com.stash.core.data.recording.recordingTarget
+import com.stash.core.model.DownloadFailureType
+import com.stash.core.data.sync.classifier.DownloadFailureClassifier
+import com.stash.core.data.sync.classifier.DownloadPhase
+import com.stash.core.data.sync.classifier.FailureContext
+import com.stash.data.ytmusic.RecordingLookupIssue
 import com.stash.core.model.Track
 import com.stash.core.model.YouTubeVideoId
 import com.stash.data.download.BuildConfig
@@ -13,8 +18,6 @@ import com.stash.data.download.files.AlbumArtCache
 import com.stash.data.download.files.FileOrganizer
 import com.stash.data.download.files.MetadataEmbedder
 import com.stash.data.download.lyrics.LyricsFetchTrigger
-import com.stash.data.download.jiosaavn.JioSaavnResolver
-import com.stash.data.download.jiosaavn.toJioSaavnKbps
 import com.stash.data.download.shared.TrackFinalizer
 import com.stash.core.data.audio.AudioDurationExtractor
 import com.stash.data.download.lossless.LosslessSourceHealthGate
@@ -23,24 +26,18 @@ import com.stash.data.download.lossless.LosslessSourceRegistry
 import com.stash.data.download.lossless.LosslessUrlDownloader
 import com.stash.data.download.lossless.SourceResult
 import com.stash.data.download.lossless.TrackQuery
-import com.stash.data.download.matching.AlbumMatchExecutor
-import com.stash.data.download.matching.DuplicateDetectionService
-import com.stash.data.download.matching.MatchScorer
-import com.stash.data.download.matching.HybridSearchExecutor
-import com.stash.data.download.matching.YtLibraryCanonicalizer
+import com.stash.data.download.lossless.relay.LosslessDownloadPurpose
 import java.io.File
 import com.stash.data.download.model.DownloadProgress
 import com.stash.data.download.model.DownloadStatus
 import com.stash.data.download.prefs.QualityPreferencesManager
 import com.stash.data.download.prefs.toYtDlpArgs
-import com.stash.data.download.ytdlp.YtDlpSearchResult
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.withContext
-import com.stash.data.download.lossless.relay.LosslessDownloadPurpose
+import kotlinx.coroutines.sync.withPermit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -49,13 +46,13 @@ import javax.inject.Singleton
  */
 sealed class TrackDownloadResult {
     /** Download succeeded. [filePath] is the absolute path on disk. */
-    data class Success(val filePath: String) : TrackDownloadResult()
+    data class Success(val filePath: String, val videoId: String? = null, val sizeBytes: Long? = null) : TrackDownloadResult()
 
     /** No YouTube match found for the track. [rejectedVideoId] is the best candidate that failed verification. */
     data class Unmatched(val rejectedVideoId: String? = null) : TrackDownloadResult()
 
     /** Download failed. [error] describes why. */
-    data class Failed(val error: String) : TrackDownloadResult()
+    data class Failed(val error: String, val failureType: DownloadFailureType? = null) : TrackDownloadResult()
 
     /**
      * v0.9.17+: lossless registry returned null and the user opted out
@@ -100,19 +97,12 @@ internal fun isLosslessDurationDegraded(probedMs: Long?, expectedMs: Long): Bool
 @Singleton
 class DownloadManager @Inject constructor(
     private val downloadExecutor: DownloadExecutor,
-    private val searchExecutor: HybridSearchExecutor,
-    private val albumMatchExecutor: AlbumMatchExecutor,
-    private val matchScorer: MatchScorer,
-    private val duplicateDetection: DuplicateDetectionService,
     private val fileOrganizer: FileOrganizer,
     private val qualityPrefs: QualityPreferencesManager,
-    private val ytLibraryCanonicalizer: YtLibraryCanonicalizer,
     private val trackDao: TrackDao,
-    private val playlistDao: PlaylistDao,
     private val losslessRegistry: LosslessSourceRegistry,
     private val losslessUrlDownloader: LosslessUrlDownloader,
     private val losslessPrefs: LosslessSourcePreferences,
-    private val jioSaavnResolver: JioSaavnResolver,
     private val trackFinalizer: TrackFinalizer,
     private val loudnessMeasurer: com.stash.core.data.audio.LoudnessMeasurer,
     private val metadataEmbedder: MetadataEmbedder,
@@ -134,6 +124,7 @@ class DownloadManager @Inject constructor(
     private val losslessHealthGate: LosslessSourceHealthGate,
     /** Checks each fetched temp file before the commit ([acceptBeforeCommit]). */
     private val localFileOps: LocalFileOps,
+    private val pendingFiles: com.stash.core.data.files.PendingDownloadFiles,
     private val recordingResolver: com.stash.data.ytmusic.RecordingResolver? = null,
 ) {
     /**
@@ -146,9 +137,9 @@ class DownloadManager @Inject constructor(
      */
     internal var forceYoutubeFallbackOnDebugBuilds: Boolean = BuildConfig.DEBUG
 
-    /** Limits concurrent downloads. 8 parallel slots — with native opus (no FFmpeg
-     *  transcode) downloads are almost entirely network-bound so more parallelism helps. */
     private val concurrencySemaphore = Semaphore(8)
+    // Keep the review screen's two-transfer budget when Approve All goes through WorkManager.
+    private val approvedSlots = Semaphore(2)
 
     // The extra buffer keeps intermediate tryEmit()s from being dropped whenever the
     // Main-thread collector is a step behind (8 parallel downloads emit every ~64 KB);
@@ -179,23 +170,6 @@ class DownloadManager @Inject constructor(
          */
         internal fun attemptTag(): String = java.util.UUID.randomUUID().toString().substring(0, 8)
 
-        /**
-         * The least a real JioSaavn file at [expectedKbps] measures: a fifth under
-         * its nominal rate (96 → 77, 160 → 128, 320 → 256); real files measure just
-         * over it. Rejects a lower variant or an error page. A 96 kbps preview
-         * passes this for a 96 request, so the length check is what rejects it.
-         */
-        internal fun minJioSaavnBitrateKbps(expectedKbps: Int): Int = expectedKbps - expectedKbps / 5
-        private const val JIOSAAVN_DURATION_TOLERANCE_MS = 8_000L
-        private const val JIOSAAVN_DURATION_TOLERANCE_FRACTION = 0.03
-
-        /**
-         * Candidates [resolveUrl] verifies per search, best first. Only the top one
-         * used to be, so a music video rejected on its length ended that search with
-         * the song's audio right behind it (#533). Each verification makes at most
-         * one player lookup, so this also caps those per search.
-         */
-        private const val MAX_VERIFIED_CANDIDATES_PER_QUERY = 3
     }
 
     /**
@@ -209,6 +183,14 @@ class DownloadManager @Inject constructor(
         track: Track,
         preResolvedUrl: String? = null,
     ): TrackDownloadResult {
+        return if (track.matchPickedAt != null) {
+            approvedSlots.withPermit { performDownload(track, preResolvedUrl) }
+        } else {
+            performDownload(track, preResolvedUrl)
+        }
+    }
+
+    private suspend fun performDownload(track: Track, preResolvedUrl: String?): TrackDownloadResult {
         concurrencySemaphore.acquire()
         try {
             val result = try {
@@ -235,7 +217,7 @@ class DownloadManager @Inject constructor(
      */
     private suspend fun emitFinalStatus(trackId: Long, result: TrackDownloadResult) {
         val (progress, status) = when (result) {
-            is TrackDownloadResult.Success -> 1f to DownloadStatus.COMPLETED
+            is TrackDownloadResult.Success -> 1f to DownloadStatus.PROCESSING
             is TrackDownloadResult.Unmatched -> 0f to DownloadStatus.UNMATCHED
             is TrackDownloadResult.Failed -> 0f to DownloadStatus.FAILED
             TrackDownloadResult.Deferred -> 0f to DownloadStatus.DEFERRED
@@ -249,182 +231,98 @@ class DownloadManager @Inject constructor(
      */
     private data class ResolveResult(val url: String?, val rejectedVideoId: String? = null)
 
-    /** A search candidate that passed [verifyMatch], and the URL it passed with. */
-    private data class VerifiedMatch(val match: com.stash.data.download.model.MatchResult, val url: String)
-
     /**
      * Executes the download pipeline for a single track.
      */
     private suspend fun executeDownload(track: Track, preResolvedUrl: String?): TrackDownloadResult {
         emitProgress(track.id, 0f, DownloadStatus.MATCHING)
-
-        // A track whose audio the user picked in Failed Matches (#531) gets
-        // exactly that video. The lossless and JioSaavn lookups match by
-        // title/artist/album and likely chose the wrong recording in the
-        // first place; the canonicalizer would swap the pick for another
-        // video. "YouTube fallback off" still means no YouTube download: the
-        // row waits until the user turns it on (LosslessRetryWorker leaves
-        // picked rows alone).
-        val pickedId = track.youtubeId
-            ?.takeIf { track.matchPickedAt != null && it.isNotBlank() }
-        if (pickedId != null) {
-            if (losslessPrefs.enabledNow() &&
-                !losslessPrefs.youtubeFallbackEnabledNow() &&
-                !forceYoutubeFallbackOnDebugBuilds
-            ) {
-                Log.i(TAG, "deferring picked '${track.artist} - ${track.title}': fallback off")
-                return TrackDownloadResult.Deferred
+        val strict = losslessPrefs.enabledNow() && !losslessPrefs.youtubeFallbackEnabledNow() &&
+            !forceYoutubeFallbackOnDebugBuilds
+        if (strict) return TrackDownloadResult.Deferred
+        if (track.matchPickedAt != null || track.spotifyUri != null) {
+            val current = trackDao.getById(track.id) ?: return targetChanged()
+            if (current.spotifyUri != track.spotifyUri || current.matchFlagged || current.matchDismissed ||
+                current.matchPickedAt != track.matchPickedAt || current.youtubeId != track.youtubeId ||
+                current.filePath != track.filePath
+            ) return targetChanged()
+            val target = current.recordingTarget()
+            val known = current.knownRecordingVideoId(target)
+            if (known != null) {
+                return downloadFromYouTube(track, ResolveResult(YouTubeVideoId.watchUrl(known)))
             }
-            // A stored id is only built into a yt-dlp URL when it has the YouTube
-            // video-id shape; any other leaves the track unmatched.
-            val pickedUrl = YouTubeVideoId.watchUrl(pickedId)
-            if (pickedUrl == null) Log.w(TAG, "track ${track.id}: picked id isn't a YouTube video id; leaving it unmatched")
-            return downloadFromYouTube(track, ResolveResult(url = pickedUrl))
-        }
-
-        // Spotify catalog tracks must use the same identity gate as streaming.
-        // Never let a pre-resolved URL or the old fuzzy scorer override the edition.
-        if (track.spotifyUri?.matches(Regex("spotify:track:[A-Za-z0-9]{22}")) == true &&
-            recordingResolver != null) {
-            if (losslessPrefs.enabledNow() && !losslessPrefs.youtubeFallbackEnabledNow() &&
-                !forceYoutubeFallbackOnDebugBuilds) return TrackDownloadResult.Deferred
-            val current = trackDao.getById(track.id) ?: return TrackDownloadResult.Unmatched()
-            if (current.spotifyUri != track.spotifyUri || current.matchFlagged || current.matchDismissed) {
-                return TrackDownloadResult.Unmatched()
+            if (current.matchPickedAt != null) return TrackDownloadResult.Unmatched()
+            if (track.spotifyUri?.matches(Regex("spotify:track:[A-Za-z0-9]{22}")) != true) {
+                return targetChanged()
             }
             val lookup = try {
-                recordingResolver.resolveForDownload(com.stash.data.ytmusic.RecordingTarget(
-                    current.title, current.artist, current.album, current.durationMs, current.explicit, spotifyUri = current.spotifyUri,
-                ))
+                recordingResolver?.resolveForDownload(target)
+                    ?: return lookupFailed(DownloadFailureType.LOOKUP_INCOMPLETE)
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                return TrackDownloadResult.Failed("Recording lookup failed; retry later")
+                return lookupFailed(DownloadFailureType.LOOKUP_INCOMPLETE)
             }
-            val candidate = lookup.candidate ?: return if (lookup.incomplete) {
-                TrackDownloadResult.Failed("Recording lookup incomplete; retry later")
-            } else {
-                TrackDownloadResult.Unmatched()
+            val candidate = lookup.candidate ?: return when (lookup.issue) {
+                RecordingLookupIssue.NO_MATCH -> TrackDownloadResult.Unmatched()
+                RecordingLookupIssue.AMBIGUOUS -> lookupFailed(DownloadFailureType.AMBIGUOUS)
+                RecordingLookupIssue.INSUFFICIENT_EVIDENCE -> lookupFailed(DownloadFailureType.INSUFFICIENT_EVIDENCE)
+                RecordingLookupIssue.INCOMPLETE, null -> lookupFailed(DownloadFailureType.LOOKUP_INCOMPLETE)
             }
-            if (trackDao.persistVerifiedSpotifyTrack(current.copy(youtubeId = candidate.videoId)) != track.id) {
-                return TrackDownloadResult.Unmatched()
+            val saved = try {
+                trackDao.persistRecordingBinding(current, candidate)
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                return lookupFailed(DownloadFailureType.PERSISTENCE_ERROR)
             }
+            if (!saved) return targetChanged()
             return downloadFromYouTube(track, ResolveResult(YouTubeVideoId.watchUrl(candidate.videoId)))
         }
 
-        // Step 0: Lossless source attempt. Made only when the Lossless
-        // switch is on, for every track, regardless of whether the caller
-        // supplied a preResolvedUrl. Stash Mix tracks get no override: they
-        // used to try FLAC even with the switch off, which handed FLAC files
-        // to a user on Lossless off + Low quality (#521).
-        //
-        // Historical note: this block used to be wrapped in
-        // `if (preResolvedUrl == null)`, which meant YT-Music synced
-        // tracks (which always arrive with their video URL preset by
-        // DiffWorker) silently bypassed lossless and downloaded as
-        // 128kbps m4a. Spotify tracks happened to work because Spotify
-        // doesn't expose YouTube ids, so their preResolvedUrl was null.
-        // Lifting the guard means "Find in Lossless" semantics now
-        // apply to the initial sync path too — see 2026-05-12.
-        //
-        // On success we short-circuit the YouTube pipeline. On null /
-        // failure we fall through to the YouTube path (or defer when
-        // fallback is off, per v0.9.17 strict-FLAC).
-        if (losslessPrefs.enabledNow()) {
-            val purpose = LosslessDownloadPurpose()
-            val losslessResult = withContext(purpose) { tryLosslessDownload(track) }
-            if (losslessResult != null) return losslessResult
-            // The relay paced this download: the pool is ahead of the day's pace and streams come
-            // first. FLAC is coming for this track, just later — so wait for it even when the YouTube
-            // fallback is on; a lossy copy taken now would stay lossy. The one exemption is a Stash
-            // Mix track, so a rotating mix doesn't empty out while it waits. That overrides no
-            // setting: it still has to pass the fallback gate below, so it only picks "lossy now"
-            // over "FLAC later". The mix lookup runs only once pacing has happened.
-            if (purpose.pacedRetryAfterSec != null && !isStashMixTrack(track.id)) {
-                Log.i(TAG, "deferring '${track.artist} - ${track.title}': relay paced downloads for ${purpose.pacedRetryAfterSec}s")
-                return TrackDownloadResult.Deferred
-            }
-            // strict-FLAC: lossless returned null AND yt-dlp fallback is off,
-            // so defer instead of pulling a lossy opus/m4a from the YouTube
-            // path. Applies to EVERY track — including genuinely YouTube-
-            // sourced ones and Stash Mix tracks — so "fallback off" means no
-            // YouTube downloads at all, matching SearchDownloadCoordinator's
-            // unconditional gate. (Earlier carve-outs let YT-native tracks and
-            // Stash Mix tracks fall through to yt-dlp here; both leaked lossy
-            // downloads with fallback off, so both are removed. The mix one
-            // was #521.)
-            if (!losslessPrefs.youtubeFallbackEnabledNow()) {
-                // A BUILD gate, not a runtime one: forceYoutubeFallbackOnDebugBuilds
-                // is BuildConfig.DEBUG. Debug/beta builds force the lossy chain
-                // (JioSaavn first, then YouTube); release builds keep real
-                // strict-FLAC. Nothing here consults LosslessAvailability, so a beta
-                // tester who HAS connected their own Qobuz account still gets the
-                // lossy fallback the moment a track fails to resolve. That is wrong
-                // but deliberate for now — it is the only thing keeping a beta
-                // tester's whole queue out of WAITING_FOR_LOSSLESS.
-                // Making this respect a connected account is Plan A2's job.
-                if (forceYoutubeFallbackOnDebugBuilds) {
-                    Log.i(
-                        TAG,
-                        "debug build: forcing lossy fallback despite fallback-off " +
-                            "for '${track.artist} - ${track.title}'",
-                    )
-                } else {
-                    Log.i(
-                        TAG,
-                        "deferring '${track.artist} - ${track.title}': lossless unavailable, fallback off",
-                    )
-                    return TrackDownloadResult.Deferred
-                }
-            }
-        }
-
-        // Step 1: Try the high-bitrate AAC fallback before YouTube. This is
-        // deliberately outside the lossless registry: AAC is lossy, and must
-        // never satisfy a strict-lossless request. If strict fallback is off,
-        // the branch above already returned Deferred before reaching here.
-        val jioSaavnResult = tryJioSaavnDownload(track)
-        if (jioSaavnResult != null) return jioSaavnResult
-
-        // Step 2: Resolve YouTube URL. A queued URL counts only when it is a
-        // YouTube watch link whose id has the video-id shape, and yt-dlp gets
-        // the link rebuilt from that id (on music.youtube.com for a YouTube
-        // Music link, which is what sync queues).
-        val resolveResult = if (preResolvedUrl == null) {
-            resolveUrl(track)
-        } else {
-            val queuedUrl = YouTubeVideoId.rebuildWatchUrl(preResolvedUrl)
-            if (queuedUrl == null) {
-                Log.w(TAG, "track ${track.id}: queued URL isn't a YouTube watch link with a video id; leaving it unmatched")
-            }
-            ResolveResult(url = queuedUrl)
+        // An approved queue entry must never substitute a recording chosen by text or duration.
+        if (track.youtubeId != null && preResolvedUrl != null &&
+            YouTubeVideoId.fromWatchUrl(preResolvedUrl) != track.youtubeId
+        ) return targetChanged()
+        val resolveResult = when {
+            track.youtubeId != null -> ResolveResult(YouTubeVideoId.watchUrl(track.youtubeId))
+            preResolvedUrl != null -> ResolveResult(YouTubeVideoId.rebuildWatchUrl(preResolvedUrl))
+            else -> return lookupFailed(DownloadFailureType.INSUFFICIENT_EVIDENCE)
         }
         return downloadFromYouTube(track, resolveResult)
     }
 
     /** The YouTube rung: download [resolveResult]'s URL with yt-dlp, tag it, and file it. */
+    private fun lookupFailed(type: DownloadFailureType) = TrackDownloadResult.Failed(type.name, type)
+    private fun targetChanged() = lookupFailed(DownloadFailureType.TARGET_CHANGED)
+    private fun providerFailure(message: String?) = lookupFailed(
+        DownloadFailureClassifier().classify(FailureContext(DownloadPhase.DOWNLOADING, message)),
+    )
+
     private suspend fun downloadFromYouTube(track: Track, resolveResult: ResolveResult): TrackDownloadResult {
         if (resolveResult.url == null) {
             emitProgress(track.id, 0f, DownloadStatus.UNMATCHED)
             return TrackDownloadResult.Unmatched(rejectedVideoId = resolveResult.rejectedVideoId)
         }
         val youtubeUrl = resolveResult.url
-
-        // If resolveUrl routed through YtLibraryCanonicalizer, the DB
-        // now has the ATV's refreshed title/album/album_art/duration —
-        // but the `track` object passed in here is still the stale
-        // in-memory copy from TrackDownloadWorker. Re-fetch so
-        // commitDownload's filename derivation uses the new title.
-        // Fallback to the original in-memory track if the row was
-        // deleted mid-flight (rare; better to still download than bail).
-        val effectiveTrack = trackDao.getById(track.id)?.toDomain() ?: track
-        if (effectiveTrack.title != track.title) {
-            Log.i(
-                TAG,
-                "executeDownload: track metadata refreshed by canonicalizer " +
-                    "'${track.title}' → '${effectiveTrack.title}'",
-            )
+        val videoId = YouTubeVideoId.fromWatchUrl(youtubeUrl) ?: return targetChanged()
+        // The snapshot can predate a manual pick even when the original had no ID at all.
+        val initial = trackDao.getById(track.id) ?: return targetChanged()
+        if (initial.matchPickedAt != track.matchPickedAt || initial.spotifyUri != track.spotifyUri ||
+            initial.matchDismissed || initial.matchFlagged || initial.filePath != track.filePath ||
+            initial.isDownloaded != track.isDownloaded
+        ) return targetChanged()
+        val queuedOnly = track.spotifyUri == null && track.matchPickedAt == null &&
+            track.youtubeId == null && initial.youtubeId == null
+        if (!queuedOnly && initial.knownRecordingVideoId() != videoId) return targetChanged()
+        val effectiveTrack = initial.toDomain()
+        val saved = try {
+            pendingFiles.recover(effectiveTrack, videoId)
+        } catch (_: java.io.IOException) {
+            return lookupFailed(DownloadFailureType.STORAGE_ERROR)
+        } catch (_: SecurityException) {
+            return lookupFailed(DownloadFailureType.STORAGE_ERROR)
         }
+        if (saved != null) return TrackDownloadResult.Success(saved.path, videoId, saved.size)
 
         emitProgress(track.id, 0.1f, DownloadStatus.DOWNLOADING)
 
@@ -448,22 +346,9 @@ class DownloadManager @Inject constructor(
 
         val downloadedFile = when (dlResult) {
             is DownloadResult.Success -> dlResult.file
-            is DownloadResult.YtDlpError -> {
-                emitProgress(track.id, 0f, DownloadStatus.FAILED)
-                return TrackDownloadResult.Failed("yt-dlp: ${dlResult.message.take(500)}")
-            }
-            is DownloadResult.NoOutput -> {
-                emitProgress(track.id, 0f, DownloadStatus.FAILED)
-                val detail = buildString {
-                    append("yt-dlp produced no output file.")
-                    dlResult.stderr?.let { append(" stderr: ${it.take(300)}") }
-                }
-                return TrackDownloadResult.Failed(detail)
-            }
-            is DownloadResult.Error -> {
-                emitProgress(track.id, 0f, DownloadStatus.FAILED)
-                return TrackDownloadResult.Failed("Error: ${dlResult.message}")
-            }
+            is DownloadResult.YtDlpError -> return providerFailure(dlResult.message)
+            is DownloadResult.NoOutput -> return providerFailure(dlResult.stderr)
+            is DownloadResult.Error -> return providerFailure(dlResult.message)
         }
 
         // The message TrackDownloaderImpl gave the same junk when it found it
@@ -493,7 +378,7 @@ class DownloadManager @Inject constructor(
             runCatching { metadataEmbedder.embedMetadata(downloadedFile, effectiveTrack, art) }
                 .onFailure {
                     if (it is kotlinx.coroutines.CancellationException) throw it
-                    Log.w(TAG, "metadata embed failed for ${track.id}: ${it.message}")
+                    Log.w(TAG, "Metadata embedding failed")
                 }
 
             // Metadata + cover art written above by MetadataEmbedder. yt-dlp's
@@ -502,8 +387,16 @@ class DownloadManager @Inject constructor(
             emitProgress(track.id, 0.9f, DownloadStatus.PROCESSING)
 
             // Step 4: Move to organized destination (internal or user-selected SAF target).
+            val latest = trackDao.getById(track.id) ?: return targetChanged()
+            if (latest.recordingTarget() != initial.recordingTarget() ||
+                latest.knownRecordingVideoId() != initial.knownRecordingVideoId() ||
+                latest.matchPickedAt != initial.matchPickedAt || latest.filePath != initial.filePath ||
+                latest.isDownloaded != initial.isDownloaded || latest.matchFlagged || latest.matchDismissed
+            ) return targetChanged()
             fileOrganizer.commitDownload(
                 tempFile = downloadedFile,
+                asNewFile = true,
+                beforeWrite = { path -> pendingFiles.prepare(effectiveTrack, videoId, downloadedFile, path) },
                 artist = effectiveTrack.artist,
                 album = effectiveTrack.album.ifEmpty { null },
                 title = effectiveTrack.title,
@@ -514,19 +407,17 @@ class DownloadManager @Inject constructor(
             if (!committedFile) runCatching { downloadedFile.delete() }
         }
 
-        // The previous file, when the canonicalizer renamed the track (new
         // title → new path), is deleted by the download worker once the row
         // records the new file (TrackFileReplacement), for every source.
 
-        Log.i(TAG, "Downloaded: ${effectiveTrack.artist} - ${effectiveTrack.title} → ${committed.filePath}")
+        Log.i(TAG, "Transfer ready for validation")
         runCatching { trackDao.setMetadataEmbeddedAt(track.id, System.currentTimeMillis()) }
-            .onFailure { Log.w(TAG, "setMetadataEmbeddedAt failed for ${track.id}: ${it.message}") }
+            .onFailure { Log.w(TAG, "Tag timestamp update failed") }
         // v0.9.36 lyrics integration: fire the post-download lyrics fetch
         // on the same success boundary as the metadata stamp so any track
         // that survives to a stamped state also gets a lyrics-fetch attempt.
         lyricsFetchTrigger.enqueueFor(track.id)
-        emitProgress(track.id, 1f, DownloadStatus.COMPLETED)
-        return TrackDownloadResult.Success(committed.filePath)
+        return TrackDownloadResult.Success(committed.filePath, videoId, committed.sizeBytes)
     }
 
     /**
@@ -541,145 +432,11 @@ class DownloadManager @Inject constructor(
      */
     private fun acceptBeforeCommit(file: File, track: Track, source: String): Boolean {
         if (localFileOps.acceptDownloadOrDelete(file.absolutePath)) return true
-        Log.w(TAG, "$source: discarded too-small download for '${track.artist} - ${track.title}': ${file.name}")
+        Log.w(TAG, "Transfer rejected by size check")
         return false
     }
 
-    /**
-     * Attempts to fetch [track] from a registered [LosslessSource]
-     * (squid.wtf-proxied Qobuz, etc.) ahead of the YouTube path.
-     *
-     * Returns a successful [TrackDownloadResult.Success] when a source
-     * matched + the file fetched + commit succeeded — or null in every
-     * other case so the caller can fall through to yt-dlp without
-     * try/catch noise. Failures here are NEVER returned as
-     * [TrackDownloadResult.Failed]: that would surface as a hard error
-     * on the user's sync screen even though yt-dlp can almost always
-     * succeed where lossless can't (region locks, deep cuts, niche
-     * uploads). The whole point of lossless-first is that it's
-     * advisory — if it works we win, if it doesn't we behave exactly
-     * as if it weren't enabled.
-     *
-     * Files land in the same on-disk location format as a yt-dlp
-     * download, just with a `.flac` extension instead of `.opus`. The
-     * existing [MetadataEmbedder] handles FLAC tagging because ffmpeg
-     * `-c copy` is container-agnostic.
-     */
-    /**
-     * True when [trackId] appears in any active Stash Mix playlist. Used
-     * only for the relay-pacing exemption in [executeDownload]. Returns
-     * false on any DB error: a failed lookup just means a paced track
-     * waits for FLAC like any other.
-     */
-    private suspend fun isStashMixTrack(trackId: Long): Boolean =
-        runCatching { playlistDao.isTrackInStashMix(trackId) }
-            .onFailure { Log.w(TAG, "isTrackInStashMix lookup failed for $trackId", it) }
-            .getOrDefault(false)
-
-    internal suspend fun tryJioSaavnDownload(track: Track): TrackDownloadResult? {
-        val query = TrackQuery(
-            artist = track.artist,
-            title = track.title,
-            album = track.album.takeIf { it.isNotBlank() },
-            durationMs = track.durationMs.takeIf { it > 0 },
-            explicit = track.explicit,
-            trackId = track.id,
-        )
-
-        val match = try {
-            // The Download quality picker sets the JioSaavn variant too.
-            jioSaavnResolver.resolve(query, qualityPrefs.qualityTier.first().toJioSaavnKbps())
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Log.w(TAG, "JioSaavn resolve failed for '${track.artist} - ${track.title}'", error)
-            null
-        } ?: return null
-
-        emitProgress(track.id, 0.1f, DownloadStatus.DOWNLOADING)
-        val tempFile = File(fileOrganizer.getTempDir(), "jiosaavn_${track.id}_${attemptTag()}.m4a")
-        val fetched = losslessUrlDownloader.download(
-            source = match,
-            destination = tempFile,
-            onProgress = { read, total ->
-                val fraction = if (total > 0L) read.toFloat() / total else 0f
-                emitProgress(track.id, 0.1f + fraction * 0.7f, DownloadStatus.DOWNLOADING)
-            },
-        ).getOrElse { error ->
-            if (error is kotlinx.coroutines.CancellationException) throw error
-            Log.w(TAG, "JioSaavn fetch failed for '${track.artist} - ${track.title}': ${error.message}")
-            runCatching { tempFile.delete() }
-            return null
-        }
-        if (!acceptBeforeCommit(fetched, track, "JioSaavn")) return null
-
-        val metadata = audioDurationExtractor.extract(fetched.absolutePath)
-        val durationTolerance = maxOf(
-            JIOSAAVN_DURATION_TOLERANCE_MS,
-            (track.durationMs * JIOSAAVN_DURATION_TOLERANCE_FRACTION).toLong(),
-        )
-        val durationValid = track.durationMs <= 0L ||
-            (metadata != null && kotlin.math.abs(metadata.durationMs - track.durationMs) <= durationTolerance)
-        val codecValid = metadata?.format == "aac"
-        val bitrateValid = metadata != null &&
-            metadata.bitrateKbps >= minJioSaavnBitrateKbps(match.format.bitrateKbps)
-        if (!codecValid || !bitrateValid || !durationValid) {
-            Log.w(
-                TAG,
-                "JioSaavn media rejected for '${track.artist} - ${track.title}': " +
-                    "format=${metadata?.format}, bitrate=${metadata?.bitrateKbps} " +
-                    "(asked ${match.format.bitrateKbps}), " +
-                    "duration=${metadata?.durationMs}, expected=${track.durationMs}",
-            )
-            runCatching { fetched.delete() }
-            return null
-        }
-
-        emitProgress(track.id, 0.85f, DownloadStatus.PROCESSING)
-        val effectiveTrack = trackDao.getById(track.id)?.toDomain() ?: track
-        return when (
-            val finalized = trackFinalizer.finalizeFile(
-                sourceFile = fetched,
-                track = effectiveTrack,
-                format = match.format,
-            )
-        ) {
-            is TrackFinalizer.FinalizeResult.Success -> {
-                Log.i(
-                    TAG,
-                    "JioSaavn AAC downloaded: ${effectiveTrack.artist} - ${effectiveTrack.title} " +
-                        "-> ${finalized.committed.filePath}",
-                )
-                match.coverArtUrl?.let { url ->
-                    runCatching {
-                        val existingArt = trackDao.getById(effectiveTrack.id)?.albumArtUrl
-                        if (existingArt.isNullOrBlank() ||
-                            com.stash.core.common.ArtUrlUpgrader.isYouTubeVideoThumbnail(existingArt)
-                        ) {
-                            trackDao.updateAlbumArtUrl(effectiveTrack.id, url)
-                        }
-                    }.onFailure { error ->
-                        Log.w(TAG, "JioSaavn album-art update failed for ${effectiveTrack.id}: ${error.message}")
-                    }
-                }
-                loudnessMeasurer.measureAndPersistInBackground(
-                    trackId = track.id,
-                    file = File(finalized.committed.filePath),
-                )
-                runCatching { trackDao.setMetadataEmbeddedAt(track.id, System.currentTimeMillis()) }
-                    .onFailure { Log.w(TAG, "setMetadataEmbeddedAt failed for ${track.id}: ${it.message}") }
-                lyricsFetchTrigger.enqueueFor(track.id)
-                emitProgress(track.id, 1f, DownloadStatus.COMPLETED)
-                TrackDownloadResult.Success(finalized.committed.filePath)
-            }
-            is TrackFinalizer.FinalizeResult.Failed -> {
-                Log.w(TAG, "JioSaavn finalize failed for ${track.id}: ${finalized.message}")
-                runCatching { fetched.delete() }
-                null
-            }
-        }
-    }
-
+    /** Separate, explicitly requested lossless upgrades only. */
     internal suspend fun tryLosslessDownload(track: Track, forced: Boolean = false): TrackDownloadResult? {
         val query = TrackQuery(
             artist = track.artist,
@@ -763,7 +520,6 @@ class DownloadManager @Inject constructor(
 
         emitProgress(track.id, 0.85f, DownloadStatus.PROCESSING)
 
-        // Re-fetch the track so any canonicalizer-driven refresh of
         // album_artist (or other tag-bearing fields) that landed between
         // sync and download is picked up before TrackFinalizer embeds
         // tags. Mirrors the pattern in executeDownload (line ~199).
@@ -822,12 +578,11 @@ class DownloadManager @Inject constructor(
                 )
 
                 runCatching { trackDao.setMetadataEmbeddedAt(track.id, System.currentTimeMillis()) }
-                    .onFailure { Log.w(TAG, "setMetadataEmbeddedAt failed for ${track.id}: ${it.message}") }
+                    .onFailure { Log.w(TAG, "Tag timestamp update failed") }
                 // v0.9.36 lyrics integration: mirrors the yt-dlp branch in
                 // executeDownload — enqueue lyrics on the same success
                 // boundary as the metadata stamp.
                 lyricsFetchTrigger.enqueueFor(track.id)
-                emitProgress(track.id, 1f, DownloadStatus.COMPLETED)
                 return TrackDownloadResult.Success(finalized.committed.filePath)
             }
             is TrackFinalizer.FinalizeResult.Failed -> {
@@ -849,450 +604,6 @@ class DownloadManager @Inject constructor(
         return null
     }
 
-    /**
-     * Resolves a YouTube URL for the given track by trying multiple search
-     * strategies in order of expected quality. Stops as soon as one produces
-     * a match above the auto-accept threshold.
-     *
-     * Strategies (in order):
-     * 1. Original full query: "Artist Title (feat. X) [Remaster]"
-     * 2. Without parentheticals: "Artist Title"
-     * 3. Without remaster/deluxe suffixes: "Artist Title"
-     * 4. With dash separator: "Artist - Title"
-     *
-     * Each search verifies up to [MAX_VERIFIED_CANDIDATES_PER_QUERY] candidates
-     * above the auto-accept threshold, best first, and stops at the first that
-     * passes [verifyMatch].
-     *
-     * @return A [ResolveResult] with the best-matching YouTube URL, or null URL
-     *         with the best rejected candidate's video ID if no match was accepted.
-     */
-    private suspend fun resolveUrl(track: Track): ResolveResult {
-        // If we already have a YouTube ID, use it directly — except for
-        // YT-library-sourced tracks, which get canonicalized: the imported
-        // videoId may point at an OMV / UGC / PODCAST, and the canonicalizer
-        // swaps it for the ATV master when one exists. Spotify-sourced
-        // tracks with a youtubeId have already been through the scorer +
-        // verifyMatch gates on a previous sync, so they skip the canonicalizer
-        // to avoid pointless re-search work.
-        track.youtubeId?.let { videoId ->
-            // Built into a URL only with the YouTube video-id shape; any other
-            // stored id leaves the track unmatched, never searched around.
-            val watchUrl = YouTubeVideoId.watchUrl(videoId) ?: run {
-                Log.w(TAG, "resolveUrl: track ${track.id}'s stored id isn't a YouTube video id; leaving it unmatched")
-                return ResolveResult(url = null)
-            }
-            val url = if (track.source == MusicSource.YOUTUBE) {
-                ytLibraryCanonicalizer.canonicalize(track, videoId)
-            } else {
-                watchUrl
-            }
-            return ResolveResult(url = url)
-        }
-
-        // Track the best rejected candidate across all strategies so users can
-        // preview it from the Unmatched Songs screen.
-        var bestRejectedVideoId: String? = null
-
-        // ── Primary strategy: Album-based matching (most reliable) ──
-        // Searches for the album on YouTube Music, browses the tracklist,
-        // and finds the exact track within it. This gives correct video IDs
-        // because album tracklists are structured data, not search results.
-        if (track.album.isNotBlank()) {
-            val albumResult = albumMatchExecutor.findTrackInAlbum(
-                targetTitle = track.title,
-                targetArtist = track.artist,
-                targetAlbum = track.album,
-                targetDurationMs = track.durationMs,
-            )?.takeIf { YouTubeVideoId.isValid(it.id) }
-            if (albumResult != null) {
-                val scored = matchScorer.scoreResults(
-                    targetTitle = track.title,
-                    targetArtist = track.artist,
-                    targetDurationMs = track.durationMs,
-                    results = listOf(albumResult),
-                    targetAlbum = track.album,
-                    targetExplicit = track.explicit,
-                )
-                val best = matchScorer.bestMatch(scored)
-                // The URL is built from the row's checked id, not taken from the row.
-                val albumUrl = best?.let { YouTubeVideoId.watchUrl(it.videoId) }
-                if (best != null && albumUrl != null) {
-                    // Album matches skip verifyMatch() intentionally — video IDs come from
-                    // the album's structured tracklist, not search results, so they don't
-                    // suffer from the metadata/ID mismatch that verifyMatch guards against.
-                    Log.d(TAG, "resolveUrl: ALBUM MATCH '${track.artist} - ${track.title}' → $albumUrl")
-                    persistMatchMetadata(track, best)
-                    return ResolveResult(url = albumUrl)
-                }
-            }
-        }
-
-        // ── Fallback: Track-level search strategies ──
-        val strategies = buildSearchQueries(track)
-        // Videos the player showed to be wrong (title or length), for every search below.
-        val playerRejected = mutableSetOf<String>()
-
-        for (query in strategies) {
-            if (query.isBlank()) continue
-            val results = searchExecutor.search(query, maxResults = 10).withVideoIds()
-            if (results.isEmpty()) continue
-
-            val scored = matchScorer.scoreResults(
-                targetTitle = track.title,
-                targetArtist = track.artist,
-                targetDurationMs = track.durationMs,
-                results = results,
-                targetAlbum = track.album,
-                targetExplicit = track.explicit,
-            )
-
-            val best = matchScorer.bestMatch(scored) ?: continue
-            val verified = firstVerifiedMatch(track, scored, query, playerRejected)
-            if (verified != null) {
-                persistMatchMetadata(track, verified.match)
-                return ResolveResult(url = verified.url)
-            }
-            bestRejectedVideoId = best.videoId  // Save the closest rejected match
-        }
-
-        // Final fallback: direct yt-dlp search (bypasses InnerTube entirely)
-        Log.d(TAG, "resolveUrl: InnerTube strategies exhausted, trying yt-dlp for '${track.artist} - ${track.title}'")
-        val ytDlpQuery = "${track.artist} ${track.title}"
-        val ytDlpResults = searchExecutor.searchYtDlpDirect(ytDlpQuery, maxResults = 5).withVideoIds()
-        if (ytDlpResults.isNotEmpty()) {
-            val scored = matchScorer.scoreResults(
-                targetTitle = track.title,
-                targetArtist = track.artist,
-                targetDurationMs = track.durationMs,
-                results = ytDlpResults,
-                targetAlbum = track.album,
-                targetExplicit = track.explicit,
-            )
-            val best = matchScorer.bestMatch(scored)
-            if (best != null) {
-                val verified = firstVerifiedMatch(track, scored, ytDlpQuery, playerRejected)
-                if (verified != null) {
-                    persistMatchMetadata(track, verified.match)
-                    return ResolveResult(url = verified.url)
-                }
-                bestRejectedVideoId = best.videoId  // Save the closest rejected match
-            }
-        }
-
-        Log.w(TAG, "resolveUrl: all strategies failed for '${track.artist} - ${track.title}'")
-        return ResolveResult(url = null, rejectedVideoId = bestRejectedVideoId)
-    }
-
-    /**
-     * Verifies up to [MAX_VERIFIED_CANDIDATES_PER_QUERY] of one search's
-     * above-threshold candidates, best first, and returns the first that passes
-     * [verifyMatch]. A video in [playerRejected] is skipped without a lookup: the
-     * player gates read only its answer and the track, so it would fail again,
-     * and it shouldn't take a new candidate's place. Only the search's top pick
-     * is taken when its lookup fails, as before; a lower one needs the player's
-     * answer.
-     */
-    private suspend fun firstVerifiedMatch(
-        track: Track,
-        scored: List<com.stash.data.download.model.MatchResult>,
-        query: String,
-        playerRejected: MutableSet<String>,
-    ): VerifiedMatch? {
-        val aboveBar = scored
-            .filter { it.matchScore >= MatchScorer.AUTO_ACCEPT_THRESHOLD }
-            .distinctBy { it.videoId }
-        // Picked before the skips: the row behind a top pick an earlier search
-        // rejected is still a lower candidate, so it needs the player's answer.
-        val topPick = aboveBar.firstOrNull() ?: return null
-        val candidates = aboveBar
-            .filterNot { it.videoId in playerRejected }
-            .take(MAX_VERIFIED_CANDIDATES_PER_QUERY)
-        for (candidate in candidates) {
-            val url = verifyMatch(
-                track = track,
-                best = candidate,
-                query = query,
-                playerRejected = playerRejected,
-                requirePlayerCheck = candidate.videoId != topPick.videoId,
-            ) ?: continue
-            return VerifiedMatch(candidate, url)
-        }
-        return null
-    }
-
-    /**
-     * Runs all verification gates on a match candidate.
-     *
-     * Five-level verification:
-     * 1. **Title similarity** >= 0.6, OR the candidate contains the target title
-     *    as a contiguous token run (rescues decorated / CJK / dual-script titles)
-     * 2. **Short title containment** — for titles <= 5 chars, candidate must
-     *    contain the target as a word (Jaro-Winkler inflates scores for short strings)
-     * 3. **Artist similarity** >= 0.65 + word overlap, OR a per-part match
-     *    (rescues bilingual slash-joined uploaders); prevents wrong artist
-     * 4. **Video ID verification** — InnerTube player endpoint confirms the actual
-     *    video title matches (catches InnerTube metadata/ID mismatches)
-     * 5. **Player length** — the player's `lengthSeconds` within
-     *    ±[MatchScorer.DURATION_HARD_GATE_SEC] of the target (catches a music video
-     *    standing in for the song on a search row with no length)
-     *
-     * @param playerRejected Gets [best]'s video id when gate 4 or 5 rejects it.
-     * @param requirePlayerCheck Rejects [best] when its player lookup fails,
-     *        instead of skipping gates 4 and 5.
-     * @return The watch URL built from [best]'s video id if all gates pass,
-     *         null if rejected or the id isn't a YouTube video id.
-     */
-    private suspend fun verifyMatch(
-        track: Track,
-        best: com.stash.data.download.model.MatchResult,
-        query: String,
-        playerRejected: MutableSet<String>,
-        requirePlayerCheck: Boolean,
-    ): String? {
-        // Gate 0: Duration hard gate. A candidate more than ±15s off the
-        // target duration is structurally the wrong recording (extended
-        // mix, music-video cut with spoken intro, podcast episode, etc.)
-        // even if title/artist/popularity push soft-scoring past threshold.
-        // This is the gate that neutralises the 9:25-vs-4:18 Smooth Criminal
-        // class of bugs once and for all.
-        if (!matchScorer.durationPassesHardGate(
-                targetMs = track.durationMs,
-                candidateDurationSec = best.durationSeconds,
-            )
-        ) {
-            val deltaSec = Math.abs((track.durationMs / 1000) - best.durationSeconds)
-            Log.w(
-                TAG,
-                "resolveUrl: rejecting '${best.title}' — duration ${best.durationSeconds}s is " +
-                    "${deltaSec}s off target ${track.durationMs / 1000}s (gate ±${
-                        com.stash.data.download.matching.MatchScorer.DURATION_HARD_GATE_SEC
-                    }s)",
-            )
-            return null
-        }
-
-        // Gate 1: Title similarity — with a containment escape for decorated
-        // candidate titles (artist prefix, "(Official Lyric Video)", 【…】,
-        // "OST - 172", CJK + romanised dual titles) whose Jaro-Winkler is
-        // dragged below 0.6 even though the candidate clearly contains the
-        // target title. Duration (Gate 0), short-title word (Gate 2) and
-        // artist (Gate 3) gates still guard against wrong-song acceptance.
-        val titleSim = matchScorer.titleSimilarity(track.title, best.title)
-        if (titleSim < 0.6f && !matchScorer.titleContainsTarget(track.title, best.title)) {
-            Log.w(TAG, "resolveUrl: rejecting '${best.title}' — title sim ${String.format("%.2f", titleSim)} too low for '${track.title}'")
-            return null
-        }
-
-        // Gate 2: Short title word containment
-        // Jaro-Winkler is unreliable for short strings (e.g., "Hey" vs "Otherside" = 0.63)
-        // For titles <= 5 chars, require the target to appear as a word in the candidate.
-        // Both sides are tokenised the same way (titleContainsTarget's contiguous word
-        // run): comparing the raw lowercased target against the candidate's split words
-        // rejected every candidate for "Help!", "Don't" or "7/11", whose punctuation can
-        // never survive the candidate's split.
-        val targetTitle = track.title.trim()
-        if (targetTitle.length <= 5) {
-            if (!matchScorer.titleContainsTarget(targetTitle, best.title)) {
-                Log.w(TAG, "resolveUrl: rejecting '${best.title}' — short title '${track.title}' not found as word")
-                return null
-            }
-        }
-
-        // Gate 3: Artist similarity + word overlap, with three escapes for the
-        // CJK / official-upload cases the whitespace-token metric can't see:
-        //  - per-part match for bilingual slash-joined uploaders
-        //    ("かいりきベア／Kairiki bear" whose romanised half == a target part),
-        //  - artist named in the title ("美波「…」MV" / "OMORI OST - …" on a
-        //    romanised or studio channel), and
-        //  - " - Topic" channels (YouTube's auto-generated official audio,
-        //    already trusted by the scorer's topic bonus).
-        // Any escape short-circuits BOTH the fuzzy-sim and word-overlap sub-gates.
-        val artistSim = matchScorer.artistSimilarity(track.artist, best.uploader)
-        val isTopicChannel = best.uploader.trim().endsWith(" - Topic")
-        val artistMatchOk = isTopicChannel ||
-            matchScorer.artistPartMatches(track.artist, best.uploader) ||
-            matchScorer.artistAppearsInTitle(track.artist, best.title)
-        if (artistSim < 0.65f && !artistMatchOk) {
-            Log.w(TAG, "resolveUrl: rejecting '${best.title}' by '${best.uploader}' — fuzzy artist sim ${String.format("%.2f", artistSim)} too low for '${track.artist}'")
-            return null
-        }
-        if (!artistMatchOk && !artistWordsMatch(track.artist, best.uploader)) {
-            Log.w(TAG, "resolveUrl: rejecting '${best.title}' by '${best.uploader}' — artist words don't match '${track.artist}'")
-            return null
-        }
-
-        // Gate 4: Video ID verification via InnerTube player endpoint
-        // The player returns the actual video title even for "unplayable" videos
-        // (WEB_REMIX client lacks playback auth, but yt-dlp handles that separately).
-        // We check the title here and the length below — if InnerTube search says
-        // "Song A" but the video is actually "Song B", we reject it.
-        val verification = searchExecutor.verifyVideo(best.videoId)
-        if (verification != null) {
-            val actualTitleSim = matchScorer.titleSimilarity(track.title, verification.title)
-            if (actualTitleSim < 0.6f && !matchScorer.titleContainsTarget(track.title, verification.title)) {
-                Log.w(TAG, "resolveUrl: VIDEO ID MISMATCH for '${track.title}' — " +
-                    "search said '${best.title}' but player says '${verification.title}' (sim=${String.format("%.2f", actualTitleSim)})")
-                playerRejected += best.videoId
-                return null
-            }
-
-            // Gate 5: Gate 0's ±15s, against the player's own length. YouTube Music
-            // search rows can carry no length (the signed-out layout never does), so
-            // Gate 0 passed them blind and a music video 86s longer than the song was
-            // taken (#533). Unknown on either side passes, as in Gate 0. This assumes
-            // track.durationMs is the source's length: a download that drifted over
-            // 10% overwrites it with the file's (TrackDownloadWorker), so re-matching
-            // a downloaded track must restore Spotify's length first, or pass 0 as
-            // YtLibraryCanonicalizer does.
-            if (!matchScorer.durationPassesHardGate(track.durationMs, verification.lengthSeconds)) {
-                Log.i(
-                    TAG,
-                    "resolveUrl: length check rejects ${best.videoId} for track ${track.id}: player " +
-                        "${verification.lengthSeconds}s vs target ${track.durationMs / 1000}s " +
-                        "(gate ±${MatchScorer.DURATION_HARD_GATE_SEC}s)",
-                )
-                playerRejected += best.videoId
-                return null
-            }
-        } else if (requirePlayerCheck) {
-            // A failed lookup has always let a search's top pick through. A lower
-            // candidate is only tried because a better one failed, so it isn't
-            // taken unchecked.
-            Log.w(TAG, "resolveUrl: skipping ${best.videoId} for track ${track.id}: no player answer for a lower candidate")
-            return null
-        }
-
-        // Built from the candidate's checked id, not taken from its search row.
-        val url = YouTubeVideoId.watchUrl(best.videoId) ?: return null
-        // Only the number goes through format(): the title and query can hold a "%".
-        Log.d(
-            TAG,
-            "resolveUrl: matched '${track.artist} - ${track.title}' with query '$query' → $url " +
-                "(artist=${String.format("%.2f", artistSim)}, verified=${verification != null}, " +
-                "len=${verification?.lengthSeconds ?: 0}s target=${track.durationMs / 1000}s)",
-        )
-        return url
-    }
-
-    /**
-     * Persists per-match metadata that search discovers but callers of
-     * resolveUrl otherwise discard. Fill-only-if-blank semantics (via the
-     * DAO query) so Spotify-sourced tracks whose title / album / art
-     * arrived with the sync don't get silently rewritten to whatever the
-     * YouTube match happens to say. The primary win is the Stash
-     * Discover pipeline — it creates tracks with null art / blank album
-     * / zero duration / null youtube_id, and without this call the
-     * finished download would leave them permanently metadata-less.
-     */
-    private suspend fun persistMatchMetadata(
-        track: Track,
-        best: com.stash.data.download.model.MatchResult,
-    ) {
-        // Preserve YouTube Music's art when available; use a validated
-        // YouTube video thumbnail as the deterministic final fallback.
-        val resolvedArtUrl: String? = best.thumbnailUrl
-            ?: best.videoId.takeIf(YouTubeVideoId::isValid)?.let { vid ->
-                "https://i.ytimg.com/vi/$vid/maxresdefault.jpg"
-            }
-
-        runCatching {
-            trackDao.fillMissingMetadata(
-                trackId = track.id,
-                album = best.album?.takeIf { it.isNotBlank() },
-                albumArtUrl = resolvedArtUrl,
-                durationMs = best.durationSeconds.takeIf { it > 0 }?.let { it * 1000L } ?: 0L,
-                youtubeId = best.videoId.takeIf(YouTubeVideoId::isValid),
-            )
-        }.onFailure { e ->
-            // fillMissingMetadata can fail on UNIQUE constraint (youtube_id
-            // already used by another track, e.g. two Discovery candidates
-            // both resolving to the same compilation video) — when that
-            // happens the whole row is rolled back and the art write is
-            // lost collaterally. Fall back to the art-only write so we
-            // still get the album cover even if youtube_id can't be set.
-            Log.w(
-                TAG,
-                "persistMatchMetadata: fillMissingMetadata failed for trackId=${track.id} " +
-                    "(${e.javaClass.simpleName}: ${e.message}); trying art-only fallback",
-            )
-            if (resolvedArtUrl != null) {
-                runCatching {
-                    trackDao.fillMissingAlbumArtUrl(track.id, resolvedArtUrl)
-                }.onFailure { inner ->
-                    Log.w(TAG, "persistMatchMetadata: art-only fallback also failed for trackId=${track.id}", inner)
-                }
-            }
-        }
-    }
-
-    /**
-     * Builds a list of progressively simplified search queries for a track.
-     * Each query strips more noise (feat. credits, remaster tags, etc.) to
-     * increase the chance of finding a match on YouTube.
-     *
-     * @param track The track to build queries for.
-     * @return Deduplicated list of search queries, ordered from most specific to simplest.
-     */
-    private fun buildSearchQueries(track: Track): List<String> {
-        val artist = track.artist
-        val title = track.title
-        // Strip parenthetical content: (feat. X), [Remaster], (Deluxe), etc.
-        val cleanTitle = title
-            .replace(Regex("""\s*[\(\[][^)\]]*[\)\]]"""), "")
-            .replace(Regex("""\s*(feat\.?|ft\.?|featuring)\s+.*""", RegexOption.IGNORE_CASE), "")
-            .trim()
-        // Strip "- Remaster", "- Single Version", etc.
-        val simpleTitle = cleanTitle
-            .replace(Regex("""\s*-\s*(Remaster|Remastered|Single Version|Deluxe|Bonus Track).*""", RegexOption.IGNORE_CASE), "")
-            .trim()
-
-        val album = track.album.takeIf { it.isNotBlank() }
-
-        return listOfNotNull(
-            "$artist $simpleTitle",         // Clean title (best for InnerTube)
-            "$artist $title",               // Original full query (fallback)
-            "$artist - $simpleTitle",       // With dash separator (last resort)
-        ).map { it.trim() }.filter { it.isNotBlank() }.distinct()
-    }
-
-    /**
-     * Checks that the significant words in the artist names actually match,
-     * not just that the characters are similar.
-     *
-     * Prevents "Jimi Hendrix" matching "Jim Hendricks" — Jaro-Winkler gives
-     * 0.77 similarity for these, but "Hendrix" ≠ "Hendricks" word-wise.
-     *
-     * At least one significant word (>3 chars) from the target must appear
-     * exactly (case-insensitive) in the candidate, or vice versa.
-     */
-    private fun artistWordsMatch(targetArtist: String, candidateArtist: String): Boolean {
-        val targetWords = targetArtist.lowercase().split(Regex("[\\s,&+]+"))
-            .filter { it.length > 3 }
-            .map { it.trim() }
-            .toSet()
-        val candidateWords = candidateArtist.lowercase().split(Regex("[\\s,&+]+"))
-            .filter { it.length > 3 }
-            .map { it.trim() }
-            .toSet()
-
-        if (targetWords.isEmpty() || candidateWords.isEmpty()) return true // Can't verify short names
-
-        // At least one significant word must match exactly
-        return targetWords.any { it in candidateWords } || candidateWords.any { it in targetWords }
-    }
-
-    /**
-     * Search rows whose id has the YouTube video-id shape; the rest are
-     * dropped before scoring. The accepted row's id is what the yt-dlp URL is
-     * built from and what is saved as the track's youtube_id.
-     */
-    private fun List<YtDlpSearchResult>.withVideoIds(): List<YtDlpSearchResult> =
-        filter { YouTubeVideoId.isValid(it.id) }
-
-    /**
-     * Emits a progress update for the given track.
-     */
     private fun emitProgress(trackId: Long, progress: Float, status: DownloadStatus) {
         _progress.tryEmit(DownloadProgress(trackId, progress, 0, status))
     }

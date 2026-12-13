@@ -195,6 +195,8 @@ class LoudnessBackfillWorkerTest {
             measurementsObserved++
         }
 
+        override fun elapsedNow(): Long = 0L
+
         override fun shouldStop(): Boolean = measurementsObserved >= stoppedAfter
     }
 }

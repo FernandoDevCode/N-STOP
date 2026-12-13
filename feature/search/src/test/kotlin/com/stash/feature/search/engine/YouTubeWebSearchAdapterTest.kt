@@ -1,6 +1,7 @@
 package com.stash.feature.search.engine
 
 import com.stash.data.ytmusic.YouTubeWebVideo
+import com.stash.data.ytmusic.YouTubeWebSearchPage
 import com.stash.feature.search.contract.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -19,6 +20,16 @@ class YouTubeWebSearchAdapterTest {
             assertEquals(setOf(SearchResultAction.PLAY), result.supportedActions)
             assertEquals(AudioIdentity("youtube", id), result.audioIdentity)
         }
+    }
+
+    @Test fun continuationUsesProviderOffsetEvenWhenSomeItemsWereFiltered() {
+        val hit = YouTubeWebVideo("ABCDEFGHIJK", "Track", "Channel", null, null, 5)
+        val page = YouTubeWebSearchPage(listOf(hit), "opaque", nextRank = 9).toCatalogPage()
+        assertEquals(5, page.items.single().providerRank)
+        assertEquals(9, page.next?.nextRank)
+        assertEquals("opaque", page.next?.token)
+        assertFalse(page.toString().contains("opaque"))
+        assertNull(YouTubeWebSearchPage(listOf(hit), null, 6).toCatalogPage().next)
     }
 
     @Test fun invalidVideoIdDoesNotOfferPlayback() {

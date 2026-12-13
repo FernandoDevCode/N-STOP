@@ -6,6 +6,12 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
+import com.stash.core.media.hasQueueSelection
+import com.stash.core.media.queueSelection
+import com.stash.core.data.recording.knownRecordingVideoId
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import androidx.media3.datasource.TransferListener
 import com.stash.core.data.db.dao.TrackDao
 import com.stash.core.data.db.entity.TrackEntity
@@ -48,6 +54,8 @@ fun stashResolveUri(
     album: String? = null,
     durationMs: Long = 0L,
     isrc: String? = null,
+    spotifyUri: String? = null,
+    explicit: Boolean? = null,
 ): Uri = Uri.Builder()
     .scheme(STASH_RESOLVE_SCHEME)
     .authority("track")
@@ -59,6 +67,8 @@ fun stashResolveUri(
         album?.takeIf { it.isNotBlank() }?.let { appendQueryParameter("al", it) }
         if (durationMs > 0) appendQueryParameter("d", durationMs.toString())
         isrc?.let { appendQueryParameter("isrc", it) }
+        spotifyUri?.let { appendQueryParameter("sp", it) }
+        explicit?.let { appendQueryParameter("explicit", it.toString()) }
     }
     .build()
 
@@ -108,6 +118,7 @@ class LazyResolvingDataSource(
     private val httpDelegate: () -> DataSource,
     private val jioSaavnDelegate: () -> DataSource,
     private val resolveDeadlineMs: Long = RESOLVE_DEADLINE_MS,
+    private val networkAvailable: () -> Boolean = { true },
 ) : DataSource {
 
     private var active: DataSource? = null
@@ -130,6 +141,8 @@ class LazyResolvingDataSource(
      * a new file is sniffed from scratch.
      */
     private var pinned: StreamUrl? = null
+    private var periodUri: Uri? = null
+    private var renewed = false
     private var pinnedAtElapsedMs = 0L
     private var pinnedLifetimeMs = 0L
     private var pinnedTotalLength = C.LENGTH_UNSET.toLong()
@@ -144,33 +157,35 @@ class LazyResolvingDataSource(
         if (uri.scheme != STASH_RESOLVE_SCHEME) {
             return delegateTo(httpDelegate(), dataSpec)
         }
+        if (!networkAvailable()) throw OfflineStreamException()
         val trackId = uri.lastPathSegment?.toLongOrNull()
-            ?: throw IOException("stash-resolve URI without a track id: $uri")
-
+            ?: throw IOException("missing playback identity")
+        if (periodUri != null && periodUri != uri) throw IOException("period identity changed")
+        periodUri = uri
         val pin = pinned
-        val fresh = if (pin != null && pinStillValid()) {
-            pin
-        } else {
-            // StreamUrlCache.get() checks expiry internally (evicts + returns null
-            // when stale — see its monotonic-TTL KDoc), so no freshness re-check here.
-            val next = (if (overridesRow(uri)) null else urlCache.get(trackId))
-                ?: resolveBlocking(trackId, uri)
-                ?: throw IOException("stream resolve failed for track $trackId")
-            if (pin != null && !next.isSameFileAs(pin)) {
-                throw IOException(
-                    "track $trackId re-resolved to another file " +
-                        "(${pin.origin}/${pin.codec} -> ${next.origin}/${next.codec}); not splicing it at byte ${dataSpec.position}",
-                )
+        var fresh = when {
+            pin != null && pinStillValid() -> pin
+            pin?.videoId != null -> renew(pin, uri) ?: throw IOException("access expired")
+            else -> resolveBlocking(trackId, uri) ?: throw IOException("stream unavailable")
+        }
+        if (pin != null && !fresh.isSameFileAs(pin)) throw IOException("stream file changed")
+        fun openStream(stream: StreamUrl): Long {
+            val delegate = if (stream.origin == JioSaavnStreamResolver.ORIGIN) jioSaavnDelegate() else httpDelegate()
+            return delegateTo(delegate, dataSpec.buildUpon().setUri(Uri.parse(stream.url)).build())
+        }
+        val length = try {
+            openStream(fresh)
+        } catch (dead: HttpDataSource.InvalidResponseCodeException) {
+            if (!dead.eligibleForRenewal() || fresh.videoId == null) throw dead
+            close()
+            fresh = renew(fresh, uri) ?: throw dead
+            try {
+                openStream(fresh)
+            } catch (failure: IOException) {
+                urlCache.reject(fresh.url)
+                throw failure
             }
-            next
         }
-
-        val realSpec = dataSpec.buildUpon().setUri(Uri.parse(fresh.url)).build()
-        val delegate = when (fresh.origin) {
-            JioSaavnStreamResolver.ORIGIN -> jioSaavnDelegate()
-            else -> httpDelegate()
-        }
-        val length = delegateTo(delegate, realSpec)
         if (dataSpec.length == C.LENGTH_UNSET.toLong() && length != C.LENGTH_UNSET.toLong()) {
             // The bytes from the server's position to its end, so position + length is
             // the file's size: the one identity check that catches a same-format file
@@ -178,7 +193,7 @@ class LazyResolvingDataSource(
             val total = dataSpec.position + length
             if (pinnedTotalLength != C.LENGTH_UNSET.toLong() && total != pinnedTotalLength) {
                 close()
-                throw IOException("track $trackId re-opened on a file of another length ($pinnedTotalLength -> $total)")
+                throw IOException("stream length changed")
             }
             pinnedTotalLength = total
         }
@@ -203,53 +218,40 @@ class LazyResolvingDataSource(
         return delegate.open(spec)
     }
 
-    private fun resolveBlocking(trackId: Long, uri: Uri): StreamUrl? = try {
-        runBlocking {
-            withTimeout(resolveDeadlineMs) {
-                // DAO first; a track with no Room row (search-surface synthetic
-                // id) falls back to the resolver inputs carried in the URI's
-                // query params — see [stashResolveUri]. An override item's
-                // params win over its row ([withRowOverride]).
-                val row = trackDao.getById(trackId)
-                val entity = (if (row != null && overridesRow(uri)) row.withIdsFrom(uri) else row)
-                    ?: entityFromUri(trackId, uri)
-                    ?: return@withTimeout null
-                resolver.resolve(entity, allowYouTube = true, allowYtDlp = true)
-            }
-        }?.also { if (!overridesRow(uri)) urlCache.put(trackId, it) }
-    } catch (e: TimeoutCancellationException) {
-        throw IOException("stream resolve deadline (${resolveDeadlineMs}ms) for track $trackId", e)
+    private fun resolveBlocking(trackId: Long, uri: Uri): StreamUrl? = blocking {
+        // Older non-YouTube adapters are never populated by a YouTube access.
+        if (trackId > 0 && uri.query == null) {
+            urlCache.get(trackId)?.takeUnless { it.origin == YouTubeStreamResolver.ORIGIN }?.let { return@blocking it }
+        }
+        resolveQueueAccess(uri, trackDao, resolver, urlCache)
     }
 
-    private fun overridesRow(uri: Uri): Boolean = uri.getQueryParameter(ROW_OVERRIDE_PARAM) == "1"
+    private fun renew(stream: StreamUrl, uri: Uri): StreamUrl? {
+        val video = stream.videoId ?: return null
+        if (renewed || !networkAvailable()) return null
+        renewed = true
+        urlCache.reject(stream.url)
+        return blocking {
+            val selected = uri.queueTarget(trackDao) ?: return@blocking null
+            if (!selected.accepts(video)) return@blocking null
+            val result = resolver.renew(video, stream.url, stream.saveData) ?: return@blocking null
+            if (!result.continues(video, stream.url) || !stream.isSameFileAs(result)) return@blocking null
+            val current = uri.queueTarget(trackDao) ?: return@blocking null
+            if (!current.accepts(video)) return@blocking null
+            if (!current.privateAccess) urlCache.remember(current.row, result)
+            result
+        }
+    }
 
-    /** The row, with the recording ids and length the override URI names. */
-    private fun TrackEntity.withIdsFrom(uri: Uri): TrackEntity = copy(
-        youtubeId = uri.getQueryParameter("yt") ?: youtubeId,
-        isrc = uri.getQueryParameter("isrc") ?: isrc,
-        durationMs = uri.getQueryParameter("d")?.toLongOrNull() ?: durationMs,
-    )
-
-    /**
-     * Rebuilds a resolver-input [TrackEntity] from the placeholder URI's query
-     * params. Null when the URI carries neither a youtubeId nor a
-     * title+artist pair — nothing the resolver chain could look up.
-     */
-    private fun entityFromUri(trackId: Long, uri: Uri): TrackEntity? {
-        val youtubeId = uri.getQueryParameter("yt")
-        val title = uri.getQueryParameter("t").orEmpty()
-        val artist = uri.getQueryParameter("a").orEmpty()
-        if (youtubeId == null && (title.isBlank() || artist.isBlank())) return null
-        return TrackEntity(
-            id = trackId,
-            title = title,
-            artist = artist,
-            album = uri.getQueryParameter("al").orEmpty(),
-            durationMs = uri.getQueryParameter("d")?.toLongOrNull() ?: 0L,
-            isrc = uri.getQueryParameter("isrc"),
-            youtubeId = youtubeId,
-            isStreamable = true,
-        )
+    private fun blocking(block: suspend () -> StreamUrl?): StreamUrl? = try {
+        runBlocking { withTimeout(resolveDeadlineMs) { block() } }
+    } catch (_: TimeoutCancellationException) {
+        throw IOException("stream access deadline")
+    } catch (interrupted: InterruptedException) {
+        Thread.currentThread().interrupt()
+        throw java.io.InterruptedIOException("stream access interrupted")
+    } catch (_: Exception) {
+        throw IOException("stream access unavailable")
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
@@ -270,4 +272,70 @@ class LazyResolvingDataSource(
          */
         const val RESOLVE_DEADLINE_MS = 45_000L
     }
+}
+
+private data class QueueTarget(val row: TrackEntity, val pinnedVideo: String?, val privateAccess: Boolean) {
+    fun accepts(video: String): Boolean = (pinnedVideo ?: row.knownRecordingVideoId()) == video
+}
+
+/** One interpretation of the placeholder for cold access, prefetch, seek and renewal. */
+private suspend fun Uri.queueTarget(dao: TrackDao): QueueTarget? {
+    val id = lastPathSegment?.toLongOrNull() ?: return null
+    val video = getQueryParameter("yt")
+    val title = getQueryParameter("t").orEmpty()
+    val artist = getQueryParameter("a").orEmpty()
+    val explicit = getQueryParameter("explicit")?.toBooleanStrictOrNull()
+    val spotify = getQueryParameter("sp")
+    val override = getQueryParameter(ROW_OVERRIDE_PARAM) == "1"
+    val synthetic = id <= 0 || (spotify == null && video != null && id == video.hashCode().toLong())
+    val row = if (synthetic) null else dao.getById(id)
+    if (hasQueueSelection()) {
+        val pick = queueSelection() ?: return null
+        val selected = pick.restore(id, row) ?: return null
+        return QueueTarget(selected, pick.video, true)
+    }
+    if (row != null && !override) {
+        if (spotify != null && row.spotifyUri != spotify) return null
+        return QueueTarget(row, null, false)
+    }
+    if (row == null && spotify != null) return null
+    if (video == null && (title.isBlank() || artist.isBlank())) return null
+    val selected = TrackEntity(
+        id = id, title = title.ifBlank { row?.title.orEmpty() }, artist = artist.ifBlank { row?.artist.orEmpty() },
+        album = getQueryParameter("al") ?: row?.album.orEmpty(),
+        durationMs = getQueryParameter("d")?.toLongOrNull() ?: row?.durationMs ?: 0L,
+        isrc = getQueryParameter("isrc") ?: row?.isrc, explicit = explicit, youtubeId = video,
+        isStreamable = true,
+    )
+    return QueueTarget(selected, null, override)
+}
+
+internal suspend fun resolveQueueAccess(
+    uri: Uri,
+    dao: TrackDao,
+    resolver: StreamSourceRegistry,
+    cache: StreamUrlCache,
+    minimumLifetimeMs: Long = 0L,
+    prefetch: Boolean = false,
+): StreamUrl? {
+    val selection = uri.queueTarget(dao) ?: return null
+    val row = selection.row
+    if (prefetch && !row.isStreamable && row.isStreamableCheckedAt != null && !row.isDownloaded) return null
+    val expected = selection.pinnedVideo ?: row.knownRecordingVideoId()
+    val cached = if (!selection.privateAccess) cache.lookup(row) else null
+    val result = cached?.takeIf {
+        minimumLifetimeMs == 0L || it.expiresAtMs > System.currentTimeMillis() + minimumLifetimeMs
+    } ?: (
+        if (selection.pinnedVideo != null) resolver.accessApproved(selection.pinnedVideo)
+        else resolver.resolve(row, allowYouTube = true, allowYtDlp = true)
+    ) ?: return null
+    currentCoroutineContext().ensureActive()
+    val actual = result.videoId
+    if (actual != null && expected != null && actual != expected) return null
+    if (actual != null && row.id > 0 && (row.spotifyUri != null || selection.privateAccess || expected != null)) {
+        val current = uri.queueTarget(dao) ?: return null
+        if (!current.accepts(actual)) return null
+    }
+    if (!selection.privateAccess && result !== cached) cache.remember(row, result)
+    return result
 }

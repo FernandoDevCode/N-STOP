@@ -54,9 +54,6 @@ import kotlin.math.abs
  *    in-flight dedupe). Fold the resulting [com.stash.data.ytmusic.model.AlbumDetail]
  *    into state, flipping [AlbumDiscoveryUiState.status] from
  *    [AlbumDiscoveryStatus.Loading] to [AlbumDiscoveryStatus.Fresh].
- *  - Kick [PreviewPrefetcher.prefetch] exactly once with the top 6 track
- *    `videoId`s on the first emission with a non-empty tracklist, so tapping
- *    any of those rows hits a warm preview-URL cache.
  *  - Cross-reference the full tracklist against the local DB via
  *    [TrackActionsDelegate.refreshDownloadedIds] so already-downloaded rows
  *    paint with the green checkmark.
@@ -84,7 +81,6 @@ class AlbumDiscoveryViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val albumCache: AlbumCache,
     private val ytMusicApiClient: YTMusicApiClient,
-    private val prefetcher: PreviewPrefetcher,
     private val playerRepository: PlayerRepository,
     private val musicRepository: MusicRepository,
     private val streamingPreference: com.stash.core.data.prefs.StreamingPreference,
@@ -198,13 +194,6 @@ class AlbumDiscoveryViewModel @Inject constructor(
         _playlistSheetItem.value?.let { delegate.createPlaylistAndAdd(it, name) }
         _playlistSheetItem.value = null
     }
-
-    /**
-     * Guards against kicking the preview prefetcher more than once per screen
-     * lifetime — a retry-then-success path should NOT fire prefetch again
-     * (the first emission already warmed the cache).
-     */
-    private var prefetchKicked = false
 
     /**
      * Job running the current [observeAlbum] call. Stored so [retry] can
@@ -443,7 +432,6 @@ class AlbumDiscoveryViewModel @Inject constructor(
     override fun onCleared() {
         super.onCleared()
         delegate.onOwnerCleared()
-        prefetcher.cancelAll()
     }
 
     private suspend fun observeAlbum() {
@@ -478,17 +466,8 @@ class AlbumDiscoveryViewModel @Inject constructor(
                     status = AlbumDiscoveryStatus.Fresh,
                 )
             }
-            // These are all keyed on `videoId`, which is blank ("") for Qobuz
-            // tracks (they resolve by title/artist metadata, not a YouTube id).
-            // Running them for a QOBUZ album would prefetch/refresh/backfill
-            // against empty ids — at best wasted work, at worst mis-keying the
-            // album backfill against other blank-youtubeId library rows. So the
-            // videoId-keyed side-effects run for YouTube albums only.
+            // Only YouTube album rows have video IDs for local badges and backfill.
             if (albumSource == AlbumSource.YOUTUBE) {
-                if (!prefetchKicked && detail.tracks.isNotEmpty()) {
-                    prefetchKicked = true
-                    prefetcher.prefetch(detail.tracks.take(6).map { it.videoId })
-                }
                 delegate.refreshDownloadedIds(detail.tracks.map { it.videoId })
 
                 // Backfill the `album` column on any of this album's tracks

@@ -11,18 +11,14 @@ import com.stash.core.data.repository.MusicRepository
 import com.stash.core.media.preview.PreviewPlayer
 import com.stash.core.media.preview.PreviewState
 import com.stash.core.data.sync.TrackIdentityEvents
-import com.stash.core.model.DownloadFailureType
+import com.stash.core.data.sync.ManualDownloadApproval
+import com.stash.core.data.sync.SingleTrackDownloadEnqueuer
 import com.stash.core.model.DownloadStatus
 import com.stash.core.model.YouTubeVideoId
-import com.stash.data.download.DownloadExecutor
-import com.stash.data.download.DownloadResult
-import com.stash.data.download.files.FileOrganizer
 import com.stash.data.download.files.SwapCoordinator
 import com.stash.data.download.files.SwapOutcome
 import com.stash.data.download.matching.AlbumMatchExecutor
 import com.stash.data.download.matching.HybridSearchExecutor
-import com.stash.data.download.prefs.QualityPreferencesManager
-import com.stash.data.download.prefs.toYtDlpArgs
 import com.stash.data.download.preview.NoFastStreamException
 import com.stash.data.download.preview.PreviewUrlExtractor
 import com.stash.data.download.ytdlp.YtDlpSearchResult
@@ -131,7 +127,7 @@ data class FailedMatchesUiState(
  * Observes unmatched tracks from the repository and exposes them as a
  * [StateFlow]. Provides:
  * - **Resync**: re-searches YouTube for each unmatched track via [HybridSearchExecutor].
- * - **Approve**: downloads an approved candidate (download -> organize -> update DB).
+ * - **Approve**: records the manual choice and submits the existing row to WorkManager.
  * - **Preview**: audio preview for rejected match candidates via [PreviewPlayer].
  * - **Dismiss**: permanently removes a track from future sync retry attempts.
  */
@@ -141,14 +137,12 @@ class FailedMatchesViewModel @Inject constructor(
     private val previewPlayer: PreviewPlayer,
     private val previewUrlExtractor: PreviewUrlExtractor,
     private val searchExecutor: HybridSearchExecutor,
-    private val downloadExecutor: DownloadExecutor,
-    private val fileOrganizer: FileOrganizer,
-    private val qualityPrefs: QualityPreferencesManager,
+    private val manualApproval: ManualDownloadApproval,
+    private val enqueuer: SingleTrackDownloadEnqueuer,
     private val trackDao: TrackDao,
     private val downloadQueueDao: DownloadQueueDao,
     private val swapCoordinator: SwapCoordinator,
     private val blocklistGuard: com.stash.core.data.blocklist.BlocklistGuard,
-    private val localFileOps: com.stash.core.data.files.LocalFileOps,
     private val trackIdentityEvents: TrackIdentityEvents,
     private val albumMatchExecutor: AlbumMatchExecutor,
 ) : ViewModel() {
@@ -172,21 +166,7 @@ class FailedMatchesViewModel @Inject constructor(
         private val NOT_A_WORD = Regex("""[^\p{L}\p{N}]+""")
         private val SPACES = Regex("""\s+""")
 
-        /**
-         * Approved downloads at once, across every instance of this screen. Each
-         * is a yt-dlp (Python) process plus ffmpeg: Approve All on a long list
-         * used to start them all together, on devices already short of memory.
-         */
-        private const val APPROVED_DOWNLOAD_CONCURRENCY = 2
-
-        private val approvedDownloadSlots = Semaphore(APPROVED_DOWNLOAD_CONCURRENCY)
-
-        /**
-         * Where approved downloads run: the process, not this ViewModel. The
-         * approval hides the row at once, so the natural next step is Back —
-         * which cleared the ViewModel and cancelled every download still
-         * running or waiting, leaving those tracks never downloaded.
-         */
+        // Only scheduling and progress observation live here. Transfers belong to WorkManager.
         private val approvedDownloadProcessScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         /**
@@ -417,7 +397,7 @@ class FailedMatchesViewModel @Inject constructor(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        Log.w(TAG, "Resync search failed for ${request.queries}: ${e.message}")
+                        Log.w(TAG, "Resync search failed")
                     } finally {
                         semaphore.release()
                         val done = completed.incrementAndGet()
@@ -545,7 +525,7 @@ class FailedMatchesViewModel @Inject constructor(
             Log.d(
                 TAG,
                 "resync: skipping ${ownedElsewhere.size} video(s) already linked to other " +
-                    "tracks for trackId=${request.trackId}",
+                    "tracks",
             )
         }
         return open.firstOrNull { it.id !in ownedElsewhere }
@@ -575,15 +555,15 @@ class FailedMatchesViewModel @Inject constructor(
                         allowYtDlp = false,
                     )
                     previewUrlCache[candidate.videoId] = url
-                    Log.d(TAG, "Pre-extracted preview URL for ${candidate.videoId}")
+                    Log.d(TAG, "Pre-extracted preview URL")
                 } catch (e: CancellationException) {
                     // Expected when a new resync/tap drops the caller-side
                     // prefetch. Extractor-owned single-flight work may finish.
                     throw e
                 } catch (e: NoFastStreamException) {
-                    Log.d(TAG, "No fast preview stream for ${candidate.videoId}")
+                    Log.d(TAG, "No fast preview stream")
                 } catch (e: Exception) {
-                    Log.w(TAG, "Pre-extract failed for ${candidate.videoId}: ${e.message}")
+                    Log.w(TAG, "Preview prefetch failed")
                 } finally {
                     semaphore.release()
                 }
@@ -592,173 +572,51 @@ class FailedMatchesViewModel @Inject constructor(
         }
     }
 
-    // -- Approve: download a resync candidate and update the DB -------------
-
-    /**
-     * Optimistically approves a resync candidate: immediately marks the queue
-     * entry as COMPLETED and sets the youtubeId on the track so the row
-     * disappears from the reactive [getUnmatchedTracks] Flow. The actual
-     * download runs in the background, beyond this screen's life and at most
-     * [APPROVED_DOWNLOAD_CONCURRENCY] at a time; one that fails puts the row back.
-     *
-     * @param trackId      Primary key of the track in the tracks table.
-     * @param queueEntryId Row ID of the download_queue entry to mark completed.
-     * @param candidate    The [ResyncCandidate] the user approved.
-     */
+    /** Save the approval as pending. A technical failure keeps its own reason and the manual ID. */
     fun approveMatch(trackId: Long, queueEntryId: Long, candidate: ResyncCandidate) {
-        viewModelScope.launch {
-            // The candidate's id names the temp file and the yt-dlp URL below and
-            // is written to the track. It came from a search answer, so one
-            // without the YouTube video-id shape goes no further.
-            val url = YouTubeVideoId.watchUrl(candidate.videoId) ?: run {
-                Log.w(TAG, "approve: candidate for trackId=$trackId isn't a YouTube video id")
-                _userMessages.trySend("Can't approve — this match isn't a valid YouTube video.")
-                return@launch
-            }
-
-            // v0.9.15: Reject blocklisted identities. Approving a match
-            // for a track the user already blocked would re-mark it
-            // downloaded and resurrect the file.
-            if (blocklistGuard.isBlockedByTrackId(trackId)) {
-                _userMessages.trySend("Can't approve — this track is on your blocklist.")
-                return@launch
-            }
-
-            val existing = trackDao.findByYoutubeId(candidate.videoId)
-            if (existing != null && existing.id != trackId) {
-                _userMessages.trySend(
-                    "Can't approve \u2014 '${candidate.title}' is already linked to " +
-                        "${existing.artist} \u2014 ${existing.title}. Try Dismiss instead.",
-                )
-                return@launch
-            }
-
+        if (!YouTubeVideoId.isValid(candidate.videoId)) {
+            _userMessages.trySend("Can't approve — this match isn't a valid YouTube video.")
+            return
+        }
+        // Avoid retaining this screen while WorkManager waits for a network connection.
+        val approval = manualApproval
+        val events = trackIdentityEvents
+        val scheduler = enqueuer
+        val queue = downloadQueueDao
+        val messages = _userMessages
+        val candidates = _resyncCandidates
+        approvedDownloadScope.launch {
             try {
-                // Immediately mark as completed — row disappears from reactive Flow
-                trackDao.updateYoutubeId(trackId, candidate.videoId)
-                downloadQueueDao.updateStatus(
-                    id = queueEntryId,
-                    status = DownloadStatus.COMPLETED,
-                )
-                // Drop any StreamUrl cached under the OLD youtubeId — otherwise
-                // playback keeps serving the pre-approval (wrong/stale) URL.
-                trackIdentityEvents.emitIdentityChanged(trackId)
-
-                // Remove from resync candidates map
-                _resyncCandidates.update { it - trackId }
-            } catch (e: Exception) {
-                Log.e(TAG, "Approve failed for trackId=$trackId", e)
-                _userMessages.trySend("Couldn't approve this match. Please try again.")
+                if (!approval.queue(trackId, queueEntryId, candidate.videoId)) {
+                    messages.trySend("This match has changed or is blocked. Review it again.")
+                    return@launch
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                messages.trySend("Couldn't save this choice. Please try again.")
                 return@launch
             }
-
-            // Background download, outliving this screen (see approvedDownloadScope)
-            // and taking its turn behind the other approvals. Counted from here
-            // until it finishes, however it finishes (see approvedDownloads).
+            candidates.update { it - trackId }
             approvedDownloadsState.update { it.started() }
-            approvedDownloadScope.launch {
-                var downloaded = false
-                try {
-                    try {
-                        approvedDownloadSlots.withPermit {
-                            downloaded = downloadApproved(trackId, url, candidate)
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Background download error for ${candidate.title}", e)
-                    }
-                    if (!downloaded) {
-                        // The row was marked COMPLETED up front to hide it. Left so,
-                        // nothing would ever download this track (the downloader skips
-                        // COMPLETED rows); put it back in Failed Matches instead.
-                        try {
-                            downloadQueueDao.updateStatus(
-                                id = queueEntryId,
-                                status = DownloadStatus.FAILED,
-                                errorMessage = "Approved match didn't download",
-                                failureType = DownloadFailureType.NO_MATCH,
-                            )
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Couldn't put ${candidate.title} back in Failed Matches", e)
-                        }
-                        _userMessages.trySend("Couldn't download '${candidate.title}'. It's back in the list to try again.")
-                    }
-                } finally {
-                    val after = approvedDownloadsState.updateAndGet { it.finished(downloaded) }
-                    approvedDownloadsFinishedMessage(after)?.let { _userMessages.trySend(it) }
+            var downloaded = false
+            try {
+                events.emitIdentityChanged(trackId)
+                scheduler.enqueue(queueEntryId)
+                val result = queue.observeQueueStatus(queueEntryId).first {
+                    it != DownloadStatus.PENDING && it != DownloadStatus.IN_PROGRESS
                 }
-            }
-        }
-    }
-
-    /**
-     * Downloads an approved [candidate] for [trackId] and records the file.
-     *
-     * @return true once the track is marked downloaded; false when yt-dlp
-     *   failed or left a too-small file (which is deleted, leaving the track
-     *   streamable).
-     */
-    private suspend fun downloadApproved(trackId: Long, url: String, candidate: ResyncCandidate): Boolean {
-        val qualityTier = qualityPrefs.qualityTier.first()
-        val qualityArgs = qualityTier.toYtDlpArgs()
-        val tempDir = fileOrganizer.getTempDir()
-        val tempFilename = "approve_${candidate.videoId}"
-
-        val result = downloadExecutor.download(
-            url = url,
-            outputDir = tempDir,
-            filename = tempFilename,
-            qualityArgs = qualityArgs,
-        )
-
-        if (result !is DownloadResult.Success) {
-            Log.w(TAG, "Background download failed for ${candidate.title}: $result")
-            return false
-        }
-        // Reject a too-small "successful" download (failed
-        // yt-dlp run leaving a tiny error body): delete it +
-        // leave the track not-downloaded (streamable). Checked while
-        // it's a temp file: committed first, it could replace the
-        // track's own file at the same name, and rejecting it then
-        // deleted the file the row records.
-        if (!localFileOps.acceptDownloadOrDelete(result.file.absolutePath)) {
-            Log.w(TAG, "resync: discarded too-small download for ${candidate.title}: ${result.file.name}")
-            return false
-        }
-        val track = trackDao.getById(trackId)
-        val artist = track?.artist ?: candidate.artist
-        val title = track?.title ?: candidate.title
-
-        val committed = fileOrganizer.commitDownload(
-            tempFile = result.file,
-            artist = artist,
-            album = null,
-            title = title,
-            format = result.file.extension,
-            trackId = trackId,
-        )
-        trackDao.markAsDownloaded(trackId, committed.filePath, committed.sizeBytes)
-        return true
-    }
-
-    // -- Approve All: batch approve every track with a candidate ---------------
-
-    /**
-     * Approves all tracks that have a resync candidate. Since [approveMatch]
-     * is optimistic, all rows disappear immediately and downloads queue in
-     * the background.
-     */
-    fun approveAll() {
-        val tracks = uiState.value.tracks
-        val candidates = _resyncCandidates.value
-
-        tracks.forEach { track ->
-            val candidate = candidates[track.trackId]
-            if (candidate != null) {
-                approveMatch(track.trackId, track.id, candidate)
+                downloaded = result == DownloadStatus.COMPLETED
+                if (result == DownloadStatus.FAILED) {
+                    messages.trySend("The download failed. Your choice was saved. See Failed downloads.")
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                messages.trySend("Choice saved. Check the download queue.")
+            } finally {
+                val after = approvedDownloadsState.updateAndGet { it.finished(downloaded) }
+                approvedDownloadsFinishedMessage(after)?.let { messages.trySend(it) }
             }
         }
     }
@@ -809,7 +667,7 @@ class FailedMatchesViewModel @Inject constructor(
                 // ended up with the DB pointing at a deleted file while the new
                 // audio never actually landed.
                 handedOff = swapCoordinator.swap(trackId = row.trackId, newVideoId = candidate.videoId)
-                if (!handedOff) Log.i(TAG, "a swap of trackId=${row.trackId} is already running")
+                if (!handedOff) Log.i(TAG, "A swap is already running")
             } finally {
                 // Handed off, the entry lives until the swap reports back.
                 if (!handedOff) _pendingSwaps.update { it - row.trackId }
@@ -1063,7 +921,7 @@ class FailedMatchesViewModel @Inject constructor(
                     abandonActivePreview(generation, videoId)
                     return@launch
                 }
-                Log.d(TAG, "yt-dlp preview retry succeeded for videoId=$videoId")
+                Log.d(TAG, "yt-dlp preview retry succeeded")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1103,7 +961,7 @@ class FailedMatchesViewModel @Inject constructor(
         error: Throwable,
     ) {
         if (!isActivePreview(generation, videoId)) return
-        Log.e(TAG, logMessage, error)
+        Log.e(TAG, "Preview failed")
         val ownedRequestId = activePreviewRequestId
         val ownedAttemptId = activePreviewAttemptId
         previewPlayer.cancelRequest(ownedRequestId)
