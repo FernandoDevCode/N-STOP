@@ -1,5 +1,7 @@
 package com.stash.feature.search
 
+import com.stash.feature.search.engine.replayTrack
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -367,8 +369,10 @@ internal fun UniversalSearchContent(
             )
             if (response == SnackbarResult.ActionPerformed) {
                 when (recovery) {
-                    Recovery.RETRY -> notice.result.primarySearchAction?.let {
-                        actions.onResultAction(notice.result, it)
+                    Recovery.RETRY -> {
+                        val recent = state.recentSearches.firstOrNull { it.replayTrack() == notice.result }
+                        if (recent != null && notice.result !in state.orderedResults) actions.onRecentSelected(recent)
+                        else notice.result.primarySearchAction?.let { actions.onResultAction(notice.result, it) }
                     }
                     Recovery.VIDEOS -> selectCategory(SearchCategory.YOUTUBE)
                     null -> Unit
@@ -904,7 +908,7 @@ private fun RecentSearchRow(
     actions: UniversalSearchActions,
     artistPhotos: Map<String, SelectedArtistPhoto>,
 ) {
-    val canOpen = item.kind == RecentSearchKind.QUERY || item.destination() != null
+    val canOpen = item.kind == RecentSearchKind.QUERY || item.destination() != null || item.replayTrack() != null
     val source = item.resultIdentity?.let { stringResource(it.source.nameRes) }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)

@@ -269,8 +269,25 @@ class UniversalSearchSession internal constructor(
         writeHistory { record(item) }
     }
 
+    internal fun recordPlayedTrack(result: UniversalSearchResult, artworkUrl: String?) {
+        if (result.type != SearchResultType.TRACK || result.identity.source != CatalogSource.YOUTUBE_MUSIC ||
+            result.exactPlaybackVideoId() == null) return
+        val item = resultHistoryItem(
+            result.title, result.subtitle, result.identity.copy(catalogUri = null), result.type, artworkUrl,
+        ).copy(
+            durationMs = result.durationMs,
+            albumTitle = result.release?.title,
+            explicit = result.isExplicit.takeIf { result.explicitKnown },
+        )
+        writeHistory { record(item) }
+    }
+
     override fun onRecentSelected(item: RecentSearchItem) {
         if (item !in state.value.recentSearches) return
+        item.replayTrack()?.let { track ->
+            play(track, track.artworkUrl)
+            return
+        }
         writeHistory { record(item) }
         when (item.kind) {
             RecentSearchKind.QUERY -> onQueryChanged(item.label)
@@ -458,4 +475,25 @@ private fun SourceSearchState.forQuery(query: String): SourceSearchState = when 
     is SourceSearchState.Error -> copy(query = query)
     is SourceSearchState.Loading -> copy(query = query)
     is SourceSearchState.Unavailable -> copy(query = query)
+}
+
+/** Replay only a validated music ID. A video, term or legacy label cannot become a song. */
+internal fun RecentSearchItem.replayTrack(): UniversalSearchResult? {
+    val identity = resultIdentity ?: return null
+    if (identity.source != CatalogSource.YOUTUBE_MUSIC || resultType != SearchResultType.TRACK) return null
+    return UniversalSearchResult(
+        identity = identity,
+        audioIdentity = identity.exactYouTubeAudio(SearchResultType.TRACK) ?: return null,
+        type = SearchResultType.TRACK,
+        title = label,
+        subtitle = subtitle,
+        artworkUrl = artworkUrl,
+        durationMs = durationMs,
+        isExplicit = explicit == true,
+        explicitKnown = explicit != null,
+        release = albumTitle?.let { com.stash.feature.search.contract.SearchReleaseMetadata(it) },
+        providerRank = 0,
+        rankingScore = 1.0,
+        supportedActions = setOf(SearchResultAction.PLAY),
+    )
 }

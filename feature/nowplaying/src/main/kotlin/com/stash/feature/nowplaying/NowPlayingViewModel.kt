@@ -248,6 +248,9 @@ class NowPlayingViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val album = ytMusicApiClient.resolveAlbum(albumName, artistName)
+                val current = _uiState.value.currentTrack ?: return@launch
+                if (current.id != track.id || current.youtubeId != track.youtubeId ||
+                    current.title != track.title || current.album != track.album || current.artist != track.artist) return@launch
                 if (album != null) {
                     _albumNavEvents.emit(
                         AlbumNavTarget(
@@ -392,10 +395,10 @@ class NowPlayingViewModel @Inject constructor(
         sleepTimerController.cancel()
     }
 
-    fun onTrackInfoTapped() {
+    fun onTrackInfoTapped(credit: String? = null) {
         val track = _uiState.value.currentTrack ?: return
         if (_resolvingArtist.value) return
-        val name = track.albumArtist.ifBlank { track.artist }
+        val name = credit ?: track.artist.ifBlank { track.albumArtist }
         if (name.isBlank()) {
             _userMessages.tryEmit("Couldn't find this artist")
             return
@@ -404,6 +407,9 @@ class NowPlayingViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val artist = ytMusicApiClient.resolveArtist(name)
+                val current = _uiState.value.currentTrack ?: return@launch
+                if (current.id != track.id || current.youtubeId != track.youtubeId ||
+                    current.title != track.title || current.album != track.album || current.artist != track.artist) return@launch
                 if (artist != null) {
                     _artistNavEvents.emit(
                         ArtistNavTarget(

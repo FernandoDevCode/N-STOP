@@ -121,6 +121,9 @@ class SearchViewModel @Inject constructor(
                 ),
             )
             currentCoroutineContext().ensureActive()
+            if (outcome is com.stash.core.media.StreamRoutingResult.Item) {
+                openedSession.value?.recordPlayedTrack(result, artworkUrl)
+            }
             val failure = outcome.searchFailure() ?: return@runResultAction
             val current = player.playerState.value
             playbackErrors.value = SearchNotice(
