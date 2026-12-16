@@ -162,6 +162,7 @@ fun HomeScreen(
     onNavigateToSettings: () -> Unit = {},
     onNavigateToPlaylist: (Long) -> Unit = {},
     onNavigateToLibrary: () -> Unit = {},
+    onOpenLikedCollection: (() -> Unit)? = null,
     onNavigateToArtist: (String) -> Unit = {},
     onNavigateToExplore: () -> Unit = {},
     onNavigateToRadio: () -> Unit = {},
@@ -482,7 +483,7 @@ fun HomeScreen(
                                     item(key = "liked_card") {
                                         SonoraLikedCard(
                                             trackCount = liked.trackCount,
-                                            onClick = {
+                                            onClick = onOpenLikedCollection ?: {
                                                 viewModel.requestLibraryLikedFocus()
                                                 onNavigateToLibrary()
                                             },

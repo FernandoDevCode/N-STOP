@@ -56,6 +56,7 @@ data class ArtistProfileUiState(
     val albums: List<AlbumSummary> = emptyList(),
     val singles: List<AlbumSummary> = emptyList(),
     val related: List<ArtistSummary> = emptyList(),
+    val extraShelves: List<com.stash.data.ytmusic.model.ArtistShelf> = emptyList(),
     val status: ArtistProfileStatus = ArtistProfileStatus.Loading,
     val focusAlbum: String? = null,
     val about: ArtistAbout? = null,

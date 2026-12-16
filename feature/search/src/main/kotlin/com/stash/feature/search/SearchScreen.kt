@@ -143,6 +143,7 @@ fun SearchScreen(
     onNavigateToArtist: (artistId: String, name: String, avatarUrl: String?) -> Unit,
     onNavigateToAlbum: (album: AlbumSummary) -> Unit,
 ) {
+    val tools = androidx.hilt.navigation.compose.hiltViewModel<SearchTrackTools>()
     val session by viewModel.session.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val keyboard = LocalSoftwareKeyboardController.current
@@ -183,6 +184,7 @@ fun SearchScreen(
         UniversalSearchContent(
             state, activeSession, artistPhotos = photos, preparingKey = playingRequest?.stableKey,
             notice = notice, onNoticeDismissed = viewModel::dismissNotice,
+            tools = tools, onOpenArtist = onNavigateToArtist, onOpenAlbum = onNavigateToAlbum,
         )
     }
 }
@@ -262,8 +264,24 @@ internal fun UniversalSearchContent(
     preparingKey: String? = null,
     notice: SearchNotice? = null,
     onNoticeDismissed: (SearchNotice) -> Unit = {},
+    tools: SearchTrackTools? = null,
+    onOpenArtist: (String, String, String?) -> Unit = { _, _, _ -> },
+    onOpenAlbum: (AlbumSummary) -> Unit = {},
 ) {
     val snackbar = remember { SnackbarHostState() }
+    if (tools != null) {
+        LaunchedEffect(tools) { tools.delegate.userMessages.collect { snackbar.showSnackbar(it) } }
+        LaunchedEffect(tools) { tools.errors.collect { snackbar.showSnackbar(it) } }
+        tools.saveItem?.let { song ->
+            val lists by tools.delegate.userPlaylists.collectAsStateWithLifecycle(initialValue = emptyList())
+            com.stash.core.ui.components.SaveToPlaylistSheet(
+                playlists = lists.map { com.stash.core.ui.components.PlaylistInfo(it.id, it.name, it.trackCount) },
+                onSaveToPlaylist = { tools.saveItem = null; tools.delegate.addToPlaylist(song, it) },
+                onCreatePlaylist = { tools.saveItem = null; tools.delegate.createPlaylistAndAdd(song, it) },
+                onDismiss = { tools.saveItem = null },
+            )
+        }
+    }
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val focus = LocalFocusManager.current
@@ -486,7 +504,7 @@ internal fun UniversalSearchContent(
                     val row: @Composable (UniversalSearchResult, Boolean) -> Unit = { result, highlight ->
                         ResultRow(
                             result, actions, artistPhotos, state.artworkOverrides[result.stableKey],
-                            preparing = preparingKey == result.stableKey, featured = highlight,
+                            preparing = preparingKey == result.stableKey, featured = highlight, tools = tools,
                             onDetails = { artwork ->
                                 focus.clearFocus()
                                 detailsArtwork = artwork
@@ -545,6 +563,11 @@ internal fun UniversalSearchContent(
             shownArtwork = detailsArtwork,
             artistPhotos = artistPhotos,
             preparing = preparingKey == detail.stableKey,
+            extraActions = {
+                if (tools != null) detail.musicItem()?.let { item ->
+                    SearchTrackMenu(tools, item, detail, onOpenArtist, onOpenAlbum) { detailsKey = null }
+                }
+            },
             onDismiss = { detailsKey = null },
             onAction = { action ->
                 detailsKey = null
@@ -774,6 +797,7 @@ private fun ResultRow(
     preferredArtwork: String?,
     preparing: Boolean,
     featured: Boolean,
+    tools: SearchTrackTools?,
     onDetails: (String?) -> Unit,
 ) {
     val action = result.primarySearchAction
@@ -869,6 +893,7 @@ private fun ResultRow(
             val detail = result.musicMetadata.joinToString(" · ")
             if (detail.isNotEmpty()) SearchRowDetail(detail, maxLines = 1)
         }
+        if (tools != null) result.musicItem()?.let { SearchHeart(tools, it) }
         if (preparing) {
             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
         } else if (duration != null) {

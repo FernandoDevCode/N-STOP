@@ -147,6 +147,7 @@ fun NowPlayingScreen(
     onNavigateToArtist: (id: String, name: String, avatarUrl: String?, focusAlbum: String?) -> Unit,
     onNavigateToAlbum: (albumId: String, name: String, artUrl: String?, artistName: String) -> Unit,
     viewModel: NowPlayingViewModel = hiltViewModel(),
+    onEqualizer: () -> Unit = {},
 ) {
     val view = androidx.compose.ui.platform.LocalView.current
     val window = (view.context as? android.app.Activity)?.window
@@ -164,7 +165,7 @@ fun NowPlayingScreen(
         bars?.isAppearanceLightNavigationBars = false
     }
     MaterialTheme(colorScheme = com.stash.core.ui.theme.StashDarkColorScheme) {
-        PlayerV7Content(onDismiss, onNavigateToArtist, onNavigateToAlbum, viewModel)
+        PlayerV7Content(onDismiss, onNavigateToArtist, onNavigateToAlbum, viewModel, onEqualizer)
     }
 }
 
@@ -175,6 +176,7 @@ private fun PlayerV7Content(
     onNavigateToArtist: (id: String, name: String, avatarUrl: String?, focusAlbum: String?) -> Unit,
     onNavigateToAlbum: (albumId: String, name: String, artUrl: String?, artistName: String) -> Unit,
     viewModel: NowPlayingViewModel,
+    onEqualizer: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val track = uiState.currentTrack
@@ -797,7 +799,31 @@ private fun PlayerV7Content(
         }
         if (useV8) {
             Box(Modifier.fillMaxSize().padding(bottom = navBarInset).statusBarsPadding()) {
+                val credits = remember(track?.artist, track?.albumArtist) {
+                    track?.let { it.artist.ifBlank { it.albumArtist }.splitArtistCredits() }.orEmpty()
+                }
+                var choosing by remember(track?.id, track?.youtubeId) { mutableStateOf(false) }
+                if (choosing) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { choosing = false },
+                        text = {
+                            Column {
+                                credits.forEach { name ->
+                                    TextButton(onClick = { choosing = false; viewModel.onTrackInfoTapped(name) }) {
+                                        Text(name)
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.nostop_np_cancel)) }
+                        },
+                    )
+                }
                 V8PlayerSurface(uiState, playerPosition, viewModel, onDismiss,
+                    onArtist = {
+                        if (credits.size > 1) choosing = true else viewModel.onTrackInfoTapped(credits.firstOrNull())
+                    },
                     onMenu = { showOptionsSheet = true }, onFailure = { useClassicPlayer = true },
                     cover = { coverModifier, image ->
                         SwipeableArt(trackKey = track?.let { it.id to uiState.currentIndex },
@@ -813,7 +839,7 @@ private fun PlayerV7Content(
                     PlayerV7Menu(expanded = showOptionsSheet, onExpanded = { showOptionsSheet = it },
                         actions = menuActions(emptySet(), actionCtx), visualState = visualState,
                         accent = dynamicProgress, onAction = onAction,
-                        onTimer = { showSleepTimerSheet = true }, onAudio = { showSignalPath = true },
+                        onEqualizer = onEqualizer, onTimer = { showSleepTimerSheet = true }, onAudio = { showSignalPath = true },
                         showTrigger = false, onClassicPlayer = { useClassicPlayer = true })
                 }
             }
@@ -823,7 +849,7 @@ private fun PlayerV7Content(
                 PlayerV7Menu(expanded = showOptionsSheet, onExpanded = { showOptionsSheet = it },
                     actions = menuActions(emptySet(), actionCtx), visualState = visualState,
                     accent = dynamicProgress, onAction = onAction,
-                    onTimer = { showSleepTimerSheet = true }, onAudio = { showSignalPath = true })
+                    onEqualizer = onEqualizer, onTimer = { showSleepTimerSheet = true }, onAudio = { showSignalPath = true })
             }
             if (room != null) com.stash.feature.nowplaying.listen.SessionBar(
                 room = room, onClick = { showSession = true }, modifier = Modifier.padding(horizontal = 24.dp))

@@ -50,4 +50,5 @@
     <string name="sonora_find_translation">Find a translation online</string>
     <string name="sonora_translation_term">lyrics translation</string>
     <string name="sonora_no_browser">No browser available</string>
+    <string name="sonora_equalizer_shortcut">Equalizer</string>
 </resources>
