@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -77,10 +78,13 @@ class CrashReporterTest {
         worker.start()
         assertTrue("worker did not complete", latch.await(2, TimeUnit.SECONDS))
 
-        // File should be on disk and contain our marker.
+        // Keep the exception type for diagnosis without persisting private messages.
         val latest = store.latestCrashFile()
         assertNotNull("expected a crash file to be written", latest)
-        assertTrue(latest!!.readText().contains("install-test-marker"))
+        val report = latest!!.readText()
+        assertTrue(report.contains(boom.javaClass.name))
+        assertTrue(report.contains("at " + boom.stackTrace.first().className + "."))
+        assertFalse(report.contains("install-test-marker"))
 
         // Previous handler should have been called with the same throwable.
         assertSame(boom, delegated.get())
@@ -126,7 +130,10 @@ class CrashReporterTest {
 
         val latest = store.latestCrashFile()
         assertNotNull(latest)
-        assertTrue(latest!!.readText().contains("no-prev-handler"))
+        val report = latest!!.readText()
+        assertTrue(report.contains(boom.javaClass.name))
+        assertTrue(report.contains("at " + boom.stackTrace.first().className + "."))
+        assertFalse(report.contains("no-prev-handler"))
     }
 
     @Test fun `cacheDir starts empty`() {
