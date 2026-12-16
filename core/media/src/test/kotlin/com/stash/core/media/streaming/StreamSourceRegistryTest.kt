@@ -1,5 +1,7 @@
 package com.stash.core.media.streaming
 
+import com.stash.data.download.preview.StreamAccessException
+import com.stash.data.download.preview.StreamAccessReason
 import com.google.common.truth.Truth.assertThat
 import com.stash.core.data.db.entity.TrackEntity
 import com.stash.core.data.prefs.StreamingPreference
@@ -158,7 +160,7 @@ class StreamSourceRegistryTest {
     }
 
     @Test
-    fun `youtube timeout is reported as a miss not a cancellation`() = runTest {
+    fun `registry timeout keeps its cause without cancelling the consumer`() = runTest {
         coEvery { youtube.resolve(any(), any()) } coAnswers {
             delay(LazyResolvingDataSource.RESOLVE_DEADLINE_MS * 2)
             null
@@ -166,8 +168,7 @@ class StreamSourceRegistryTest {
         val outcome = runCatching {
             registry(StandardTestDispatcher(testScheduler)).resolve(track())
         }
-        assertThat(outcome.exceptionOrNull()).isNull()
-        assertThat(outcome.getOrNull()).isNull()
+        assertThat((outcome.exceptionOrNull() as? StreamAccessException)?.reason).isEqualTo(StreamAccessReason.TIMEOUT)
         assertThat(log.recentResolves().single().servedBy).isEqualTo("none (timed out)")
         verifyNoExcludedSources()
     }
@@ -195,5 +196,17 @@ class StreamSourceRegistryTest {
         coVerify(exactly = 1) { youtube.resolve(any(), any()) }
         coEvery { youtube.resolve(any(), any()) } returns stream()
         assertThat(resolver.resolve(selected)).isNotNull()
+    }
+
+    @Test fun accessDenialReachesConsumerWithoutPoisoningNextSelection() = runTest {
+        val denied = StreamAccessException(
+            StreamAccessReason.AUTHENTICATION,
+        )
+        val registry = registry(StandardTestDispatcher(testScheduler))
+        val row = track().copy(youtubeId = "ABCDEFGHIJK")
+        coEvery { youtube.resolve(any(), any()) } throws denied andThen stream()
+        val error = runCatching { registry.resolve(row) }.exceptionOrNull()
+        assertThat(error).isSameInstanceAs(denied)
+        assertThat(registry.resolve(row)).isNotNull()
     }
 }

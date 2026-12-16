@@ -121,4 +121,38 @@ class InnerTubeClientVariantOrderTest {
         repeat(3) { server.takeRequest() }
         assertThat(server.takeRequest().getHeader("X-YouTube-Client-Name")).isEqualTo(InnerTubeVariant.VISIONOS.clientNameId)
     }
+
+    @Test fun httpDenialCannotBecomeAFormatMiss() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setBody(served))
+        val error = runCatching { client.playerForAudio("vid1", firstDirectUrl) }.exceptionOrNull()
+        assertThat((error as? InnerTubeClient.AudioAccessDenied)?.loginRequired).isTrue()
+        assertThat(server.requestCount).isEqualTo(1)
+    }
+
+    @Test fun transportFailureDiffersFromOkWithoutFormats() = runBlocking {
+        repeat(InnerTubeClient.AUDIO_VARIANT_ORDER.size) { server.enqueue(MockResponse().setResponseCode(503)) }
+        val error = runCatching { client.playerForAudio("vid1", firstDirectUrl) }.exceptionOrNull()
+        assertThat(error).isInstanceOf(java.io.IOException::class.java)
+        repeat(InnerTubeClient.AUDIO_VARIANT_ORDER.size) { server.enqueue(MockResponse().setBody(noFormats)) }
+        assertThat(client.playerForAudio("vid1", firstDirectUrl)).isNull()
+    }
+
+    @Test fun rateLimitAndUnplayableAreNotAuthenticationOrTechnicalMisses() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(429))
+        server.enqueue(MockResponse().setBody(noFormats.replace("OK", "UNPLAYABLE")))
+        server.enqueue(MockResponse().setBody(served))
+        val rate = runCatching { client.playerForAudio("vid1", firstDirectUrl) }.exceptionOrNull()
+        assertThat(rate).isInstanceOf(InnerTubeClient.AudioRateLimited::class.java)
+        val unavailable = runCatching { client.playerForAudio("vid2", firstDirectUrl) }.exceptionOrNull()
+        assertThat(unavailable).isInstanceOf(InnerTubeClient.AudioUnplayable::class.java)
+        assertThat(server.requestCount).isEqualTo(2)
+    }
+
+    @Test fun technicalFailureDoesNotInvalidateLaterSuccess() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(502))
+        server.enqueue(MockResponse().setBody(served))
+        assertThat(client.playerForAudio("vid1", firstDirectUrl)).isNotNull()
+        assertThat(server.requestCount).isEqualTo(2)
+    }
 }

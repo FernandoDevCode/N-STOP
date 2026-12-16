@@ -1,5 +1,7 @@
 package com.stash.core.media.streaming
 
+import com.stash.data.download.preview.StreamAccessException
+import com.stash.data.download.preview.StreamAccessReason
 import android.net.Uri
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
@@ -428,4 +430,16 @@ class RefreshingDataSourceFactoryTest {
         DataSpec(Uri.EMPTY),
         body.toByteArray(),
     )
+
+    @Test fun renewalDenialIsPreservedAndCannotRetry() {
+        val denied = StreamAccessException(
+            StreamAccessReason.AUTHENTICATION,
+        )
+        every { fakeInner.open(any()) } throws invalidResponseCodeException(403)
+        coEvery { fakeResolver.renew("ABCDEFGHIJK", any()) } throws denied
+        val error = org.junit.Assert.assertThrows(java.io.IOException::class.java) { newSource().open(staleSpec()) }
+        assertThat(error.cause).isSameInstanceAs(denied)
+        coVerify(exactly = 1) { fakeResolver.renew(any(), any()) }
+        verify(exactly = 1) { fakeInner.open(any()) }
+    }
 }

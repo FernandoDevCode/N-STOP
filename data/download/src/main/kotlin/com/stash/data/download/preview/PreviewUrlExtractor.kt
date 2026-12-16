@@ -18,7 +18,8 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -46,7 +47,15 @@ import javax.inject.Singleton
 class NoFastStreamException(@Suppress("UNUSED_PARAMETER") videoId: String) :
     Exception("No direct audio stream")
 
-enum class StreamAccessReason { AUTHENTICATION, RESTRICTED, UNCHANGED, UNAVAILABLE }
+enum class StreamAccessReason {
+    AUTHENTICATION, RESTRICTED, RATE_LIMITED, UNPLAYABLE, UNCHANGED, UNAVAILABLE, TIMEOUT, TECHNICAL;
+
+    /** Only a local miss or technical failure may yield to a parallel operation. */
+    val terminal: Boolean get() = when (this) {
+        UNAVAILABLE, TIMEOUT, TECHNICAL -> false
+        else -> true
+    }
+}
 
 class StreamAccessException(val reason: StreamAccessReason) : Exception(reason.name)
 
@@ -58,33 +67,9 @@ internal fun rejectRepeatedAccess(url: String, rejectedUrl: String): String {
 /**
  * Extracts a direct audio stream URL from YouTube for preview playback.
  *
- * ## Strategy: InnerTube vs yt-dlp race (parallel, split concurrency)
- *
- * Both extractors run concurrently, each bounded by its own shared
- * [Semaphore] so the two pools don't starve each other:
- *
- *  - **InnerTube player API (~1-2s)**: Calls the YouTube Music player
- *    endpoint with authenticated cookies. Parses
- *    `streamingData.adaptiveFormats` for audio-only URLs. These URLs may
- *    be n-parameter throttled (~50KB/s) but that's more than enough for
- *    audio preview (Opus is ~20KB/s). Cap: 8 concurrent.
- *
- *  - **yt-dlp fallback (~15-35s)**: Heavier path using QuickJS for full
- *    signature solving. Slow but reliable, so we cap it at 2 concurrent
- *    to avoid thrashing CPU / the yt-dlp JNI surface.
- *
- * The race returns whichever extractor succeeds first:
- *  - InnerTube returns a non-null URL → cancel yt-dlp and return it.
- *  - InnerTube returns null (ciphered/geo-blocked/unavailable) or
- *    throws → await yt-dlp and return its result (throws on hard fail).
- *
- * Any non-cancellation failure in InnerTube is rescued inside the async
- * as a null result, so the race transparently falls back to yt-dlp
- * without poisoning the enclosing [coroutineScope].
- *
- * Because the InnerTube fast path succeeds for most YouTube Music
- * tracks, previews feel near-instant while preserving yt-dlp as a
- * correctness backstop.
+ * InnerTube has eight permits and gets a head start. The serialized yt-dlp
+ * subprocess joins after the grace period or a recoverable miss. Either lane
+ * can fail technically without invalidating the other. A refusal is final.
  */
 @Singleton
 class PreviewUrlExtractor @Inject constructor(
@@ -335,6 +320,24 @@ class PreviewUrlExtractor @Inject constructor(
                 scope = scope ?: CoroutineScope(currentCoroutineContext() + SupervisorJob()),
             )
 
+        private sealed interface Attempt {
+            data class Found(val url: String) : Attempt
+            data class Failed(val reason: StreamAccessReason) : Attempt
+        }
+
+        private suspend fun attempt(extract: suspend () -> String?): Attempt = try {
+            extract()?.let { Attempt.Found(it) } ?: Attempt.Failed(StreamAccessReason.UNAVAILABLE)
+        } catch (timeout: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Attempt.Failed(StreamAccessReason.TIMEOUT)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: StreamAccessException) {
+            Attempt.Failed(error.reason)
+        } catch (_: Exception) {
+            Attempt.Failed(StreamAccessReason.TECHNICAL)
+        }
+
         /**
          * Races the two extractors. InnerTube is preferred when it succeeds
          * (non-null return); otherwise yt-dlp's result wins. Each extractor
@@ -359,30 +362,46 @@ class PreviewUrlExtractor @Inject constructor(
             // in 1.1 s, the old coroutineScope waited 14.2 s for the cancelled yt-dlp
             // child, and the user heard the track 14 s after the tap.
             val inner = scope.async {
-                itSem.withPermit {
-                    // A refusal must never be downgraded to a format miss.
-                    runCatching { innerTubeExtract(videoId) }
-                        .getOrElse { t ->
-                            if (t is CancellationException || t is StreamAccessException) throw t
-                            null
-                        }
-                }
+                itSem.withPermit { attempt { innerTubeExtract(videoId) } }
             }
-            // yt-dlp joins late: after the grace period without an InnerTube answer, or
-            // at once when InnerTube fails fast. A track InnerTube serves never spawns
-            // the Python process at all.
             val yt = scope.async(start = CoroutineStart.LAZY) {
-                ytSem.withPermit { ytDlpExtract(videoId) }
+                ytSem.withPermit { attempt { ytDlpExtract(videoId) } }
             }
             try {
                 val quick = withTimeoutOrNull(ytDlpGraceMs) { inner.await() }
-                if (quick != null) return quick
-                if (inner.isCompleted) return inner.await() ?: yt.await()
-                yt.start()
-                return select<String?> {
-                    inner.onAwait { it }
-                    yt.onAwait { it }
-                } ?: yt.await()
+                val (first, other) = if (quick != null || inner.isCompleted) {
+                    (quick ?: inner.await()) to yt
+                } else {
+                    yt.start()
+                    select<Pair<Attempt, Deferred<Attempt>>> {
+                        inner.onAwait { it to yt }
+                        yt.onAwait { it to inner }
+                    }
+                }
+                val miss = when (first) {
+                    is Attempt.Found -> {
+                        // A refusal already delivered by the sibling takes precedence.
+                        if (other.isCompleted) {
+                            val sibling = other.await()
+                            if (sibling is Attempt.Failed && sibling.reason.terminal) {
+                                throw StreamAccessException(sibling.reason)
+                            }
+                        }
+                        return first.url
+                    }
+                    is Attempt.Failed -> first.reason
+                }
+                if (miss.terminal) throw StreamAccessException(miss)
+                val second = other.await()
+                if (second is Attempt.Found) return second.url
+                // Preserve a technical failure if the other lane only lacked a format.
+                val reason = (second as Attempt.Failed).reason
+                throw StreamAccessException(when {
+                    reason.terminal -> reason
+                    miss == StreamAccessReason.TIMEOUT -> miss
+                    reason == StreamAccessReason.UNAVAILABLE -> miss
+                    else -> reason
+                })
             } finally {
                 // The race lanes run independently so returning a winner never waits
                 // for a slow subprocess to die. A cancelled race also stops both lanes.
@@ -591,7 +610,7 @@ class PreviewUrlExtractor @Inject constructor(
     /**
      * Fast path: extract stream URL via InnerTube player API.
      *
-     * Calls `/youtubei/v1/player` with the user's YouTube session cookies.
+     * Uses the audio client selected by InnerTubeClient and its session policy.
      * Parses `streamingData.adaptiveFormats` for audio-only formats with
      * direct `url` fields (not `signatureCipher`).
      *
@@ -599,18 +618,23 @@ class PreviewUrlExtractor @Inject constructor(
      * unavailable, etc.).
      */
     private suspend fun extractViaInnerTube(videoId: String, lowestQuality: Boolean = false): String? {
-        return withTimeoutOrNull(INNERTUBE_TIMEOUT_MS) {
-
-            val stream = try {
+        return try {
+            withTimeout(INNERTUBE_TIMEOUT_MS) {
                 innerTubeClient.playerForAudio(videoId) { response, streamPot ->
                     acceptPlayableUrl(videoId, response, streamPot, lowestQuality)
-                }
-            } catch (denied: InnerTubeClient.AudioAccessDenied) {
-                throw StreamAccessException(
-                    if (denied.loginRequired) StreamAccessReason.AUTHENTICATION else StreamAccessReason.RESTRICTED,
-                )
-            } ?: return@withTimeoutOrNull null
-            stream.url
+                }?.url
+            }
+        } catch (timeout: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            throw StreamAccessException(StreamAccessReason.TIMEOUT)
+        } catch (denied: InnerTubeClient.AudioAccessDenied) {
+            throw StreamAccessException(
+                if (denied.loginRequired) StreamAccessReason.AUTHENTICATION else StreamAccessReason.RESTRICTED,
+            )
+        } catch (_: InnerTubeClient.AudioRateLimited) {
+            throw StreamAccessException(StreamAccessReason.RATE_LIMITED)
+        } catch (_: InnerTubeClient.AudioUnplayable) {
+            throw StreamAccessException(StreamAccessReason.UNPLAYABLE)
         }
     }
 

@@ -1,5 +1,6 @@
 package com.stash.core.media.streaming
 
+import com.stash.data.download.preview.StreamAccessException
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
@@ -155,7 +156,9 @@ internal class QueueLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val error = loadErrorInfo.exception
         if (error is OfflineStreamException ||
-            generateSequence<Throwable>(error) { it.cause }.take(6).any { it is java.io.FileNotFoundException }
+            generateSequence<Throwable>(error) { it.cause }.take(6).any {
+                it is java.io.FileNotFoundException || it is StreamAccessException && it.reason.terminal
+            }
         ) return androidx.media3.common.C.TIME_UNSET
         return super.getRetryDelayMsFor(loadErrorInfo)
     }

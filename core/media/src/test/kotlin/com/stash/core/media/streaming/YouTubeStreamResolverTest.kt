@@ -1,5 +1,7 @@
 package com.stash.core.media.streaming
 
+import com.stash.data.download.preview.StreamAccessException
+import com.stash.data.download.preview.StreamAccessReason
 import com.google.common.truth.Truth.assertThat
 import com.stash.core.data.db.entity.TrackEntity
 import com.stash.data.download.preview.PreviewUrlExtractor
@@ -30,7 +32,8 @@ class YouTubeStreamResolverTest {
         coEvery { extractor.extractStreamUrl(videoId, true, false) } throws java.io.IOException("Unavailable")
         val resolver = YouTubeStreamResolver(extractor, ytMusic, policy())
 
-        org.junit.Assert.assertNull(resolver.resolve(trackWithYoutubeId(videoId)))
+        val failure = runCatching { resolver.resolve(trackWithYoutubeId(videoId)) }.exceptionOrNull()
+        assertThat((failure as? StreamAccessException)?.reason).isEqualTo(StreamAccessReason.TECHNICAL)
 
         coVerify(exactly = 1) { extractor.extractStreamUrl(videoId, true, false) }
         coVerify(exactly = 0) { ytMusic.searchCanonicalVideoId(any(), any()) }
@@ -88,27 +91,20 @@ class YouTubeStreamResolverTest {
         }
     }
 
-    /**
-     * Regression lock for the existing timeout behaviour: a genuine
-     * extraction stall past `YT_RESOLVE_TIMEOUT_MS` (35s) still
-     * surfaces as null (and upstream as `NotAvailable`), separate
-     * from a cancellation. Catches the case where the CE-rethrow
-     * fix accidentally turns `withTimeoutOrNull` into `withTimeout`.
-     * `runTest`'s virtual time skips the real 35-60s wait.
-     */
     @Test
-    fun resolve_returnsNull_onGenuineExtractionTimeout() = runTest {
+    fun resolve_preservesTimeoutOfActiveExtraction() = runTest {
         val extractor: PreviewUrlExtractor = mockk()
         val ytMusic: YTMusicApiClient = mockk()
-        coEvery { extractor.extractStreamUrlViaYtDlp(any()) } coAnswers {
+        coEvery { extractor.extractStreamUrl(any(), true, false) } coAnswers {
             delay(60_000)
             "unreachable"
         }
         val resolver = YouTubeStreamResolver(extractor, ytMusic, policy())
         val track = trackWithYoutubeId("abc123def45")
 
-        val result = resolver.resolve(track)
-        assertThat(result).isNull()
+        val error = runCatching { resolver.resolve(track) }.exceptionOrNull()
+        assertThat((error as? StreamAccessException)?.reason).isEqualTo(StreamAccessReason.TIMEOUT)
+        assertThat(testScheduler.currentTime).isEqualTo(35_000L)
     }
 
     /**

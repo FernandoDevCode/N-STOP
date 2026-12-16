@@ -215,6 +215,8 @@ class InnerTubeClient @Inject constructor(
     private val poTokenMinter: PoTokenMinter = PoTokenMinter.None,
 ) {
     class AudioAccessDenied(val loginRequired: Boolean) : Exception()
+    class AudioRateLimited : Exception()
+    class AudioUnplayable : Exception()
 
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json".toMediaType()
@@ -485,7 +487,14 @@ class InnerTubeClient @Inject constructor(
         videoId: String,
         variant: InnerTubeVariant = InnerTubeVariant.WEB_REMIX,
         poTokens: PoTokenPair? = null,
-    ): JsonObject? = withContext(Dispatchers.IO) {
+    ): JsonObject? = requestPlayer(videoId, variant, poTokens, cancellable = false).body
+
+    private suspend fun requestPlayer(
+        videoId: String,
+        variant: InnerTubeVariant,
+        poTokens: PoTokenPair?,
+        cancellable: Boolean,
+    ): RequestOutcome = withContext(Dispatchers.IO) {
         val cookie = tokenManager.getYouTubeCookie()
         // Minting is the audio path's business (playerForAudio); metadata callers pass nothing and get nothing.
         val playerToken = if (variant.acceptsPoToken) poTokens?.playerToken else null
@@ -496,7 +505,7 @@ class InnerTubeClient @Inject constructor(
             put("racyCheckOk", true)
             playerToken?.let { put("serviceIntegrityDimensions", buildJsonObject { put("poToken", it) }) }
         }
-        executeRequest("${apiBaseOverride ?: variant.apiBase}/player", body, cookie, variant)
+        executeRequestWithStatus("${apiBaseOverride ?: variant.apiBase}/player", body, cookie, variant, cancellable)
     }
 
     /**
@@ -555,19 +564,25 @@ class InnerTubeClient @Inject constructor(
         // The client that last served goes first: YouTube blocks clients one policy
         // change at a time, and a working day should cost one request, not a hunt.
         val order = listOfNotNull(lastAudioWinner) + AUDIO_VARIANT_ORDER.filterNot { it == lastAudioWinner }
+        var technicalFailure = false
         for (variant in order) {
-            val response = runCatching { player(videoId, variant, poTokens) }
-                .onFailure {
-                    if (it is kotlinx.coroutines.CancellationException) throw it
-                    Log.w(TAG, "playerForAudio variant=$variant outcome=exception")
-                }
-                .getOrNull()
-                ?: continue
-            val status = response.navigatePath("playabilityStatus", "status")?.asString()
-            when (status) {
+            val outcome = requestPlayer(videoId, variant, poTokens, cancellable = true)
+            when (outcome.statusCode) {
+                401 -> throw AudioAccessDenied(loginRequired = true)
+                403 -> throw AudioAccessDenied(loginRequired = false)
+                429 -> throw AudioRateLimited()
+            }
+            val response = outcome.body
+            when (response?.navigatePath("playabilityStatus", "status")?.asString()) {
                 "LOGIN_REQUIRED" -> throw AudioAccessDenied(loginRequired = true)
                 "AGE_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED", "CONTENT_CHECK_REQUIRED" ->
                     throw AudioAccessDenied(loginRequired = false)
+                "UNPLAYABLE" -> throw AudioUnplayable()
+                "OK" -> Unit
+                else -> {
+                    technicalFailure = true
+                    continue
+                }
             }
             if (!hasDirectAudioUrl(response)) {
                 Log.d(TAG, "playerForAudio variant=$variant outcome=no_url")
@@ -585,6 +600,7 @@ class InnerTubeClient @Inject constructor(
             lastAudioWinner = variant
             return AudioStream(url, response, variant)
         }
+        if (technicalFailure) throw java.io.IOException("Audio request failed")
         return null
     }
 

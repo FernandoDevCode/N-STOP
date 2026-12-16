@@ -1,5 +1,7 @@
 package com.stash.core.media.streaming
 
+import com.stash.data.download.preview.StreamAccessException
+import com.stash.data.download.preview.StreamAccessReason
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -246,7 +248,9 @@ class LazyResolvingDataSource(
     private fun blocking(block: suspend () -> StreamUrl?): StreamUrl? = try {
         runBlocking { withTimeout(resolveDeadlineMs) { block() } }
     } catch (_: TimeoutCancellationException) {
-        throw IOException("stream access deadline")
+        throw IOException("stream access deadline", StreamAccessException(StreamAccessReason.TIMEOUT))
+    } catch (failure: StreamAccessException) {
+        throw IOException("stream access failed", failure)
     } catch (interrupted: InterruptedException) {
         Thread.currentThread().interrupt()
         throw java.io.InterruptedIOException("stream access interrupted")

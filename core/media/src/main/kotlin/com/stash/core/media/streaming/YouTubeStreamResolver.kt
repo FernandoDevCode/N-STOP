@@ -3,6 +3,8 @@ package com.stash.core.media.streaming
 import com.stash.core.data.recording.knownRecordingVideoId
 import com.stash.core.data.recording.recordingTarget
 import com.stash.data.download.preview.StreamAccessException
+import com.stash.data.download.preview.StreamAccessReason
+import com.stash.data.download.preview.NoFastStreamException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import com.stash.core.common.ArtUrlUpgrader
@@ -102,10 +104,12 @@ class YouTubeStreamResolver @Inject constructor(
             throw cancel
         } catch (known: StreamAccessException) {
             throw known
+        } catch (_: NoFastStreamException) {
+            return null
         } catch (_: Exception) {
-            null
-        } ?: return null
-        if (url == rejected) return null
+            throw StreamAccessException(StreamAccessReason.TECHNICAL)
+        } ?: throw StreamAccessException(StreamAccessReason.TIMEOUT)
+        if (url == rejected) throw StreamAccessException(StreamAccessReason.UNCHANGED)
         return StreamUrl(
             url = url,
             expiresAtMs = parseExpireMs(url) ?: (System.currentTimeMillis() + DEFAULT_TTL_MS),

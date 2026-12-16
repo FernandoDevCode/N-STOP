@@ -1,5 +1,7 @@
 package com.stash.core.media.streaming
 
+import com.stash.data.download.preview.StreamAccessException
+import com.stash.data.download.preview.StreamAccessReason
 import android.net.Uri
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
@@ -278,5 +280,19 @@ class LazyResolvingDataSourceTest {
 
         verify { httpSource.read(any(), 0, 4) }
         verify { httpSource.close() }
+    }
+
+    @Test fun accessDenialSurvivesLazyOpenAndStopsAutomaticRetries() {
+        val denied = StreamAccessException(
+            StreamAccessReason.RESTRICTED,
+        )
+        val uri = stashResolveUri(0L, "ABCDEFGHIJK", "Fixture", "Artist")
+        coEvery { urlCache.readAccess(any()) } returns null
+        coEvery { resolver.resolve(any(), any(), any()) } throws denied
+        val error = assertThrows(IOException::class.java) { source().open(DataSpec.Builder().setUri(uri).build()) }
+        assertThat(error.cause).isSameInstanceAs(denied)
+        val info = androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo(mockk(), mockk(), error, 1)
+        assertThat(QueueLoadErrorPolicy().getRetryDelayMsFor(info)).isEqualTo(androidx.media3.common.C.TIME_UNSET)
+        verify(exactly = 0) { httpSource.open(any()) }
     }
 }

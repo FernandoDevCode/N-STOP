@@ -1,5 +1,7 @@
 package com.stash.core.media.streaming
 
+import com.stash.data.download.preview.StreamAccessException
+import com.stash.data.download.preview.StreamAccessReason
 import com.stash.core.data.recording.knownRecordingVideoId
 import com.stash.data.download.prefs.StreamingQualityPreferences
 import com.stash.core.data.db.entity.TrackEntity
@@ -18,7 +20,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withTimeout
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -119,27 +121,28 @@ class StreamSourceRegistry internal constructor(
         allowYtDlp: Boolean,
     ): StreamUrl? {
         val start = System.nanoTime()
-        var servedBy = "none (all missed)"
+        fun record(outcome: String) = diagnosticsLog.recordResolve(
+            track.id, outcome, (System.nanoTime() - start) / 1_000_000L, false,
+        )
         val result = try {
-            withTimeoutOrNull(LazyResolvingDataSource.RESOLVE_DEADLINE_MS) {
-                try {
-                    if (allowYouTube) youtube.resolve(track, allowYtDlp) else null
-                } catch (timeout: TimeoutCancellationException) {
-                    servedBy = "none (timed out)"
-                    throw timeout
-                }
+            withTimeout(LazyResolvingDataSource.RESOLVE_DEADLINE_MS) {
+                if (allowYouTube) youtube.resolve(track, allowYtDlp) else null
             }
         } catch (timeout: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            null
+            record("none (timed out)")
+            throw StreamAccessException(StreamAccessReason.TIMEOUT)
         } catch (cancel: CancellationException) {
             throw cancel
+        } catch (failure: StreamAccessException) {
+            currentCoroutineContext().ensureActive()
+            record("none (${failure.reason.name})")
+            throw failure
         } catch (_: Exception) {
             null
         }
         currentCoroutineContext().ensureActive()
-        diagnosticsLog.recordResolve(track.id, if (result == null) servedBy else "youtube",
-            (System.nanoTime() - start) / 1_000_000L, false)
+        record(if (result == null) "none (all missed)" else "youtube")
         return result
     }
 }

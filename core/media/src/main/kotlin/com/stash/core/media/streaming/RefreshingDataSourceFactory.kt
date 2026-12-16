@@ -1,5 +1,6 @@
 package com.stash.core.media.streaming
 
+import com.stash.data.download.preview.StreamAccessException
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -107,6 +108,8 @@ class RefreshingDataSource(
                     result.takeIf { stillSelected(videoId) }
                 }
             }
+        } catch (failure: StreamAccessException) {
+            throw IOException("stream renewal failed", failure)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             throw java.io.InterruptedIOException("stream access interrupted")

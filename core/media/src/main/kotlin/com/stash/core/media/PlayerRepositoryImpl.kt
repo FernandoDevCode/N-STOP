@@ -2198,7 +2198,9 @@ class PlayerRepositoryImpl @Inject constructor(
                 StreamAccessReason.AUTHENTICATION -> PlaybackFailure.AUTH_REQUIRED
                 StreamAccessReason.RESTRICTED -> PlaybackFailure.RESTRICTED
                 StreamAccessReason.UNCHANGED -> PlaybackFailure.EXPIRED
-                StreamAccessReason.UNAVAILABLE -> PlaybackFailure.UNKNOWN
+                StreamAccessReason.TIMEOUT, StreamAccessReason.TECHNICAL,
+                StreamAccessReason.RATE_LIMITED -> PlaybackFailure.INCOMPLETE
+                StreamAccessReason.UNAVAILABLE, StreamAccessReason.UNPLAYABLE -> PlaybackFailure.UNKNOWN
             })
         } catch (_: Exception) {
             StreamRoutingResult.Failure(PlaybackFailure.UNKNOWN)
@@ -2884,8 +2886,9 @@ class PlayerRepositoryImpl @Inject constructor(
                     // 403/410 already spent their one identity-checked renewal in the data source.
                     val offlinePlaceholder = scheme == STASH_RESOLVE_SCHEME && !connectivity.isConnected()
                     val exhausted = offlinePlaceholder || generateSequence<Throwable>(error) { it.cause }.take(8).any {
-                        it is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException &&
-                            (it.responseCode == 403 || it.responseCode == 410)
+                        (it is StreamAccessException && it.reason.terminal) ||
+                            (it is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException &&
+                                (it.responseCode == 403 || it.responseCode == 410))
                     }
                     val verdict = cascadeGuard.onError(if (exhausted) null else current?.mediaId)
                     note("STREAMING_CASCADE → $verdict")

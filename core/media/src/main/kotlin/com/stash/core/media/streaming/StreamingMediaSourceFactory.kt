@@ -83,7 +83,7 @@ class StreamingMediaSourceFactory @Inject constructor(
                 CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR or
                     CacheDataSource.FLAG_BLOCK_ON_CACHE,
             )
-        return DefaultMediaSourceFactory(cachedFactory)
+        return DefaultMediaSourceFactory(cachedFactory).setLoadErrorHandlingPolicy(QueueLoadErrorPolicy())
     }
 
     /**
