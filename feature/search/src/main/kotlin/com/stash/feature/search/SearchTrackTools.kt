@@ -26,6 +26,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 internal fun UniversalSearchResult.musicItem(): TrackItem? {
@@ -33,6 +34,8 @@ internal fun UniversalSearchResult.musicItem(): TrackItem? {
     return TrackItem(exactPlaybackVideoId() ?: return null, title, subtitle.orEmpty(),
         (durationMs ?: 0L) / 1000.0, artworkUrl, album = release?.title, explicit = isExplicit.takeIf { explicitKnown })
 }
+
+internal data class SearchMembership(val liked: Boolean, val importedOnly: Boolean)
 
 @HiltViewModel
 internal class SearchTrackTools @Inject constructor(
@@ -48,7 +51,9 @@ internal class SearchTrackTools @Inject constructor(
     val errors = MutableSharedFlow<String>(extraBufferCapacity = 2)
     private val pending = mutableStateMapOf<String, Boolean>()
     fun busy(id: String) = pending.containsKey(id)
-    fun membership(id: String) = tracks.observeLikeStateByYoutubeId(id)
+    fun membership(id: String) = tracks.observeLikeStateByYoutubeId(id).map { row ->
+        SearchMembership(row?.isLikedInSonora == true, row?.importedLiked == true && row.stashLikedAt == null)
+    }
 
     fun changeLike(item: TrackItem, liked: Boolean) {
         if (busy(item.videoId)) return
@@ -88,9 +93,9 @@ internal class SearchTrackTools @Inject constructor(
 internal fun SearchHeart(tools: SearchTrackTools, item: TrackItem) {
     val membership = remember(tools, item.videoId) { tools.membership(item.videoId) }
     val state by membership.collectAsStateWithLifecycle(initialValue = null)
-    val liked = state?.isLikedInSonora == true
-    val importedOnly = state?.importedLiked == true && state?.stashLikedAt == null
-    IconButton(enabled = !tools.busy(item.videoId), onClick = {
+    val liked = state?.liked == true
+    val importedOnly = state?.importedOnly == true
+    IconButton(enabled = state != null && !tools.busy(item.videoId), onClick = {
         if (importedOnly) tools.errors.tryEmit("Curtida importada. Gerencie a origem em Curtidas.")
         else tools.changeLike(item, !liked)
     }) {
@@ -115,6 +120,7 @@ internal fun SearchTrackMenu(
     @Composable fun option(label: String, action: () -> Unit) {
         TextButton(onClick = { close(); action() }) { Text(label) }
     }
+    SearchHeart(tools, item)
     option("Tocar a seguir") { tools.delegate.playNext(item) }
     option("Adicionar à fila") { tools.delegate.addToQueue(item) }
     option("Salvar em playlist") { tools.saveItem = item }
@@ -136,7 +142,11 @@ internal fun SearchTrackMenu(
     option("Compartilhar") {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${item.videoId}")
-        context.startActivity(Intent.createChooser(send, null))
+        try {
+            context.startActivity(Intent.createChooser(send, null))
+        } catch (_: android.content.ActivityNotFoundException) {
+            tools.errors.tryEmit("Não há um aplicativo disponível para compartilhar.")
+        }
     }
     option("Baixar") { tools.delegate.downloadTrack(item) }
 }

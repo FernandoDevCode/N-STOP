@@ -237,6 +237,8 @@ internal fun parseArtistsCarousel(carousel: JsonObject): List<ArtistSummary> {
     }
 }
 
+private val artistPlaylistId = Regex("VL[A-Za-z0-9_-]{2,250}")
+
 /** Preserve server order and keep equal headings separate. Only expose known destinations. */
 internal fun parseArtistShelf(title: String, shelf: JsonObject): ArtistShelf? {
     if (title.isBlank()) return null
@@ -254,7 +256,7 @@ internal fun parseArtistShelf(title: String, shelf: JsonObject): ArtistShelf? {
         val type = watch?.navigatePath("watchEndpointMusicSupportedConfigs", "watchEndpointMusicConfig",
             "musicVideoType")?.asString()
         val (id, kind) = when {
-            browse != null && browse.matches(Regex("VL[A-Za-z0-9_-]{2,250}")) &&
+            browse != null && artistPlaylistId.matches(browse) &&
                 !browse.startsWith("VLRD") -> browse to ArtistShelfEntry.Kind.PLAYLIST
             browse != null && browse.startsWith("MPRE") -> browse to ArtistShelfEntry.Kind.ALBUM
             video != null && com.stash.core.model.YouTubeVideoId.isValid(video) &&

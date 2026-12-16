@@ -321,7 +321,10 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val density = LocalDensity.current
             val measurer = rememberTextMeasurer()
-            val tabs = VisualPage.entries.map { it as VisualPage? } + if (onLiked != null) listOf(null) else emptyList()
+            val tabs = buildList<VisualPage?> {
+                addAll(VisualPage.entries)
+                if (onLiked != null) add(null)
+            }
             val availableLabelWidth = with(density) { ((maxWidth - 16.dp) / tabs.size).roundToPx() }
             Row(Modifier.fillMaxWidth().height(VisualDesign.Size.Chrome).clipToBounds()
                 .then(if (backgroundVisible) Modifier.background(VisualDesign.navigationSurface()) else Modifier).padding(horizontal = VisualDesign.Space.Small)) {

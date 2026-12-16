@@ -521,12 +521,6 @@ class ArtistProfileViewModel @Inject constructor(
             }
     }
 
-    /**
-     * Re-runs the cache subscription after a cold-miss failure. The screen
-     * calls this from its error-card "Retry" button. Flips status back to
-     * [ArtistProfileStatus.Loading] before relaunching so the error card
-     * disappears while the new subscription is in flight.
-     */
     internal suspend fun playlistSongs(id: String) = ytMusic.getPlaylistTracks(id, maxPages = 4)
 
     private var shelfPlayback: Job? = null
@@ -550,6 +544,12 @@ class ArtistProfileViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Re-runs the cache subscription after a cold-miss failure. The screen
+     * calls this from its error-card "Retry" button. Flips status back to
+     * [ArtistProfileStatus.Loading] before relaunching so the error card
+     * disappears while the new subscription is in flight.
+     */
     fun retry() {
         cacheJob?.cancel()
         _uiState.update { it.copy(status = ArtistProfileStatus.Loading) }
