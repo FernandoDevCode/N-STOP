@@ -43,4 +43,5 @@ data class TrackItem(
     val explicit: Boolean? = null,
     /** Release year of the selected Spotify catalog edition, if known. */
     val spotifyReleaseYear: String? = null,
+    val isrc: String? = null,
 )

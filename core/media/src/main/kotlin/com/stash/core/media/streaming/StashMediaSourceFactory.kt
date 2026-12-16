@@ -1,5 +1,6 @@
 package com.stash.core.media.streaming
 
+import com.stash.data.download.preview.StreamAccessException
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
@@ -10,6 +11,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.stash.core.data.db.dao.TrackDao
 
@@ -45,10 +47,12 @@ class StashMediaSourceFactory(
     resolver: StreamSourceRegistry,
     urlCache: StreamUrlCache,
     trackDao: TrackDao,
+    networkAvailable: () -> Boolean = ConnectivityMonitor(context)::isConnected,
 ) : MediaSource.Factory {
 
     private val localDataSourceFactory = DefaultDataSource.Factory(context)
     private val localFactory = DefaultMediaSourceFactory(localDataSourceFactory)
+        .setLoadErrorHandlingPolicy(QueueLoadErrorPolicy())
 
     internal val jioSaavnHttpClient = httpClient.newBuilder()
         .followRedirects(false)
@@ -66,6 +70,7 @@ class StashMediaSourceFactory(
         DataSource.Factory {
             LazyResolvingDataSource(
                 resolver = resolver,
+                networkAvailable = networkAvailable,
                 urlCache = urlCache,
                 trackDao = trackDao,
                 httpDelegate = {
@@ -80,6 +85,7 @@ class StashMediaSourceFactory(
             )
         }
     private val lazyFactory = DefaultMediaSourceFactory(lazyDataSourceFactory)
+        .setLoadErrorHandlingPolicy(QueueLoadErrorPolicy())
 
     override fun setDrmSessionManagerProvider(
         provider: DrmSessionManagerProvider,
@@ -137,4 +143,23 @@ class StashMediaSourceFactory(
 
     private fun MediaItem.exactYouTubeId(): String? =
         mediaMetadata.extras?.getString(StreamingMediaSourceFactory.EXTRA_EXACT_YOUTUBE_ID)
+}
+
+@OptIn(UnstableApi::class)
+internal class OfflineStreamException : androidx.media3.datasource.DataSourceException(
+    androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+)
+
+/** Let the queue handle a definite miss immediately, including FileDataSource's wrapped cause. */
+@OptIn(UnstableApi::class)
+internal class QueueLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        val error = loadErrorInfo.exception
+        if (error is OfflineStreamException ||
+            generateSequence<Throwable>(error) { it.cause }.take(6).any {
+                it is java.io.FileNotFoundException || it is StreamAccessException && it.reason.terminal
+            }
+        ) return androidx.media3.common.C.TIME_UNSET
+        return super.getRetryDelayMsFor(loadErrorInfo)
+    }
 }

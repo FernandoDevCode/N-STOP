@@ -981,10 +981,7 @@ class DiffWorker @AssistedInject constructor(
                     ?.firstOrNull { TrackCanonical.sameVersion(it.title, existingTrack.title) }
                 if (downloadedMatch != null && downloadedMatch.id != existingTrack.id) {
                     link(downloadedMatch.id, snapshot.position, snapshot.remoteAddedAt)
-                    val failedEntry = downloadQueueDao.getFailedByTrackId(existingTrack.id)
-                    if (failedEntry != null) {
-                        downloadQueueDao.updateStatus(id = failedEntry.id, status = DownloadStatus.COMPLETED)
-                    }
+                    // A playlist association cannot prove the failed row has an accessible audio file.
                 }
             }
         }

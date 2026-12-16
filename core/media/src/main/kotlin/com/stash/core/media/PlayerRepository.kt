@@ -7,6 +7,10 @@ import com.stash.core.model.TrackItem
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
+enum class PlaybackFailure {
+    NO_MATCH, AMBIGUOUS, INCOMPLETE, AUTH_REQUIRED, RESTRICTED, EXPIRED, PLAYER, MISSING_FILE, UNKNOWN,
+}
+
 /**
  * Outcome of a streaming-routing decision when the player is asked to play
  * a track. Surfaced as a return value rather than emitting through an
@@ -19,6 +23,9 @@ import kotlinx.coroutines.flow.StateFlow
  * carries a Media3 [MediaItem], a `core/media`-private type.
  */
 sealed class StreamRoutingResult {
+    /** A failed selection never replaces the previous timeline. */
+    data class Failure(val cause: PlaybackFailure) : StreamRoutingResult()
+
     /** The track is playable — hand [mediaItem] to the controller. */
     data class Item(val mediaItem: MediaItem) : StreamRoutingResult()
 

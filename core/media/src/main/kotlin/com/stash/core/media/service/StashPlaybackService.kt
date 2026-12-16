@@ -42,6 +42,7 @@ import com.stash.core.media.ResumePlayGate
 import com.stash.core.media.SleepTimerController
 import com.stash.core.media.output.toSourceFormat
 import com.stash.core.media.streaming.PrefetchOrchestrator
+import com.stash.core.media.withSelection
 import com.stash.core.media.streaming.StashMediaSourceFactory
 import com.stash.core.media.streaming.StreamingMediaSourceFactory
 import dagger.hilt.android.AndroidEntryPoint
@@ -91,6 +92,7 @@ class StashPlaybackService : MediaLibraryService() {
     @Inject lateinit var likeCoordinator: LikeCoordinator
     @Inject lateinit var likeTargetResolver: LikeTargetResolver
     @Inject lateinit var prefetchOrchestrator: PrefetchOrchestrator
+    @Inject lateinit var playbackConnectivity: com.stash.core.media.streaming.ConnectivityMonitor
     @Inject lateinit var sleepTimerController: SleepTimerController
     @Inject lateinit var streamingMediaSourceFactory: StreamingMediaSourceFactory
     @Inject lateinit var playbackResumer: PlaybackResumer
@@ -417,6 +419,7 @@ class StashPlaybackService : MediaLibraryService() {
             }
             updateCustomLayout()
             onTrackTransitionForLoudness(mediaItem)
+            playbackSessionBus.observeOutput(activePlayer, serviceScope)
             prefetchOrchestrator.resetSession()
             // While casting the master is stopped; castListener drives presence and the poll.
             if (isCasting) return
@@ -429,6 +432,7 @@ class StashPlaybackService : MediaLibraryService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            playbackSessionBus.observeOutput(activePlayer, serviceScope)
             // During a transition the engine owns both players' play/pause state
             // (pauseAtEndOfMediaItems, the spare) — ignore the churn it makes.
             if (crossfadeEngine?.isTransitioning() == true) return
@@ -449,10 +453,12 @@ class StashPlaybackService : MediaLibraryService() {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            playbackSessionBus.observeOutput(activePlayer, serviceScope)
             refreshPlayerIdle()
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            playbackSessionBus.observeOutput(activePlayer, serviceScope, failed = true)
             crossfadeEngine?.cancelTransition()
             crossfadePreparedId = null
         }
@@ -541,7 +547,6 @@ class StashPlaybackService : MediaLibraryService() {
         // Generate a dedicated audio session ID so audio effects can attach immediately.
         val audioManager = getSystemService(android.media.AudioManager::class.java)
         val audioSessionId = audioManager.generateAudioSessionId()
-        android.util.Log.i("StashPlayback", "Generated audio session ID: $audioSessionId")
 
         // Route ONLY YouTube-origin streaming items through the refresh chain
         // (RefreshingDataSource → yt-dlp on 403). Background queue-fill seeds
@@ -556,7 +561,7 @@ class StashPlaybackService : MediaLibraryService() {
                 val scheme = item.localConfiguration?.uri?.scheme?.lowercase()
                 val origin = item.mediaMetadata.extras?.getString(EXTRA_STREAM_ORIGIN)
                 val trackId = item.mediaMetadata.extras?.getLong(EXTRA_TRACK_ID, -1L) ?: -1L
-                if ((scheme == "http" || scheme == "https") && origin == "youtube" && trackId > 0L) {
+                if ((scheme == "http" || scheme == "https") && origin == "youtube" && (trackId > 0L || trackId < Int.MIN_VALUE)) {
                     trackId
                 } else {
                     null
@@ -577,6 +582,7 @@ class StashPlaybackService : MediaLibraryService() {
             resolver = streamResolver,
             urlCache = streamUrlCache,
             trackDao = trackDao,
+            networkAvailable = playbackConnectivity::isConnected,
         )
         this.mediaSourceFactory = mediaSourceFactory
 
@@ -888,7 +894,7 @@ class StashPlaybackService : MediaLibraryService() {
         val needsOpen = when (scheme) {
             "content" -> true
             com.stash.core.media.streaming.STASH_RESOLVE_SCHEME ->
-                uri.lastPathSegment?.toLongOrNull()?.let { streamUrlCache.get(it) } == null
+                true // Validate the current binding before casting a lazy item.
             else -> false
         }
         if (uri == null || factory == null || !needsOpen) {
@@ -902,7 +908,7 @@ class StashPlaybackService : MediaLibraryService() {
                     source.open(androidx.media3.datasource.DataSpec.Builder().setUri(uri).setLength(1).build())
                     true
                 } catch (e: Exception) { // IOException, or SecurityException for a content:// file
-                    android.util.Log.w("StashPlayback", "cast: couldn't prepare a $scheme song: ${e.message}")
+                    android.util.Log.w("StashPlayback", "cast preparation failed")
                     false
                 } finally {
                     runCatching { source.close() }
@@ -1384,17 +1390,12 @@ class StashPlaybackService : MediaLibraryService() {
         prefetchPollJob = serviceScope.launch {
             while (isActive && player.isPlaying) {
                 val nextIndex = player.nextMediaItemIndex
-                val nextId = if (nextIndex == C.INDEX_UNSET) {
-                    null
-                } else {
-                    runCatching { player.getMediaItemAt(nextIndex) }
-                        .getOrNull()
-                        ?.mediaId
-                        ?.toLongOrNull()
-                }
+                val next = if (nextIndex == C.INDEX_UNSET) null else
+                    runCatching { player.getMediaItemAt(nextIndex) }.getOrNull()
                 prefetchOrchestrator.onPlaybackProgress(
-                    scope = serviceScope,
-                    nextTrackId = nextId,
+                    scope = this,
+                    nextTrackId = next?.mediaId?.toLongOrNull()?.takeIf { playbackConnectivity.isConnected() },
+                    placeholder = next?.localConfiguration?.uri,
                     positionMs = player.currentPosition,
                     durationMs = player.duration,
                 )
@@ -2016,7 +2017,6 @@ class StashPlaybackService : MediaLibraryService() {
             browser: MediaSession.ControllerInfo,
             mediaId: String,
         ): ListenableFuture<LibraryResult<MediaItem>> {
-            android.util.Log.d("StashPlayback", "onGetItem: id=$mediaId client=${browser.packageName}")
             return when (mediaId) {
                 ROOT_ID -> {
                     val rootItem = MediaItem.Builder()
@@ -2471,12 +2471,7 @@ class StashPlaybackService : MediaLibraryService() {
                                 // onDestroy cancelled serviceScope: no rollback onto a session being released.
                                 throw e
                             } catch (e: Exception) {
-                                android.util.Log.w(
-                                    "StashPlayback",
-                                    "notification like toggle failed for candidateId=$candidateId yt=$youtubeId",
-                                    e,
-                                )
-                                // Roll back the optimistic flip so the UI reflects truth.
+                                android.util.Log.w("StashPlayback", "notification like toggle failed")
                                 lastIsLiked = !newLikeState
                                 pushLayout(session, session.player, !newLikeState)
                             }
@@ -2529,7 +2524,9 @@ class StashPlaybackService : MediaLibraryService() {
                 // continues where it stopped.
                 val plan = playbackResumer.buildResumePlan()
                 if (plan != null) {
-                    val items = plan.tracks.map { buildResumeItem(it) }
+                    val items = plan.tracks.mapIndexed { index, track ->
+                        buildResumeItem(track).withSelection(plan.selections.getOrNull(index))
+                    }
                     kotlinx.coroutines.withContext(Dispatchers.Main) {
                         session.player.shuffleModeEnabled = plan.isShuffled
                         // Repeat mode is persisted with the queue and must be

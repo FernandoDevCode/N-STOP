@@ -12,6 +12,20 @@ import org.junit.Test
 
 class UniversalSearchEngineTest {
     @Test
+    fun spotifyTopAndCategoryRanksStayIndependentOfWebScores() {
+        val top = result(CatalogSource.SPOTIFY, "album", 0.2, 9, SearchResultType.ALBUM).copy(topRank = 0)
+        val other = result(CatalogSource.SPOTIFY, "single", 0.5, 0, SearchResultType.ALBUM)
+        val videos = (0..2).map { result(CatalogSource.YOUTUBE, "video$it", 1.0, it) }
+        val state = UniversalSearchEngine.aggregate(
+            QUERY, SearchSourceSelection(spotifyPrimary = true),
+            mapOf(CatalogSource.SPOTIFY to data(other, top), CatalogSource.YOUTUBE to data(*videos.toTypedArray())),
+        )
+        assertThat(state.orderedResults).containsExactlyElementsIn(listOf(top, other) + videos).inOrder()
+        assertThat((state.sourceStates[CatalogSource.SPOTIFY] as SourceSearchState.Data).items)
+            .containsExactly(other, top).inOrder()
+    }
+
+    @Test
     fun aggregate_interleavesProviderDataIntoOneList() {
         val music = result(CatalogSource.YOUTUBE_MUSIC, "ytm-track", score = 0.82)
         val youtube = result(CatalogSource.YOUTUBE, "youtube-video", score = 0.91)

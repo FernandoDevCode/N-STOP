@@ -12,6 +12,7 @@
 ## Outras tarefas do repositório
 Estas instruções de v8 não substituem as regras técnicas gerais do projeto nem autorizam refatorações fora do escopo pedido.
 - Para tarefas da Busca Sonora, `docs/sonora/SEARCH_REWORK_PLAN.md` é a especificação vigente de produto e do contrato técnico.
+- Na Busca, YouTube Music fornece Tudo, Músicas, Artistas e Álbuns, inclusive os IDs de perfis e lançamentos. YouTube WEB só no chip YouTube sob demanda. Não consultar Spotify como complemento ou fallback. Para ambos os tipos de seleção direta, priorizar o arquivo válido e usar o videoId escolhido, inclusive se a linha tiver URI Spotify. Manter Spotify como autoridade das importações e da sincronização unidirecional de curtidas e playlists. Reusar vínculos validados e resolver equivalências pendentes sob demanda, sem trabalho em massa. Respeitar as modalidades autorizadas de áudio.
 - Antes de reabrir objetivo funcional ou de UI, consulte `docs/sonora/FEATURE_STATUS_2026-11-18.md` para identificar o que já está integrado, o que está só aguardando validação e o que é histórico. Revalide sempre na `nonstop` atual: o inventário é um snapshot, não substitui o código nem os contratos específicos.
 
 ## Sonora — fluxo canônico (desde 2026-11-01)

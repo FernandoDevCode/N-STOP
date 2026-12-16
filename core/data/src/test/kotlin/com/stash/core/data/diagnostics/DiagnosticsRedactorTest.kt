@@ -8,7 +8,7 @@ class DiagnosticsRedactorTest {
     @Test fun `strips spotify sp_dc cookie value`() {
         val out = DiagnosticsRedactor.redact("cookie: sp_dc=AQB1234secretValue; Path=/")
         assertFalse(out.contains("AQB1234secretValue"))
-        assertTrue(out.contains("sp_dc=[REDACTED]"))
+        assertTrue(out.contains("cookie: [REDACTED]"))
     }
 
     @Test fun `strips youtube google auth cookies`() {
@@ -51,5 +51,38 @@ class DiagnosticsRedactorTest {
     @Test fun `leaves ordinary text and stack traces intact`() {
         val text = "java.lang.NoSuchMethodError at FFmpegBridge.kt:98\nrefreshing 13 Stash Mix(es)"
         assertTrue(DiagnosticsRedactor.redact(text) == text)
+    }
+
+    @Test fun compoundHeadersAndSensitiveFieldsAreRemoved() {
+        val secret = "synthetic_marker"
+        val input = listOf("Cookie: SID=fixture; other=$secret", "key=$secret", "q=$secret", "sig=$secret")
+        input.forEach { assertFalse(DiagnosticsRedactor.redact(it).contains(secret)) }
+    }
+
+    @Test fun exportAcceptsOnlyBoundedDiagnosticsFields() {
+        val marker = "a".repeat(32)
+        val safe = "SonoraEngine: attempt=$marker source=PLAYER stage=QUEUE elapsedMs=42"
+        val text = "11-01 12:00:00.000 1 2 D $safe\n" +
+            "SonoraHttp: http=403 elapsedMs=44\n" +
+            "OkHttp: https://fake.test/path?%71=personal\n" +
+            "SonoraEngine: attempt=$marker source=PLAYER stage=QUEUE elapsedMs=42 title=personal"
+        val filtered = DiagnosticsRedactor.safeLogs(text)
+        assertTrue(filtered.contains(safe))
+        assertTrue(filtered.contains("http=403"))
+        assertFalse(filtered.contains("personal"))
+    }
+
+    @Test fun legacyCrashKeepsExceptionClassAndCodeFrameWithoutFreeText() {
+        val text = "java.io.IOException: Song name belongs to the library\n" +
+            "    at com.stash.Example.play(line 32)\n" +
+            "Caused by: java.lang.IllegalStateException: access denied for account\n" +
+            "title=Sensitive"
+        val sanitized = DiagnosticsRedactor.safeCrash(text)
+        assertTrue(sanitized.contains("java.io.IOException"))
+        assertTrue(sanitized.contains("Example.play(line 32)"))
+        assertTrue(sanitized.contains("Caused by: java.lang.IllegalStateException"))
+        assertFalse(sanitized.contains("Song name"))
+        assertFalse(sanitized.contains("account"))
+        assertFalse(sanitized.contains("Sensitive"))
     }
 }

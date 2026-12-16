@@ -81,12 +81,16 @@
     if (!title || (kind === "track" && (!album?.name || !artists.length || !Number.isInteger(durationMs) || durationMs <= 0))) throw Error("metadata");
     const sources = album?.coverArt?.sources ?? e.visuals?.avatarImage?.sources ?? [];
     const artworkUrl = Array.isArray(sources) ? sources.find(s => typeof s.url === "string" && /^https:\/\/i\.scdn\.co\/image\/[A-Za-z0-9]+$/.test(s.url))?.url ?? null : null;
+    // Only identifiers attached to this track in the current search response.
+    const recordingCode = kind === "track" ? (e.externalIds?.isrc ?? e.external_ids?.isrc ?? e.isrc) : null;
+    const compactCode = typeof recordingCode === "string" ? recordingCode.trim().replace(/-/g, "") : "";
+    const isrc = /^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/i.test(compactCode) ? compactCode.toUpperCase() : null;
     const rating = e.contentRating?.label;
     const explicit = typeof e.explicit === "boolean" ? e.explicit :
-      rating === "EXPLICIT" ? true : ["NONE","CLEAN","NOT_EXPLICIT"].includes(rating) ? false : null;
+      rating === "EXPLICIT" ? true : ["CLEAN","NOT_EXPLICIT"].includes(rating) ? false : null;
     const releaseType = typeof (album?.type ?? album?.albumType) === "string" ? (album.type ?? album.albumType).toLowerCase() : null;
     return {id:m[1],uri,title,artists,artistIds,album:album?.name ?? null,durationMs,artworkUrl,
-      explicit,releaseType,releaseYear:album?.date?.year ?? null,position};
+      explicit,isrc,releaseType,releaseYear:album?.date?.year ?? null,position};
   }
 
   function rows(data, kind) {

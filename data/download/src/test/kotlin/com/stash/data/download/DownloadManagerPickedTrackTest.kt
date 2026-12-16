@@ -1,23 +1,17 @@
 package com.stash.data.download
 
-import com.stash.core.data.db.dao.PlaylistDao
 import com.stash.core.data.db.dao.TrackDao
 import com.stash.core.model.MusicSource
 import com.stash.core.model.QualityTier
 import com.stash.core.model.Track
+import com.stash.core.data.mapper.toEntity
 import com.stash.data.download.files.AlbumArtCache
 import com.stash.data.download.files.FileOrganizer
 import com.stash.data.download.files.MetadataEmbedder
-import com.stash.data.download.jiosaavn.JioSaavnResolver
 import com.stash.data.download.lossless.LosslessSourcePreferences
 import com.stash.data.download.lossless.LosslessSourceRegistry
 import com.stash.data.download.lossless.LosslessUrlDownloader
 import com.stash.data.download.lyrics.LyricsFetchTrigger
-import com.stash.data.download.matching.AlbumMatchExecutor
-import com.stash.data.download.matching.DuplicateDetectionService
-import com.stash.data.download.matching.HybridSearchExecutor
-import com.stash.data.download.matching.MatchScorer
-import com.stash.data.download.matching.YtLibraryCanonicalizer
 import com.stash.data.download.prefs.QualityPreferencesManager
 import com.stash.data.download.shared.TrackFinalizer
 import io.mockk.coEvery
@@ -40,21 +34,12 @@ import org.junit.Test
 class DownloadManagerPickedTrackTest {
 
     private val downloadExecutor: DownloadExecutor = mockk(relaxed = true)
-    private val searchExecutor: HybridSearchExecutor = mockk(relaxed = true)
-    private val albumMatchExecutor: AlbumMatchExecutor = mockk(relaxed = true)
-    private val matchScorer: MatchScorer = mockk(relaxed = true)
-    private val duplicateDetection: DuplicateDetectionService = mockk(relaxed = true)
     private val fileOrganizer: FileOrganizer = mockk(relaxed = true)
     private val qualityPrefs: QualityPreferencesManager = mockk(relaxed = true)
-    private val ytLibraryCanonicalizer: YtLibraryCanonicalizer = mockk(relaxed = true)
     private val trackDao: TrackDao = mockk(relaxed = true)
-    private val playlistDao: PlaylistDao = mockk(relaxed = true)
     private val losslessRegistry: LosslessSourceRegistry = mockk()
     private val losslessUrlDownloader: LosslessUrlDownloader = mockk(relaxed = true)
     private val losslessPrefs: LosslessSourcePreferences = mockk(relaxed = true)
-    private val jioSaavnResolver: JioSaavnResolver = mockk {
-        coEvery { resolve(any(), any()) } returns null
-    }
     private val trackFinalizer: TrackFinalizer = mockk(relaxed = true)
     private val loudnessMeasurer: com.stash.core.data.audio.LoudnessMeasurer = mockk(relaxed = true)
     private val metadataEmbedder: MetadataEmbedder = mockk(relaxed = true)
@@ -67,6 +52,7 @@ class DownloadManagerPickedTrackTest {
 
     @Before
     fun setUp() {
+        coEvery { trackDao.getById(7L) } returns pickedTrack().toEntity()
         coEvery { losslessRegistry.resolve(any()) } returns null
         every { qualityPrefs.qualityTier } returns flowOf(QualityTier.MAX)
         // End the YouTube rung right after the download call; the URL it got
@@ -76,20 +62,14 @@ class DownloadManagerPickedTrackTest {
     }
 
     private fun newSubject(): DownloadManager = DownloadManager(
+        pendingFiles = mockk { io.mockk.every { recover(any(), any()) } returns null },
         downloadExecutor = downloadExecutor,
-        searchExecutor = searchExecutor,
-        albumMatchExecutor = albumMatchExecutor,
-        matchScorer = matchScorer,
-        duplicateDetection = duplicateDetection,
         fileOrganizer = fileOrganizer,
         qualityPrefs = qualityPrefs,
-        ytLibraryCanonicalizer = ytLibraryCanonicalizer,
         trackDao = trackDao,
-        playlistDao = playlistDao,
         losslessRegistry = losslessRegistry,
         losslessUrlDownloader = losslessUrlDownloader,
         losslessPrefs = losslessPrefs,
-        jioSaavnResolver = jioSaavnResolver,
         trackFinalizer = trackFinalizer,
         loudnessMeasurer = loudnessMeasurer,
         metadataEmbedder = metadataEmbedder,
@@ -125,7 +105,6 @@ class DownloadManagerPickedTrackTest {
         )
 
         coVerify(exactly = 0) { losslessRegistry.resolve(any()) }
-        coVerify(exactly = 0) { jioSaavnResolver.resolve(any(), any()) }
         coVerify { downloadExecutor.download(match { it.contains("pickedVideo") }, any(), any(), any(), any()) }
         coVerify(exactly = 0) { downloadExecutor.download(match { it.contains("syncMatch01") }, any(), any(), any(), any()) }
     }
@@ -136,7 +115,6 @@ class DownloadManagerPickedTrackTest {
 
         newSubject().downloadTrack(track = pickedTrack(source = MusicSource.YOUTUBE), preResolvedUrl = null)
 
-        coVerify(exactly = 0) { ytLibraryCanonicalizer.canonicalize(any(), any()) }
         coVerify { downloadExecutor.download(match { it.contains("pickedVideo") }, any(), any(), any(), any()) }
     }
 
@@ -160,6 +138,7 @@ class DownloadManagerPickedTrackTest {
     fun `a picked id that isn't a YouTube video id is never handed to yt-dlp`() = runTest {
         coEvery { losslessPrefs.enabledNow() } returns false
 
+        coEvery { trackDao.getById(7L) } returns pickedTrack().copy(youtubeId = "../x").toEntity()
         val result = newSubject().downloadTrack(
             track = pickedTrack().copy(youtubeId = "../x"),
             preResolvedUrl = null,
@@ -180,7 +159,6 @@ class DownloadManagerPickedTrackTest {
             )
             assertTrue("expected Unmatched for $source, got $result", result is TrackDownloadResult.Unmatched)
         }
-        coVerify(exactly = 0) { ytLibraryCanonicalizer.canonicalize(any(), any()) }
         coVerify(exactly = 0) { downloadExecutor.download(any(), any(), any(), any(), any()) }
     }
 
@@ -205,6 +183,7 @@ class DownloadManagerPickedTrackTest {
 
     @Test
     fun `a queued watch URL with a real video id still downloads`() = runTest {
+        coEvery { trackDao.getById(7L) } returns pickedTrack().copy(youtubeId = null, matchPickedAt = null).toEntity()
         coEvery { losslessPrefs.enabledNow() } returns false
 
         newSubject().downloadTrack(
@@ -225,6 +204,7 @@ class DownloadManagerPickedTrackTest {
 
     @Test
     fun `a queued watch URL reaches yt-dlp rebuilt from its id, on its own YouTube host`() = runTest {
+        coEvery { trackDao.getById(7L) } returns pickedTrack().copy(youtubeId = null, matchPickedAt = null).toEntity()
         coEvery { losslessPrefs.enabledNow() } returns false
         val queued = mapOf(
             "https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RDAMVM1" to "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
@@ -242,5 +222,16 @@ class DownloadManagerPickedTrackTest {
             coVerify(exactly = 1) { downloadExecutor.download(rebuilt, any(), match { it.startsWith("dl_7_") }, any(), any()) }
             coVerify(exactly = 0) { downloadExecutor.download(url, any(), any(), any(), any()) }
         }
+    }
+
+    @Test
+    fun `a new manual pick supersedes a queued URL before any transfer`() = runTest {
+        coEvery { losslessPrefs.enabledNow() } returns false
+        val beforePick = pickedTrack().copy(youtubeId = null, matchPickedAt = null)
+        coEvery { trackDao.getById(7L) } returns pickedTrack().toEntity()
+        val result = newSubject().downloadTrack(beforePick, "https://music.youtube.com/watch?v=dQw4w9WgXcQ")
+        assertTrue(result is TrackDownloadResult.Failed &&
+            result.failureType == com.stash.core.model.DownloadFailureType.TARGET_CHANGED)
+        coVerify(exactly = 0) { downloadExecutor.download(any(), any(), any(), any(), any()) }
     }
 }

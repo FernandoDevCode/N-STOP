@@ -325,7 +325,7 @@ private fun StashNavGraph(
             SearchScreen(
                 viewModel = hiltViewModel(searchEntry),
                 onNavigateToArtist = { id, name, avatar ->
-                    navController.navigate(SearchArtistRoute(id, name, avatar))
+                    navController.navigate(SearchArtistRoute(id, name, avatar, fromMusicSearch = true))
                 },
                 onNavigateToAlbum = { album ->
                     navController.navigate(
@@ -624,7 +624,7 @@ private fun StashNavGraph(
             }
         }
 
-        composable<SearchArtistRoute> {
+        composable<SearchArtistRoute> { artistEntry ->
             ArtistProfileScreen(
                 onBack = { navController.popBackStack() },
                 onNavigateToAlbum = { album ->
@@ -642,7 +642,8 @@ private fun StashNavGraph(
                     )
                 },
                 onNavigateToArtist = { id, name, avatar ->
-                    navController.navigate(SearchArtistRoute(id, name, avatar))
+                    val fromSearch = artistEntry.arguments?.getBoolean("fromMusicSearch") == true
+                    navController.navigate(SearchArtistRoute(id, name, avatar, fromMusicSearch = fromSearch))
                 },
             )
         }

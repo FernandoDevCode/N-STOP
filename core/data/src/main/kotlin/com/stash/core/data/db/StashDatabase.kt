@@ -31,6 +31,7 @@ import com.stash.core.data.db.dao.WebLibraryExportDao
 import com.stash.core.data.db.entity.ArtistImageEntity
 import com.stash.core.data.db.entity.ArtistProfileCacheEntity
 import com.stash.core.data.db.entity.DiscoveryQueueEntity
+import com.stash.core.data.db.entity.DownloadAttemptEntity
 import com.stash.core.data.db.entity.DownloadQueueEntity
 import com.stash.core.data.db.entity.FlacUpgradeQueueEntity
 import com.stash.core.data.db.entity.LastFmCacheEntity
@@ -77,6 +78,7 @@ import com.stash.core.data.db.entity.TrackTagEntity
         PlaylistTrackCrossRef::class,
         SyncHistoryEntity::class,
         DownloadQueueEntity::class,
+        DownloadAttemptEntity::class,
         SourceAccountEntity::class,
         TrackFts::class,
         RemotePlaylistSnapshotEntity::class,
@@ -99,7 +101,7 @@ import com.stash.core.data.db.entity.TrackTagEntity
         ArtistImageEntity::class,
         SharedMixEntity::class,
     ],
-    version = 56,
+    version = 57,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -1470,6 +1472,31 @@ abstract class StashDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_56_57 = object : Migration(56, 57) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tracks ADD COLUMN recording_binding TEXT")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS download_attempts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        queue_id INTEGER NOT NULL,
+                        attempt_no INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        failure_type TEXT NOT NULL,
+                        retry_count INTEGER NOT NULL,
+                        reason TEXT NOT NULL,
+                        recorded_at INTEGER NOT NULL,
+                        FOREIGN KEY(queue_id) REFERENCES download_queue(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_download_attempts_queue_id_attempt_no " +
+                        "ON download_attempts(queue_id, attempt_no)",
+                )
+            }
+        }
+
         /**
          * The complete migration chain, shared by every builder of a
          * [StashDatabase]: the DI singleton in
@@ -1539,6 +1566,7 @@ abstract class StashDatabase : RoomDatabase() {
                 MIGRATION_53_54,
                 MIGRATION_54_55,
                 MIGRATION_55_56,
+                MIGRATION_56_57,
             )
         }
     }

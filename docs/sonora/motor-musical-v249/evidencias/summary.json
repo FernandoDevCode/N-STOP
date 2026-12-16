@@ -1,0 +1,335 @@
+{
+  "seq_n": 30,
+  "seq_web": {
+    "n": 26,
+    "ok": 26,
+    "route": {
+      "n": 26,
+      "p50": 775.5,
+      "p95": 1494,
+      "min": 314,
+      "max": 2388
+    },
+    "playingSeen": {
+      "n": 26,
+      "p50": 2121.5,
+      "p95": 3282,
+      "min": 1569,
+      "max": 4916
+    },
+    "firstLevelAfterObservation": {
+      "n": 26,
+      "p50": 2182.0,
+      "p95": 3298,
+      "min": 1601,
+      "max": 4944
+    },
+    "nonSilentWindows": {
+      "n": 26,
+      "p50": 36.0,
+      "p95": 39,
+      "min": 19,
+      "max": 39
+    },
+    "frames": {
+      "Total frames rendered": 6064,
+      "Janky frames": 443,
+      "Number Slow UI thread": 278,
+      "Number Slow bitmap uploads": 16,
+      "Number Slow issue draw commands": 366,
+      "Number Missed Vsync": 91,
+      "Number Frame deadline missed": 443,
+      "jank_pct": 7.31
+    }
+  },
+  "extended_web": {
+    "n": 30,
+    "ok": 30,
+    "route": {
+      "n": 30,
+      "p50": 775.5,
+      "p95": 1494,
+      "min": 314,
+      "max": 2388
+    },
+    "playingSeen": {
+      "n": 30,
+      "p50": 2130.0,
+      "p95": 3282,
+      "min": 1548,
+      "max": 4916
+    },
+    "firstLevelAfterObservation": {
+      "n": 30,
+      "p50": 2226.0,
+      "p95": 3298,
+      "min": 1601,
+      "max": 4944
+    },
+    "nonSilentWindows": {
+      "n": 30,
+      "p50": 36.0,
+      "p95": 39,
+      "min": 13,
+      "max": 39
+    },
+    "frames": {
+      "Total frames rendered": 6946,
+      "Janky frames": 512,
+      "Number Slow UI thread": 323,
+      "Number Slow bitmap uploads": 19,
+      "Number Slow issue draw commands": 420,
+      "Number Missed Vsync": 111,
+      "Number Frame deadline missed": 512,
+      "jank_pct": 7.37
+    }
+  },
+  "seq_sp_no_match_ms": {
+    "n": 4,
+    "p50": 3166.0,
+    "p95": 3569,
+    "min": 2859,
+    "max": 3569
+  },
+  "warm_route": {
+    "n": 2,
+    "p50": 349.5,
+    "p95": 404,
+    "min": 295,
+    "max": 404
+  },
+  "queries": {
+    "n": 7,
+    "p50": 1100,
+    "p95": 1310,
+    "min": 989,
+    "max": 1310
+  },
+  "nav": {
+    "Total frames rendered": 182,
+    "Janky frames": 60,
+    "Number Slow UI thread": 52,
+    "Number Slow bitmap uploads": 0,
+    "Number Slow issue draw commands": 43,
+    "Number Missed Vsync": 14,
+    "Number Frame deadline missed": 60,
+    "jank_pct": 32.97
+  },
+  "navByTab": {
+    "home": {
+      "Total frames rendered": 35,
+      "Janky frames": 10,
+      "Number Slow UI thread": 9,
+      "Number Slow bitmap uploads": 0,
+      "Number Slow issue draw commands": 8,
+      "Number Missed Vsync": 4,
+      "Number Frame deadline missed": 10,
+      "jank_pct": 28.57
+    },
+    "explore": {
+      "Total frames rendered": 44,
+      "Janky frames": 13,
+      "Number Slow UI thread": 13,
+      "Number Slow bitmap uploads": 0,
+      "Number Slow issue draw commands": 8,
+      "Number Missed Vsync": 4,
+      "Number Frame deadline missed": 13,
+      "jank_pct": 29.55
+    },
+    "radio": {
+      "Total frames rendered": 39,
+      "Janky frames": 13,
+      "Number Slow UI thread": 11,
+      "Number Slow bitmap uploads": 0,
+      "Number Slow issue draw commands": 9,
+      "Number Missed Vsync": 4,
+      "Number Frame deadline missed": 13,
+      "jank_pct": 33.33
+    },
+    "library": {
+      "Total frames rendered": 35,
+      "Janky frames": 14,
+      "Number Slow UI thread": 11,
+      "Number Slow bitmap uploads": 0,
+      "Number Slow issue draw commands": 12,
+      "Number Missed Vsync": 1,
+      "Number Frame deadline missed": 14,
+      "jank_pct": 40.0
+    },
+    "search": {
+      "Total frames rendered": 29,
+      "Janky frames": 10,
+      "Number Slow UI thread": 8,
+      "Number Slow bitmap uploads": 0,
+      "Number Slow issue draw commands": 6,
+      "Number Missed Vsync": 1,
+      "Number Frame deadline missed": 10,
+      "jank_pct": 34.48
+    }
+  },
+  "memKiB": {
+    "idle": {
+      "TOTAL PSS": 259444,
+      "TOTAL RSS": 333148,
+      "TOTAL SWAP PSS": 87510,
+      "Java Heap": 19444,
+      "Native Heap": 30404,
+      "WebViews": 2,
+      "Graphics": 0
+    },
+    "block0": {
+      "TOTAL PSS": 317754,
+      "TOTAL RSS": 401876,
+      "TOTAL SWAP PSS": 85582,
+      "Java Heap": 29356,
+      "Native Heap": 59792,
+      "WebViews": 2,
+      "Graphics": 0
+    },
+    "block1": {
+      "TOTAL PSS": 327228,
+      "TOTAL RSS": 408028,
+      "TOTAL SWAP PSS": 88983,
+      "Java Heap": 32388,
+      "Native Heap": 63132,
+      "WebViews": 2,
+      "Graphics": 0
+    },
+    "block2": {
+      "TOTAL PSS": 320383,
+      "TOTAL RSS": 403776,
+      "TOTAL SWAP PSS": 90222,
+      "Java Heap": 29780,
+      "Native Heap": 62680,
+      "WebViews": 2,
+      "Graphics": 0
+    },
+    "block3": {
+      "TOTAL PSS": 337046,
+      "TOTAL RSS": 420840,
+      "TOTAL SWAP PSS": 90080,
+      "Java Heap": 32304,
+      "Native Heap": 72764,
+      "WebViews": 2,
+      "Graphics": 0
+    },
+    "preNav": {
+      "TOTAL PSS": 303599,
+      "TOTAL RSS": 386856,
+      "TOTAL SWAP PSS": 89881,
+      "Java Heap": 21300,
+      "Native Heap": 58720,
+      "WebViews": 2,
+      "Graphics": 0
+    },
+    "cycle0": {
+      "TOTAL PSS": 311301,
+      "TOTAL RSS": 398924,
+      "TOTAL SWAP PSS": 86465,
+      "Java Heap": 24680,
+      "Native Heap": 61064,
+      "WebViews": 1,
+      "Graphics": 0
+    },
+    "cycle1": {
+      "TOTAL PSS": 312684,
+      "TOTAL RSS": 400524,
+      "TOTAL SWAP PSS": 86365,
+      "Java Heap": 26008,
+      "Native Heap": 61664,
+      "WebViews": 1,
+      "Graphics": 0
+    },
+    "cycle2": {
+      "TOTAL PSS": 313189,
+      "TOTAL RSS": 401384,
+      "TOTAL SWAP PSS": 86229,
+      "Java Heap": 26508,
+      "Native Heap": 61756,
+      "WebViews": 1,
+      "Graphics": 0
+    },
+    "settled": {
+      "TOTAL PSS": 313045,
+      "TOTAL RSS": 401240,
+      "TOTAL SWAP PSS": 86229,
+      "Java Heap": 26108,
+      "Native Heap": 62032,
+      "WebViews": 1,
+      "Graphics": 0
+    }
+  },
+  "hostLoad": {
+    "n": 76,
+    "p50": 57.85,
+    "p95": 74.2,
+    "min": 13.8,
+    "max": 88.1
+  },
+  "freeMiB": {
+    "n": 76,
+    "p50": 4837.5,
+    "p95": 4997,
+    "min": 3271,
+    "max": 5216
+  },
+  "catalog": {
+    "n": 27,
+    "cold": [
+      [
+        true,
+        12270,
+        2931
+      ],
+      [
+        false,
+        4815,
+        null
+      ]
+    ],
+    "spOnly": {
+      "n": 11,
+      "p50": 859,
+      "p95": 982,
+      "min": 692,
+      "max": 982
+    },
+    "spBoth": {
+      "n": 11,
+      "p50": 779,
+      "p95": 979,
+      "min": 718,
+      "max": 979
+    },
+    "webBoth": {
+      "n": 11,
+      "p50": 726,
+      "p95": 1116,
+      "min": 652,
+      "max": 1116
+    },
+    "webFirst": 9,
+    "webOnly": {
+      "n": 3,
+      "p50": 772,
+      "p95": 982,
+      "min": 672,
+      "max": 982
+    },
+    "deltaPaired": {
+      "n": 11,
+      "p50": -114,
+      "p95": 220,
+      "min": -246,
+      "max": 220
+    },
+    "fails": 0,
+    "host": {
+      "n": 27,
+      "p50": 26.3,
+      "p95": 43.6,
+      "min": 11.3,
+      "max": 46.9
+    }
+  }
+}

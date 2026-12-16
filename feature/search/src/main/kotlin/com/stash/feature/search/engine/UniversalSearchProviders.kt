@@ -3,6 +3,7 @@ package com.stash.feature.search.engine
 import com.stash.core.common.ArtUrlUpgrader
 import com.stash.core.model.YouTubeVideoId
 import com.stash.data.spotify.SpotifyCatalogItem
+import com.stash.data.ytmusic.AudioProvenance
 import com.stash.data.ytmusic.YTMusicCatalogItem
 import com.stash.feature.search.contract.AudioIdentity
 import com.stash.feature.search.contract.CatalogIdentity
@@ -40,6 +41,21 @@ internal fun SpotifyCatalogItem.toUniversalSearchResult() = UniversalSearchResul
     artistIds = artistIds,
 )
 
+/** Only the musical projection excludes videos. Keep the raw catalog available to other consumers. */
+internal fun List<YTMusicCatalogItem>.musicSearchResults(): List<UniversalSearchResult> {
+    // The same video may occur in a top card and a shelf with different amounts of evidence.
+    val excluded = filter {
+        it.kind == YTMusicCatalogItem.Kind.VIDEO || it.audioProvenance == AudioProvenance.CONFLICTING_CONTENT
+    }.mapTo(hashSetOf()) { it.id }
+    return mapNotNull { item ->
+        when (item.kind) {
+            YTMusicCatalogItem.Kind.VIDEO -> null
+            YTMusicCatalogItem.Kind.TRACK -> item.takeUnless { it.id in excluded }?.toUniversalSearchResult()
+            YTMusicCatalogItem.Kind.ARTIST, YTMusicCatalogItem.Kind.ALBUM -> item.toUniversalSearchResult()
+        }
+    }
+}
+
 internal fun YTMusicCatalogItem.toUniversalSearchResult(): UniversalSearchResult {
     val type = when (kind) {
         YTMusicCatalogItem.Kind.TRACK -> SearchResultType.TRACK
@@ -68,6 +84,8 @@ internal fun YTMusicCatalogItem.toUniversalSearchResult(): UniversalSearchResult
             audio != null -> setOf(SearchResultAction.PLAY)
             else -> emptySet()
         },
+        explicitKnown = isExplicit, // A missing badge does not certify a clean version.
+        artistIds = listOfNotNull(artistBrowseId),
         release = releaseTitle?.let { SearchReleaseMetadata(it, releaseYear, releaseType, artistBrowseId) },
     )
 }

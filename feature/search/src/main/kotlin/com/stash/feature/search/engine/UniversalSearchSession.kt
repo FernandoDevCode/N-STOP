@@ -1,14 +1,15 @@
 package com.stash.feature.search.engine
 
 import android.util.Log
-import android.content.Context
-import dagger.hilt.android.qualifiers.ApplicationContext
-import com.stash.feature.search.spotify.SpotifyWebCatalog
-import android.os.SystemClock
+import com.stash.data.ytmusic.YTMusicApiClient
+import com.stash.core.model.MusicEngineTrace
+import com.stash.core.model.MusicEngineTrace.Outcome
+import com.stash.core.model.MusicEngineTrace.Source
+import com.stash.core.model.MusicEngineTrace.Stage
+import com.stash.feature.search.contract.VideoContinuation
 import androidx.annotation.MainThread
 import com.stash.core.data.db.dao.TrackDao
 import com.stash.data.ytmusic.SearchUnavailableException
-import com.stash.data.ytmusic.YTMusicApiClient
 import com.stash.data.ytmusic.YouTubeWebHttpException
 import com.stash.data.ytmusic.YouTubeWebTransportException
 import com.stash.data.ytmusic.YouTubeWebSearchClient
@@ -23,7 +24,7 @@ import com.stash.feature.search.contract.SearchSourceSelection
 import com.stash.feature.search.contract.SourceSearchState
 import com.stash.feature.search.contract.UniversalSearchActions
 import com.stash.feature.search.contract.UniversalSearchResult
-import com.stash.feature.search.contract.UnavailableReason
+import com.stash.feature.search.contract.CatalogFailure
 import java.io.IOException
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -40,26 +41,16 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.currentCoroutineContext
 import okhttp3.OkHttpClient
 
 class UniversalSearchSessionFactory @Inject internal constructor(
-    private val music: YTMusicApiClient,
     http: OkHttpClient,
     private val preferences: SearchSourcePreferences,
     private val history: UniversalSearchHistory,
-    @ApplicationContext private val context: Context,
+    private val music: YTMusicApiClient,
     private val trackDao: TrackDao,
 ) {
     private val youtube = YouTubeWebSearchClient(http)
-    private val providers: Map<CatalogSource, CatalogSearch> = mapOf(
-        CatalogSource.YOUTUBE to { query ->
-            youtube.search(query).videos.map { it.toUniversalSearchResult() }
-        },
-        CatalogSource.YOUTUBE_MUSIC to { query ->
-            rankMusicSearch(query, music.searchCatalog(query).map { it.toUniversalSearchResult() })
-        },
-    )
 
     /** The scope belongs to one Search back-stack entry and runs on the main dispatcher. */
     @MainThread
@@ -69,13 +60,15 @@ class UniversalSearchSessionFactory @Inject internal constructor(
         onOpenRecent: (RecentSearchItem) -> Unit,
         onPlay: (UniversalSearchResult, String?) -> Unit,
     ): UniversalSearchSession {
-        val catalog = SpotifyWebCatalog(context)
-        scope.coroutineContext[Job]?.invokeOnCompletion { catalog.close() }
         val session = UniversalSearchSession(
-            scope, providers + (CatalogSource.SPOTIFY to { query: String -> catalog.search(query) }),
-            preferences.read().copy(spotifyPrimary = true), preferences::save, history,
+            scope, mapOf(CatalogSource.YOUTUBE_MUSIC to { query ->
+                music.searchCatalog(query).musicSearchResults()
+            }),
+            SearchSourceSelection.Default, preferences::save, history,
             onNavigate, onOpenRecent, play = onPlay, webTimeoutMs = 30_000,
-            timeoutMs = 45_000, releaseCatalog = catalog::close, catalogVisibility = catalog::setVisible,
+            videos = { query, cursor ->
+                youtube.search(query, cursor?.token, cursor?.nextRank ?: 0).toCatalogPage()
+            },
         )
         // A local snapshot is optional evidence: never delay the first provider request
         // or recompute the whole library on every keystroke/download status change.
@@ -88,7 +81,7 @@ class UniversalSearchSessionFactory @Inject internal constructor(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
-                Log.w("UniversalSearch", "Could not read local liked metadata", error)
+                Log.w("UniversalSearch", "Could not read local liked metadata kind=${error.javaClass.simpleName}")
             }
         }
         return session
@@ -112,11 +105,10 @@ class UniversalSearchSession internal constructor(
     private val artwork: suspend (UniversalSearchResult) -> String? = { null },
     private val play: (UniversalSearchResult, String?) -> Unit = { _, _ -> },
     private val webTimeoutMs: Long = timeoutMs,
-    private val releaseCatalog: () -> Unit = {},
-    private val catalogVisibility: (Boolean) -> Unit = {},
+    private val videos: suspend (String, VideoContinuation?) -> CatalogPage = { query, _ ->
+        CatalogPage(providers.getValue(CatalogSource.YOUTUBE)(query))
+    },
 ) : UniversalSearchActions {
-    internal fun setCatalogVisible(visible: Boolean) = catalogVisibility(visible)
-
     private val mutableState = MutableStateFlow(
         UniversalSearchEngine.aggregate("", initialSelection.normalizedVisibleFilters(), emptyMap()),
     )
@@ -130,8 +122,11 @@ class UniversalSearchSession internal constructor(
         if (current.query.isNotBlank()) publish(current.query, current.selection, current.sourceStates)
     }
 
-    private var queryEnteredAtMs = 0L
-    private var firstResultsMeasured = false
+    private var generation = kotlin.random.Random.nextLong()
+    private var trace: MusicEngineTrace.Attempt? = null
+    private val displayed = mutableSetOf<CatalogSource>()
+    private val consumedTokens = mutableSetOf<String>()
+    private val attempts = mutableMapOf<CatalogSource, Int>()
     private var pendingQuery: Job? = null
     private val jobs = mutableMapOf<CatalogSource, Job>()
     private var artworkJob: Job? = null
@@ -139,34 +134,59 @@ class UniversalSearchSession internal constructor(
     private val attemptedArtwork = mutableSetOf<String>()
 
     init {
+        scope.coroutineContext[Job]?.invokeOnCompletion { finishQuery(Outcome.CANCELLED) }
         scope.launch {
             history.recent.catch { error ->
                 if (error !is IOException) throw error
-                Log.w("UniversalSearch", "Could not read recent searches", error)
+                Log.w("UniversalSearch", "Could not read recent searches kind=${error.javaClass.simpleName}")
             }.collect { recent ->
-                mutableState.value = state.value.copy(recentSearches = recent.filter { it.resultIdentity?.source != CatalogSource.SPOTIFY || (state.value.selection.spotifyPrimary && it.browseIdentity != null) })
+                mutableState.value = state.value.copy(recentSearches = recent.filter {
+                    it.resultIdentity?.source != CatalogSource.SPOTIFY || it.browseIdentity?.source == CatalogSource.YOUTUBE_MUSIC
+                })
             }
         }
+    }
+
+    private fun finishQuery(interrupted: Outcome) {
+        val statuses = state.value.sourceStates.values
+        trace?.finish(when {
+            statuses.any { it is SourceSearchState.Data || it is SourceSearchState.Empty } -> Outcome.SUCCEEDED
+            statuses.any { it is SourceSearchState.Loading } -> interrupted
+            statuses.any { it is SourceSearchState.Error || it is SourceSearchState.Unavailable } -> Outcome.FAILED
+            else -> interrupted
+        })
     }
 
     override fun onQueryChanged(query: String) {
         val current = state.value
         if (query == current.query) return
-        queryEnteredAtMs = SystemClock.elapsedRealtime()
-        firstResultsMeasured = false
+        if (queryKey(query) == queryKey(current.query)) {
+            // Preserve exactly what the IME sent, including a space before the next word.
+            mutableState.value = current.copy(
+                query = query, sourceStates = current.sourceStates.mapValues { it.value.forQuery(query) },
+            )
+            return
+        }
+        finishQuery(Outcome.SUPERSEDED)
+        generation++
+        displayed.clear()
+        consumedTokens.clear()
+        attempts.clear()
         pendingQuery?.cancel()
         pendingQuery = null
         jobs.values.forEach { it.cancel() }
         jobs.clear()
         resetArtworkWork()
+        trace = if (eligible(query)) MusicEngineTrace.Attempt(Source.SESSION) else null
+        trace?.mark(Stage.INPUT)
         publish(query, current.selection, emptyMap())
-        if (!eligible(query)) releaseCatalog()
-        if (eligible(query)) {
-            pendingQuery = scope.launch {
-                delay(debounceMs)
-                pendingQuery = null
-                startQuery()
-            }
+        if (!eligible(query)) return
+        val expected = generation
+        pendingQuery = scope.launch {
+            delay(debounceMs)
+            if (expected != generation) return@launch
+            pendingQuery = null
+            startQuery()
         }
     }
 
@@ -182,8 +202,20 @@ class UniversalSearchSession internal constructor(
     }
 
     private fun startQuery() {
-        // Independent requests; neither provider can inject into the other's chip.
-        state.value.selection.activeCatalogs.forEach { start(it) }
+        val music = state.value.selection.musicCatalog
+        if (state.value.sourceStates[music] == SourceSearchState.Idle) start(music)
+    }
+
+    override fun onVideosRequested(generation: Long) {
+        if (this.generation != generation || !eligible(state.value.query)) return
+        if (state.value.sourceStates[CatalogSource.YOUTUBE] == SourceSearchState.Idle) {
+            start(CatalogSource.YOUTUBE)
+        }
+    }
+
+    override fun onResultsDisplayed(generation: Long, source: CatalogSource) {
+        if (generation != this.generation || state.value.orderedResults.none { it.identity.source == source }) return
+        if (displayed.add(source)) trace?.mark(Stage.VISIBLE, source = source.traceSource)
     }
 
     override fun onClearQuery() = onQueryChanged("")
@@ -193,10 +225,22 @@ class UniversalSearchSession internal constructor(
     override fun onPinToggled() = Unit
     override fun onRestoreDefaultSources() = Unit
     override fun onRetrySource(source: CatalogSource) {
-        val failure = state.value.sourceStates[source] as? SourceSearchState.Error ?: return
-        if (source in state.value.selection.activeCatalogs && failure.canRetry) start(source, isRetry = true)
+        if (source !in state.value.selection.activeCatalogs) return
+        when (val failed = state.value.sourceStates[source]) {
+            is SourceSearchState.Error -> if (failed.canRetry) start(source, isRetry = true)
+            is SourceSearchState.Data -> if (failed.pageError?.canRetry == true) {
+                start(source, isRetry = true, previous = failed)
+            }
+            else -> Unit
+        }
     }
-    override fun onLoadMore(query: String, type: SearchResultType) = Unit
+
+    override fun onLoadMore(query: String, type: SearchResultType) {
+        if (query != state.value.query || type != SearchResultType.VIDEO) return
+        val previous = state.value.sourceStates[CatalogSource.YOUTUBE] as? SourceSearchState.Data ?: return
+        if (previous.nextPage == null || previous.loadingPage || previous.pageError != null) return
+        start(CatalogSource.YOUTUBE, previous = previous)
+    }
 
     override fun onResultAction(
         result: UniversalSearchResult,
@@ -243,46 +287,78 @@ class UniversalSearchSession internal constructor(
             try {
                 withContext(NonCancellable) { history.write() }
             } catch (error: IOException) {
-                Log.w("UniversalSearch", "Could not save recent searches", error)
+                Log.w("UniversalSearch", "Could not save recent searches kind=${error.javaClass.simpleName}")
             }
         }
     }
 
-    private fun start(source: CatalogSource, isRetry: Boolean = false) {
+    private fun start(
+        source: CatalogSource,
+        isRetry: Boolean = false,
+        previous: SourceSearchState.Data? = null,
+    ) {
         val query = state.value.query
-        jobs[source]?.cancel()
-        update(source, SourceSearchState.Loading(query, isRetry = isRetry))
+        val expected = generation
+        val cursor = previous?.nextPage
+        val sourceTrace = source.traceSource
+        attempts[source] = (attempts[source] ?: 0) + 1
+        update(source, previous?.copy(loadingPage = true, pageError = null)
+            ?: SourceSearchState.Loading(query, isRetry = isRetry))
         jobs[source] = scope.launch {
-            val status = try {
-                val search = providers.getValue(source)
-                val items = withTimeoutOrNull(if (source == CatalogSource.YOUTUBE) webTimeoutMs else timeoutMs) {
-                    search(query.trim()).distinctBy(UniversalSearchResult::stableKey)
-                }
-                when {
-                    items == null -> {
-                        Log.w("UniversalSearch", "source=$source failure=timeout")
-                        SourceSearchState.Error(query, "Search timed out", canRetry = true)
+            val attempt = MusicEngineTrace.Attempt(sourceTrace)
+            attempt.mark(Stage.INPUT)
+            var outcome = Outcome.CANCELLED
+            try {
+                val status = try {
+                    val term = query.trim().replace(querySpaces, " ")
+                    val web = source == CatalogSource.YOUTUBE
+                    trace?.mark(Stage.NETWORK, source = sourceTrace, count = attempts[source])
+                    attempt.mark(Stage.NETWORK)
+                    val page = withTimeoutOrNull(if (web) webTimeoutMs else timeoutMs) {
+                        if (web) videos(term, cursor) else CatalogPage(providers.getValue(source)(term))
                     }
-                    items.any { it.identity.source != source } ->
-                        SourceSearchState.Error(query, "Invalid catalog response", canRetry = false)
-                    items.isEmpty() -> SourceSearchState.Empty(query)
-                    else -> SourceSearchState.Data(query, items)
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                if (source == CatalogSource.YOUTUBE) {
-                    val detail = when (error) {
-                        is YouTubeWebHttpException -> "stage=${error.stage} status=${error.statusCode}"
-                        is YouTubeWebTransportException -> "stage=${error.stage} kind=${error.cause?.javaClass?.simpleName}"
-                        else -> "kind=${error.javaClass.simpleName}"
+                    ensureActive()
+                    if (expected != generation) return@launch
+                    page?.let { attempt.mark(Stage.PARSE, count = it.items.size) }
+                    when {
+                        page == null -> SourceSearchState.Error(
+                            query, "Search timed out", canRetry = true, kind = CatalogFailure.TIMEOUT,
+                        )
+                        page.items.any { it.identity.source != source || (web && it.type != SearchResultType.VIDEO) } ->
+                            SourceSearchState.Error(
+                                query, "Invalid catalog response", canRetry = true, kind = CatalogFailure.INVALID_RESPONSE,
+                            )
+                        else -> {
+                            // Commit the cursor only on success. A failed page is retried explicitly.
+                            cursor?.let { consumedTokens += it.token }
+                            val next = page.next?.takeUnless { it.token in consumedTokens }
+                            val prior = previous?.items.orEmpty()
+                            val items = (prior + page.items).distinctBy(UniversalSearchResult::stableKey)
+                            if (items.isEmpty() && next == null) SourceSearchState.Empty(query)
+                            else SourceSearchState.Data(query, items, next)
+                        }
                     }
-                    Log.w("UniversalSearch", "source=YOUTUBE $detail")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    ensureActive()
+                    val kind = if (error is YouTubeWebTransportException) error.cause ?: error else error
+                    Log.w("UniversalSearch", "source=$source kind=${kind.javaClass.simpleName}")
+                    failure(query, error)
                 }
-                failure(query, error)
+                ensureActive()
+                if (expected != generation) return@launch
+                val result = if (previous != null && status is SourceSearchState.Error) {
+                    previous.copy(loadingPage = false, pageError = status)
+                } else status
+                update(source, result.forQuery(state.value.query))
+                if (status is SourceSearchState.Data) {
+                    attempt.mark(Stage.RANK, count = status.items.size - previous?.items.orEmpty().size)
+                }
+                outcome = if (status is SourceSearchState.Error) Outcome.FAILED else Outcome.SUCCEEDED
+            } finally {
+                attempt.finish(if (generation == expected) outcome else Outcome.SUPERSEDED)
             }
-            ensureActive()
-            update(source, status)
         }
     }
 
@@ -322,34 +398,64 @@ class UniversalSearchSession internal constructor(
             else -> null
         }
         val canRetry = if (status != null) status < 0 || status in 500..599 || status in setOf(408, 429)
-            else error is IOException
-        return SourceSearchState.Error(query, "Catalog search failed", canRetry)
+            else error is IOException || error is IllegalArgumentException
+        val kind = when {
+            status == 429 -> CatalogFailure.BUSY
+            status == 408 || error is java.net.SocketTimeoutException ||
+                error.cause is java.net.SocketTimeoutException -> CatalogFailure.TIMEOUT
+            error is IllegalArgumentException -> CatalogFailure.INVALID_RESPONSE
+            else -> CatalogFailure.UNKNOWN
+        }
+        return SourceSearchState.Error(query, "Catalog search failed", canRetry, kind)
     }
 
     private fun update(source: CatalogSource, status: SourceSearchState) {
         val current = state.value
-        publish(current.query, current.selection, current.sourceStates + (source to status))
+        publish(
+            current.query, current.selection, current.sourceStates + (source to status),
+            refreshPreviews = source != CatalogSource.YOUTUBE,
+        )
     }
 
     private fun publish(
         query: String,
         selection: SearchSourceSelection,
         sourceStates: Map<CatalogSource, SourceSearchState>,
+        refreshPreviews: Boolean = true,
     ) {
         val current = state.value
         val base = UniversalSearchEngine.aggregate(query, selection, sourceStates, current.recentSearches)
-        val aggregated = if (selection.spotifyPrimary) base.copy(
-            personalizedPreviewKeys = personalizedTopPreviewKeys(query, base.orderedResults, likedAffinity),
-        ) else base
-        mutableState.value = if (query == current.query && current.artworkOverrides.isNotEmpty()) {
-            val visibleKeys = aggregated.orderedResults.mapTo(hashSetOf()) { it.stableKey }
-            aggregated.copy(artworkOverrides = current.artworkOverrides.filterKeys { it in visibleKeys })
-        } else aggregated
-        if (!firstResultsMeasured && query.isNotBlank() && mutableState.value.orderedResults.isNotEmpty()) {
-            firstResultsMeasured = true
-            Log.d("SonoraPerf", "search_first_results_ms=${SystemClock.elapsedRealtime() - queryEnteredAtMs}")
+        val previews = when {
+            !refreshPreviews -> current.personalizedPreviewKeys
+            else -> personalizedTopPreviewKeys(query, base.orderedResults, likedAffinity)
         }
+        val overrides = if (generation == current.generation && current.artworkOverrides.isNotEmpty()) {
+            val keys = base.orderedResults.mapTo(hashSetOf()) { it.stableKey }
+            current.artworkOverrides.filterKeys { it in keys }
+        } else emptyMap()
+        mutableState.value = base.copy(
+            generation = generation, personalizedPreviewKeys = previews, artworkOverrides = overrides,
+        )
     }
 
     private fun eligible(query: String): Boolean = query.isNotBlank()
+}
+
+private val querySpaces = Regex("\\s+")
+internal fun queryKey(query: String) = query.trim().replace(querySpaces, " ").lowercase()
+
+private val CatalogSource.traceSource: Source
+    get() = when (this) {
+        CatalogSource.SPOTIFY -> Source.SPOTIFY
+        CatalogSource.YOUTUBE -> Source.YOUTUBE
+        CatalogSource.YOUTUBE_MUSIC -> Source.YTM
+    }
+
+private fun SourceSearchState.forQuery(query: String): SourceSearchState = when (this) {
+    SourceSearchState.Idle -> this
+    is SourceSearchState.Data -> copy(query = query, pageError = pageError?.copy(query = query))
+    is SourceSearchState.Empty -> copy(query = query)
+    is SourceSearchState.Error -> copy(query = query)
+    is SourceSearchState.Loading -> copy(query = query)
+    is SourceSearchState.Unavailable -> copy(query = query)
 }

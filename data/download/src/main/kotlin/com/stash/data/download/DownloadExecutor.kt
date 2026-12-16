@@ -170,9 +170,7 @@ class DownloadExecutor @Inject constructor(
                 cookieFile.setReadable(true, true)
                 cookieFile.setWritable(false, false)
                 cookieFile.setWritable(true, true)
-                Log.i(TAG, "download: cookies attached (len=${cookie.length})")
-            } else {
-                Log.w(TAG, "download: NO COOKIE attached — yt-dlp will run anonymously")
+
             }
             val cookiePath = if (cookie != null) cookieFile.absolutePath else null
 
@@ -265,11 +263,7 @@ class DownloadExecutor @Inject constructor(
                 }
             }
 
-            Log.d(
-                TAG,
-                "download: starting url=$url client=${playerClient ?: "default"} args=$qualityArgs " +
-                    "cookies=${cookiePath != null && PreviewUrlExtractor.supportsCookies(playerClient)}",
-            )
+            Log.d(TAG, "Starting audio transfer")
 
             // processId must be null, not `url`: youtubedl-android throws
             // "Process ID already exists" if two execute() calls share a
@@ -297,15 +291,11 @@ class DownloadExecutor @Inject constructor(
             val stderr = response.err.orEmpty()
             Log.d(TAG, "download: yt-dlp exit=${response.exitCode} client=${playerClient ?: "default"} " +
                 "stdoutLen=${stdout.length}, stderrLen=${stderr.length}")
-            stdout.lineSequence()
-                .firstOrNull { it.startsWith("STASHDL_FMT|") }
-                ?.let { Log.i(TAG, "download: picked $it") }
-
             // Find the output file — yt-dlp determines the extension based on format
             val result = outputDir.listFiles()?.firstOrNull { it.nameWithoutExtension == filename }
 
             if (result != null && result.exists() && result.length() > 0) {
-                Log.d(TAG, "download: SUCCESS file=${result.absolutePath} size=${result.length()}")
+                Log.d(TAG, "Audio transfer finished")
                 // YouTube's Opus itags land in a `.webm` container, which
                 // MediaStore tags as video/webm (→ black-screen "videos" in
                 // Google Photos once a library is moved to shared storage).
@@ -313,8 +303,7 @@ class DownloadExecutor @Inject constructor(
                 // `.m4a`/`.flac`/etc.
                 DownloadResult.Success(webmRemuxer.toOpusIfWebm(result))
             } else {
-                val dirContents = outputDir.listFiles()?.map { "${it.name} (${it.length()}b)" }
-                Log.w(TAG, "download: no output file (client=${playerClient ?: "default"}). Dir: $dirContents")
+                Log.w(TAG, "Transfer produced no audio file")
                 DownloadResult.NoOutput(stdout.take(2000), stderr.take(2000))
             }
         } catch (e: CancellationException) {
@@ -322,10 +311,10 @@ class DownloadExecutor @Inject constructor(
         } catch (e: YoutubeDLException) {
             // yt-dlp exited with non-zero code. The exception message IS the stderr.
             val errMsg = e.message ?: "Unknown yt-dlp error"
-            Log.e(TAG, "download: YT-DLP ERROR client=${playerClient ?: "default"} url=$url\n$errMsg")
+            Log.e(TAG, "Audio provider returned an error")
             DownloadResult.YtDlpError(errMsg)
         } catch (e: Exception) {
-            Log.e(TAG, "download: UNEXPECTED ERROR url=$url", e)
+            Log.e(TAG, "Audio transfer failed")
             DownloadResult.Error(e.message ?: "Unknown error", e)
         }
     }

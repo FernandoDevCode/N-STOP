@@ -57,22 +57,25 @@ class TrackFinalizer @Inject constructor(
         track: Track,
         format: AudioFormat,
         embedMetadata: Boolean = true,
+        beforeWrite: ((String) -> Unit)? = null,
     ): FinalizeResult = try {
         if (embedMetadata) {
             val art = runCatching { albumArtCache.resolveArt(track) }
                 .onFailure { e ->
                     if (e is CancellationException) throw e
-                    Log.w(TAG, "art resolve failed: ${e.message}")
+                    Log.w(TAG, "Art resolution failed")
                 }
                 .getOrNull()
             runCatching { metadataEmbedder.embedMetadata(sourceFile, track, art) }
                 .onFailure { e ->
                     if (e is CancellationException) throw e
-                    Log.w(TAG, "metadata embed failed: ${e.message}")
+                    Log.w(TAG, "Metadata embedding failed")
                 }
         }
         val committed: CommittedTrack = fileOrganizer.commitDownload(
             tempFile = sourceFile,
+            asNewFile = true,
+            beforeWrite = beforeWrite,
             artist = track.artist,
             album = track.album.takeIf { it.isNotBlank() },
             title = track.title,

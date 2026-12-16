@@ -42,11 +42,11 @@ class LoudnessProgressStoreTest {
         assertEquals(0L, snap.lastCompletedAt)
     }
 
-    @Test fun `setTotal updates only total`() = runBlocking {
-        store.setTotal(42)
+    @Test fun `beginBatch sets the measured backlog`() = runBlocking {
+        store.beginBatch(42)
         val snap = store.flow.first()
         assertEquals(42, snap.total)
-        assertEquals(0, snap.remaining)
+        assertEquals(42, snap.remaining)
         assertEquals(0L, snap.lastCompletedAt)
     }
 

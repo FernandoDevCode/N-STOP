@@ -2,26 +2,20 @@ package com.stash.data.download
 
 import android.content.Context
 import com.stash.core.common.constants.StashConstants
-import com.stash.core.data.db.dao.PlaylistDao
 import com.stash.core.data.db.dao.TrackDao
 import com.stash.core.data.files.LocalFileOps
 import com.stash.core.model.QualityTier
 import com.stash.core.model.Track
+import com.stash.core.data.mapper.toEntity
 import com.stash.data.download.files.AlbumArtCache
 import com.stash.data.download.files.FileOrganizer
 import com.stash.data.download.files.MetadataEmbedder
-import com.stash.data.download.jiosaavn.JioSaavnResolver
 import com.stash.data.download.lossless.AudioFormat
 import com.stash.data.download.lossless.LosslessSourcePreferences
 import com.stash.data.download.lossless.LosslessSourceRegistry
 import com.stash.data.download.lossless.LosslessUrlDownloader
 import com.stash.data.download.lossless.SourceResult
 import com.stash.data.download.lyrics.LyricsFetchTrigger
-import com.stash.data.download.matching.AlbumMatchExecutor
-import com.stash.data.download.matching.DuplicateDetectionService
-import com.stash.data.download.matching.HybridSearchExecutor
-import com.stash.data.download.matching.MatchScorer
-import com.stash.data.download.matching.YtLibraryCanonicalizer
 import com.stash.data.download.prefs.QualityPreferencesManager
 import com.stash.data.download.shared.TrackFinalizer
 import io.mockk.coEvery
@@ -68,27 +62,21 @@ class DownloadManagerJunkBodyTest {
     fun setUp() {
         every { qualityPrefs.qualityTier } returns flowOf(QualityTier.MAX)
         coEvery { losslessPrefs.enabledNow() } returns false
-        coEvery { trackDao.getById(any()) } returns null
+        coEvery { trackDao.getById(any()) } returns track.toEntity()
         coEvery { fileOrganizer.getTempDir() } returns tmp.root
-        coEvery { fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
             FileOrganizer.CommittedTrack("/music/evanescence-lacrymosa.opus", AUDIO_BYTES.toLong())
     }
 
     private fun newSubject(): DownloadManager = DownloadManager(
+        pendingFiles = mockk { io.mockk.every { recover(any(), any()) } returns null },
         downloadExecutor = downloadExecutor,
-        searchExecutor = mockk<HybridSearchExecutor>(relaxed = true),
-        albumMatchExecutor = mockk<AlbumMatchExecutor>(relaxed = true),
-        matchScorer = mockk<MatchScorer>(relaxed = true),
-        duplicateDetection = mockk<DuplicateDetectionService>(relaxed = true),
         fileOrganizer = fileOrganizer,
         qualityPrefs = qualityPrefs,
-        ytLibraryCanonicalizer = mockk<YtLibraryCanonicalizer>(relaxed = true),
         trackDao = trackDao,
-        playlistDao = mockk<PlaylistDao>(relaxed = true),
         losslessRegistry = losslessRegistry,
         losslessUrlDownloader = losslessUrlDownloader,
         losslessPrefs = losslessPrefs,
-        jioSaavnResolver = mockk<JioSaavnResolver> { coEvery { resolve(any(), any()) } returns null },
         trackFinalizer = trackFinalizer,
         loudnessMeasurer = mockk(relaxed = true),
         metadataEmbedder = mockk<MetadataEmbedder>(relaxed = true),
@@ -127,7 +115,7 @@ class DownloadManagerJunkBodyTest {
             TrackDownloadResult.Failed("Downloaded file too small — discarded as a failed download"),
             result,
         )
-        coVerify(exactly = 0) { fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
         assertFalse("the junk temp file is deleted", junk.exists())
     }
 
@@ -138,7 +126,7 @@ class DownloadManagerJunkBodyTest {
         val result = newSubject().downloadTrack(track)
 
         assertTrue(result is TrackDownloadResult.Success)
-        coVerify(exactly = 1) { fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { fileOrganizer.commitDownload(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test

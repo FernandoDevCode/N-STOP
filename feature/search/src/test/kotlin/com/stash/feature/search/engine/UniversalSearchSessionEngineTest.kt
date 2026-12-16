@@ -13,6 +13,7 @@ import com.stash.feature.search.contract.SearchResultType
 import com.stash.feature.search.contract.SearchSourceSelection
 import com.stash.feature.search.contract.SourceSearchState
 import com.stash.feature.search.contract.UniversalSearchResult
+import com.stash.feature.search.contract.VideoContinuation
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -43,6 +44,9 @@ class UniversalSearchSessionEngineTest {
             music = { musicCalls++; listOf(song, song) })
         query(session, "slipknot")
         assertEquals(1, musicCalls)
+        assertEquals(0, webCalls)
+        session.onVideosRequested(session.state.value.generation)
+        runCurrent()
         assertEquals(1, webCalls)
         assertEquals(setOf(YOUTUBE_MUSIC, YOUTUBE), session.state.value.orderedResults.map { it.identity.source }.toSet())
         assertEquals(listOf(song), session.state.value.orderedResults.filter { it.identity.source == YOUTUBE_MUSIC })
@@ -55,6 +59,8 @@ class UniversalSearchSessionEngineTest {
         val session = session(setOf(SPOTIFY), web = { listOf(video) },
             music = { throw IOException("offline") })
         query(session, "slipknot")
+        session.onVideosRequested(session.state.value.generation)
+        runCurrent()
         assertEquals(listOf(video), session.state.value.orderedResults)
         assertTrue(session.state.value.hasPartialSuccess)
         assertTrue(session.state.value.sourceStates[YOUTUBE_MUSIC] is SourceSearchState.Error)
@@ -71,6 +77,8 @@ class UniversalSearchSessionEngineTest {
                 awaitCancellation()
             })
         query(session, "echoes")
+        session.onVideosRequested(session.state.value.generation)
+        runCurrent()
         assertTrue(session.state.value.hasPartialSuccess)
         assertEquals(1, session.state.value.sourceStates.values.count { it is SourceSearchState.Error })
         session.onRetrySource(SPOTIFY)
@@ -177,6 +185,125 @@ class UniversalSearchSessionEngineTest {
         assertEquals(listOf(hit), session.state.value.orderedResults)
         assertTrue(session.state.value.artworkOverrides.isEmpty())
         assertEquals(SourceSearchState.Data("echoes", listOf(hit)), session.state.value.sourceStates[YOUTUBE_MUSIC])
+    }
+
+    @Test
+    fun `Spotify debounces then reuses the same generation and submits once without starting videos or audio`() = runTest {
+        val music = mutableListOf<String>()
+        var web = 0
+        val session = spotify(music = { music += it; listOf(result(SPOTIFY, "track")) }) { _, _ ->
+            web++
+            CatalogPage(emptyList())
+        }
+        session.onQueryChanged("B")
+        advanceTimeBy(250)
+        session.onQueryChanged("Bound 2")
+        advanceTimeBy(299)
+        runCurrent()
+        assertTrue(music.isEmpty())
+        session.onSearchSubmitted()
+        session.onSearchSubmitted()
+        runCurrent()
+        val id = session.state.value.generation
+        session.onQueryChanged("  BOUND    2 ")
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(listOf("Bound 2"), music)
+        assertEquals(id, session.state.value.generation)
+        assertEquals("  BOUND    2 ", session.state.value.query)
+        assertEquals(0, web)
+        repeat(3) { session.onVideosRequested(id) }
+        runCurrent()
+        session.onVideosRequested(id)
+        runCurrent()
+        assertEquals(1, web)
+        assertTrue(session.state.value.sourceStates[YOUTUBE] is SourceSearchState.Empty)
+        session.onQueryChanged("new")
+        session.onVideosRequested(id)
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(listOf("Bound 2", "new"), music)
+        assertEquals(1, web)
+        assertEquals(SourceSearchState.Idle, session.state.value.sourceStates[YOUTUBE])
+        session.onClearQuery()
+        session.onVideosRequested(session.state.value.generation)
+        runCurrent()
+        assertEquals(1, web)
+        assertTrue(session.state.value.orderedResults.isEmpty())
+    }
+
+    @Test
+    fun `a failed continuation preserves both chips and retries only its own cursor until a repeated token`() = runTest {
+        var music = 0
+        val cursors = mutableListOf<Pair<String?, Int?>>()
+        val first = result(YOUTUBE, "first")
+        val second = result(YOUTUBE, "second").copy(providerRank = 12)
+        val session = spotify(music = { music++; listOf(result(SPOTIFY, "track")) }) { _, cursor ->
+            cursors += cursor?.token to cursor?.nextRank
+            when (cursors.size) {
+                1 -> CatalogPage(listOf(first), VideoContinuation("a", 12))
+                2 -> throw IOException("temporary")
+                3 -> CatalogPage(listOf(first, second), VideoContinuation("b", 18))
+                else -> CatalogPage(listOf(second), VideoContinuation("a", 25))
+            }
+        }
+        query(session, "term")
+        session.onVideosRequested(session.state.value.generation)
+        runCurrent()
+        fun web() = session.state.value.sourceStates.getValue(YOUTUBE) as SourceSearchState.Data
+        session.onLoadMore("term", SearchResultType.TRACK)
+        session.onLoadMore("old", SearchResultType.VIDEO)
+        repeat(2) { session.onLoadMore("term", SearchResultType.VIDEO) }
+        assertTrue(web().loadingPage)
+        runCurrent()
+        assertEquals(listOf(first), web().items)
+        assertTrue(web().pageError?.canRetry == true)
+        session.onLoadMore("term", SearchResultType.VIDEO)
+        session.onVideosRequested(session.state.value.generation)
+        runCurrent()
+        assertEquals(2, cursors.size)
+        repeat(2) { session.onRetrySource(YOUTUBE) }
+        runCurrent()
+        assertEquals(listOf(first, second), web().items)
+        assertEquals(null, web().pageError)
+        repeat(2) { session.onLoadMore("term", SearchResultType.VIDEO); runCurrent() }
+        assertEquals(null, web().nextPage)
+        assertEquals(1, music)
+        assertEquals(listOf(null to null, "a" to 12, "a" to 12, "b" to 18), cursors)
+    }
+
+    @Test
+    fun `a late video completion cannot leak into the next generation of the same text`() = runTest {
+        val cancelGate = CompletableDeferred<Unit>()
+        var web = 0
+        val session = spotify(music = { throw IOException() }) { _, _ ->
+            if (++web == 1) withContext(NonCancellable) { cancelGate.await() }
+            CatalogPage(listOf(result(YOUTUBE, if (web == 1) "old" else "new")))
+        }
+        query(session, "same")
+        session.onVideosRequested(session.state.value.generation)
+        runCurrent()
+        session.onQueryChanged("other")
+        query(session, "same")
+        cancelGate.complete(Unit)
+        runCurrent()
+        assertEquals(SourceSearchState.Idle, session.state.value.sourceStates[YOUTUBE])
+        session.onVideosRequested(session.state.value.generation)
+        runCurrent()
+        assertTrue(session.state.value.hasPartialSuccess)
+        assertEquals("new", session.state.value.orderedResults.single().identity.catalogId)
+    }
+
+    private fun TestScope.spotify(
+        music: CatalogSearch,
+        videos: suspend (String, VideoContinuation?) -> CatalogPage,
+    ): UniversalSearchSession {
+        val history = mock<UniversalSearchHistory>()
+        whenever(history.recent).thenReturn(flowOf(emptyList()))
+        return UniversalSearchSession(
+            backgroundScope, mapOf(SPOTIFY to music), SearchSourceSelection(spotifyPrimary = true),
+            {}, history, {}, {}, videos = videos, play = { _, _ -> error("Unexpected playback") },
+        )
     }
 
     private fun TestScope.query(session: UniversalSearchSession, query: String) {

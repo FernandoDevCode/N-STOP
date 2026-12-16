@@ -136,12 +136,9 @@ class MusicRepositoryImpl @Inject constructor(
         deleteTrackFile(path)
     }
 
-    /** Startup fixups — resets exhausted retries, purges seeder data, and
+    /** Startup fixups — purges seeder data and
      *  clears interrupted sync records. */
     suspend fun runMigrations() {
-        // Reset exhausted retries so tracks get another chance each app session.
-        downloadQueueDao.resetExhaustedRetries()
-
         // Mark any sync runs left in a non-terminal state (from a killed
         // process, reboot, etc.) as FAILED so the home screen's sync status
         // card doesn't read "Syncing..." forever.

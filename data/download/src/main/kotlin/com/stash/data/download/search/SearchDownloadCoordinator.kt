@@ -10,9 +10,9 @@ import androidx.media3.datasource.cache.CacheKeyFactory
 import androidx.media3.datasource.cache.SimpleCache
 import com.stash.core.common.TrackCanonical
 import com.stash.core.data.db.dao.DownloadQueueDao
-import com.stash.core.data.library.SameSongRule
-import com.stash.core.data.library.findReusableByWords
-import com.stash.core.data.library.findSameSongByWords
+import com.stash.core.data.files.PendingDownloadFiles
+import com.stash.core.data.files.validDownload
+import com.stash.core.data.recording.knownRecordingVideoId
 import com.stash.core.data.prefs.QualityPreference
 import com.stash.core.data.audio.AudioDurationExtractor
 import com.stash.core.model.DownloadStatus
@@ -20,13 +20,10 @@ import com.stash.core.model.TrackItem
 import com.stash.core.model.YouTubeVideoId
 import com.stash.data.download.DownloadExecutor
 import com.stash.data.download.DownloadResult
-import com.stash.data.download.DownloadManager
-import com.stash.data.download.jiosaavn.JioSaavnResolver
-import com.stash.data.download.jiosaavn.toJioSaavnKbps
+import com.stash.data.download.files.FileOrganizer.CommittedTrack
 import com.stash.data.download.lossless.AudioFormat
 import com.stash.data.download.lossless.LosslessSourcePreferences
 import com.stash.data.download.lossless.LosslessSourceRegistry
-import com.stash.data.download.lossless.LosslessUrlDownloader
 import com.stash.data.download.lossless.SourceResult
 import com.stash.data.download.lossless.TrackQuery
 import com.stash.data.download.lyrics.LyricsFetchTrigger
@@ -92,8 +89,6 @@ class SearchDownloadCoordinator @Inject constructor(
      * of falling through to yt-dlp.
      */
     private val losslessPrefs: LosslessSourcePreferences,
-    private val jioSaavnResolver: JioSaavnResolver,
-    private val losslessUrlDownloader: LosslessUrlDownloader,
     private val audioDurationExtractor: AudioDurationExtractor,
     private val downloadQueueDao: DownloadQueueDao,
     private val localFileOps: com.stash.core.data.files.LocalFileOps,
@@ -123,6 +118,7 @@ class SearchDownloadCoordinator @Inject constructor(
      * videoId joins the same coroutine rather than launching a duplicate
      * network+disk operation.
      */
+    private val pendingFiles = PendingDownloadFiles(context)
     private val inFlight = mutableMapOf<String, Deferred<DownloadJobResult>>()
     private val mutex = Mutex()
 
@@ -149,8 +145,7 @@ class SearchDownloadCoordinator @Inject constructor(
      * A [TrackItem.videoId] without the YouTube video-id shape fails at once
      * ([SearchDownloadStatus.Resolving] → [SearchDownloadStatus.Failed]).
      *
-     * A song the library already has the audio of (the same video's row with a
-     * file, or the same song by [SameSongRule] with one) downloads nothing:
+     * Only the selected video with a verified local file can be reused.
      *   [SearchDownloadStatus.Resolving] → [SearchDownloadStatus.AlreadyInLibrary]
      */
     fun download(track: TrackItem): Flow<SearchDownloadStatus> = flow {
@@ -172,16 +167,20 @@ class SearchDownloadCoordinator @Inject constructor(
         // to 140 MB of FLAC) was downloaded and committed to the library,
         // where it then sat with no row recording it.
         if (isBlocked(track)) {
-            Log.d(TAG, "Refused download of blocked: ${track.artist} - ${track.title}")
+            Log.w(TAG, "Refused download of blocked")
             emit(SearchDownloadStatus.Failed("Track is blocked"))
             return@flow
         }
 
-        // A song the library already has the audio of is not downloaded a second time, and no
-        // second row is made for it. A different version, or a clearly different length, is
-        // another song; another upload of the same song is not (see libraryCopyOf).
-        libraryCopyOf(track)?.let { copy ->
-            Log.d(TAG, "already in the library as track ${copy.id}: ${track.videoId}")
+        val local = try {
+            libraryCopyOf(track)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            emit(SearchDownloadStatus.Failed("Unable to verify the local recording"))
+            return@flow
+        }
+        if (local != null) {
             emit(SearchDownloadStatus.AlreadyInLibrary)
             return@flow
         }
@@ -208,7 +207,7 @@ class SearchDownloadCoordinator @Inject constructor(
                 emit(
                     when (val r = job.outcome) {
                         is TrackFinalizer.FinalizeResult.Success -> SearchDownloadStatus.Completed
-                        is TrackFinalizer.FinalizeResult.Failed -> SearchDownloadStatus.Failed(r.message)
+                        is TrackFinalizer.FinalizeResult.Failed -> SearchDownloadStatus.Failed("Unable to download this recording")
                     }
                 )
             }
@@ -230,13 +229,13 @@ class SearchDownloadCoordinator @Inject constructor(
         // and — with fallback also off — deferred to WAITING_FOR_LOSSLESS, so
         // artist-page / search downloads hung on "waiting for lossless" forever.
         if (!losslessPrefs.enabledNow()) {
-            return finalizeFromLossyFallback(track)
+            return finalizeFromYouTube(track)
         }
 
         val match = runCatching { registry.resolve(track.toQuery()) }
             .onFailure { e ->
                 if (e is CancellationException) throw e
-                Log.w(TAG, "registry.resolve threw for ${track.videoId}: ${e.message}")
+                Log.w(TAG, "Registry lookup failed")
             }
             .getOrNull()
 
@@ -253,7 +252,7 @@ class SearchDownloadCoordinator @Inject constructor(
         if (!losslessPrefs.youtubeFallbackEnabledNow()) {
             Log.i(
                 TAG,
-                "deferring search download '${track.artist} - ${track.title}': lossless unavailable, fallback off",
+                "Deferring download",
             )
             // Mark the queue row WAITING_FOR_LOSSLESS so the retry scheduler
             // (Task 9) can pick it up later. Lookup is best-effort and
@@ -272,45 +271,15 @@ class SearchDownloadCoordinator @Inject constructor(
                 }
             }.onFailure { e ->
                 if (e is CancellationException) throw e
-                Log.w(TAG, "WAITING_FOR_LOSSLESS DAO write failed for ${track.videoId}: ${e.message}")
+                Log.w(TAG, "Unable to defer transfer")
             }
             return DownloadJobResult.Deferred
         }
 
-        return finalizeFromLossyFallback(track)
+        return finalizeFromYouTube(track)
     }
 
-    /** Resolves the preferred lossy fallback, then preserves YouTube as the last resort. */
-    private suspend fun finalizeFromLossyFallback(track: TrackItem): DownloadJobResult.Resolved {
-        // The Download quality picker sets the JioSaavn variant too.
-        val match = runCatching {
-            jioSaavnResolver.resolve(track.toQuery(), qualityPrefs.qualityTier.first().toJioSaavnKbps())
-        }.onFailure { error ->
-            if (error is CancellationException) throw error
-            Log.w(TAG, "JioSaavn resolve threw for ${track.videoId}: ${error.message}")
-        }.getOrNull()
-
-        if (match != null) {
-            when (val attempt = finalizeFromSource(track, match)) {
-                is SourceFinalizeAttempt.BeforeCommitFailure -> {
-                    Log.w(
-                        TAG,
-                        "JioSaavn failed before commit for ${track.videoId}; falling through to YouTube: " +
-                            attempt.message,
-                    )
-                }
-                is SourceFinalizeAttempt.AfterCommit -> {
-                    // Once the file reaches permanent storage, any persistence
-                    // failure is terminal. Starting YouTube here could leave an
-                    // orphaned m4a and partially-mutated library rows.
-                    return DownloadJobResult.Resolved(
-                        source = SearchDownloadStatus.Source.JIOSAAVN,
-                        outcome = attempt.outcome,
-                    )
-                }
-            }
-        }
-
+    private suspend fun finalizeFromYouTube(track: TrackItem): DownloadJobResult.Resolved {
         return DownloadJobResult.Resolved(
             source = SearchDownloadStatus.Source.YOUTUBE,
             outcome = finalizeFromYtDlp(track),
@@ -339,9 +308,8 @@ class SearchDownloadCoordinator @Inject constructor(
         // its own key, which names the exact file (SearchLosslessFile.cacheKey):
         // the preview key names only the song, and reading under it spliced a
         // previewed file's spans into a different file's download.
-        val cacheNamespace = if (match.sourceId == JioSaavnResolver.SOURCE_ID) "jiosaavn" else "lossless"
-        val previewKey = "$cacheNamespace:${track.videoId}"
-        val cacheKey = if (match.sourceId == JioSaavnResolver.SOURCE_ID) previewKey else SearchLosslessFile.cacheKey(match)
+        val previewKey = "lossless:${track.videoId}"
+        val cacheKey = SearchLosslessFile.cacheKey(match)
         var bytesWritten = 0L
         var expectedBytes = C.LENGTH_UNSET.toLong()
         val tempFile = File(
@@ -350,19 +318,7 @@ class SearchDownloadCoordinator @Inject constructor(
         )
         runCatching { tempFile.delete() }
 
-        if (match.sourceId == JioSaavnResolver.SOURCE_ID) {
-            // Use the shared OkHttp downloader rather than Media3's redirect-
-            // following HTTP source. The Jio transport disables redirects so
-            // the trusted aac.saavncdn.com URL cannot pivot to another host.
-            val fetched = losslessUrlDownloader.download(match, tempFile)
-            fetched.exceptionOrNull()?.let { error ->
-                if (error is CancellationException) throw error
-                runCatching { tempFile.delete() }
-                return SourceFinalizeAttempt.BeforeCommitFailure(
-                    "JioSaavn fetch failed: ${error.message}",
-                )
-            }
-        } else {
+        run {
             // CacheDataSource with FLAG_BLOCK_ON_CACHE reads cached spans first,
             // then fills missing byte ranges from upstream HTTP. Returns bytes
             // contiguously regardless of which spans an earlier attempt pre-filled.
@@ -392,7 +348,7 @@ class SearchDownloadCoordinator @Inject constructor(
             }.onFailure { error ->
                 runCatching { dataSource.close() }
                 if (error is CancellationException) throw error
-                Log.w(TAG, "lossless cache->file copy failed for $cacheKey: ${error.message}")
+                Log.w(TAG, "Cache copy failed")
                 return SourceFinalizeAttempt.BeforeCommitFailure(
                     "Cache fill failed: ${error.message}",
                 )
@@ -400,18 +356,7 @@ class SearchDownloadCoordinator @Inject constructor(
             runCatching { dataSource.close() }
         }
 
-        if (match.sourceId == JioSaavnResolver.SOURCE_ID) {
-            val metadata = audioDurationExtractor.extract(tempFile.absolutePath)
-            if (!isValidJioSaavnMedia(metadata, track, match.format.bitrateKbps)) {
-                runCatching { tempFile.delete() }
-                return SourceFinalizeAttempt.BeforeCommitFailure(
-                    "JioSaavn media failed AAC quality validation: format=${metadata?.format}, " +
-                        "bitrate=${metadata?.bitrateKbps} (asked ${match.format.bitrateKbps}), " +
-                        "duration=${metadata?.durationMs}, " +
-                        "expected=${(track.durationSeconds * 1_000).toLong()}",
-                )
-            }
-        } else {
+        run {
             // The checks DownloadManager's lossless path has: a short copy, a file
             // that isn't the codec asked for, or a preview-length stub never commits.
             val metadata = audioDurationExtractor.extract(tempFile.absolutePath)
@@ -424,7 +369,7 @@ class SearchDownloadCoordinator @Inject constructor(
                 expectedMs = (track.durationSeconds * 1_000).toLong(),
             )
             if (problem != null) {
-                Log.w(TAG, "lossless file from ${match.sourceId} rejected for ${track.videoId}: $problem")
+                Log.w(TAG, "Invalid cached file")
                 runCatching { tempFile.delete() }
                 runCatching { previewCache.removeResource(cacheKey) }
                 return SourceFinalizeAttempt.BeforeCommitFailure("Lossless file rejected: $problem")
@@ -463,25 +408,10 @@ class SearchDownloadCoordinator @Inject constructor(
         // Free preview-cache space now that bytes are on permanent storage.
         listOf(previewKey, cacheKey).distinct().forEach { key ->
             runCatching { previewCache.removeResource(key) }
-                .onFailure { e -> Log.w(TAG, "removeResource failed for $key: ${e.message}") }
+                .onFailure { e -> Log.w(TAG, "Resource removal failed") }
         }
 
         return SourceFinalizeAttempt.AfterCommit(outcome)
-    }
-
-    private fun isValidJioSaavnMedia(
-        metadata: com.stash.core.data.audio.AudioMetadata?,
-        track: TrackItem,
-        expectedKbps: Int,
-    ): Boolean {
-        metadata ?: return false
-        if (metadata.format != "aac" || metadata.bitrateKbps < DownloadManager.minJioSaavnBitrateKbps(expectedKbps)) {
-            return false
-        }
-        if (track.durationSeconds <= 0) return true
-        val expectedMs = (track.durationSeconds * 1_000).toLong()
-        val toleranceMs = maxOf(8_000L, (expectedMs * 0.03).toLong())
-        return kotlin.math.abs(metadata.durationMs - expectedMs) <= toleranceMs
     }
 
     // -------------------------------------------------------------------------
@@ -505,16 +435,38 @@ class SearchDownloadCoordinator @Inject constructor(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.e(TAG, "search-track persistence failed for ${track.videoId}: ${e.message}", e)
-        TrackFinalizer.FinalizeResult.Failed(
-            "Failed to save download: ${e.message ?: "unknown persistence error"}",
-        )
+        Log.e(TAG, "Search download persistence failed")
+        TrackFinalizer.FinalizeResult.Failed("Unable to save download")
+    }
+
+    // A direct search result might not have a Room ID until after publication. Negative
+    // keys are private to these receipts and never used as track IDs in the database.
+    // The full ID and catalog fields are still checked by PendingDownloadFiles.
+    private fun TrackItem.receiptTarget(): com.stash.core.model.Track {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(videoId.toByteArray())
+        return toDomainStub(java.nio.ByteBuffer.wrap(digest).long or Long.MIN_VALUE)
     }
 
     private suspend fun finalizeFromYtDlp(track: TrackItem): TrackFinalizer.FinalizeResult {
         // download() already refused a malformed id; built from the checked id all the same.
         val url = YouTubeVideoId.watchUrl(track.videoId)
             ?: return TrackFinalizer.FinalizeResult.Failed("Not a valid YouTube video")
+        val target = track.receiptTarget()
+        val format = AudioFormat(codec = "opus", bitrateKbps = 0)
+        // Recover only this explicit request, before starting a new transfer. Room
+        // publication below rechecks the current owner, blocklist and final file.
+        val recovered = try {
+            pendingFiles.recover(target, track.videoId)?.let { saved ->
+                TrackFinalizer.FinalizeResult.Success(
+                    CommittedTrack(saved.path, saved.size), audioDurationExtractor.extract(saved.path),
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return TrackFinalizer.FinalizeResult.Failed("Unable to verify saved audio")
+        }
+        if (recovered != null) return publishYouTube(track, target.id, format, recovered)
         val tempDir = File(context.cacheDir, "search_ytdlp").also { it.mkdirs() }
         val filename = "search_${track.videoId}"
 
@@ -527,17 +479,17 @@ class SearchDownloadCoordinator @Inject constructor(
             )
         }.getOrElse { e ->
             if (e is CancellationException) throw e
-            return TrackFinalizer.FinalizeResult.Failed("yt-dlp threw: ${e.message}")
+            return TrackFinalizer.FinalizeResult.Failed("Unable to download this recording")
         }
 
         val tempFile = when (ytDlpResult) {
             is DownloadResult.Success -> ytDlpResult.file
             is DownloadResult.YtDlpError ->
-                return TrackFinalizer.FinalizeResult.Failed("yt-dlp: ${ytDlpResult.message}")
+                return TrackFinalizer.FinalizeResult.Failed("Unable to download this recording")
             is DownloadResult.Error ->
-                return TrackFinalizer.FinalizeResult.Failed("yt-dlp error: ${ytDlpResult.message}")
+                return TrackFinalizer.FinalizeResult.Failed("Unable to download this recording")
             is DownloadResult.NoOutput ->
-                return TrackFinalizer.FinalizeResult.Failed("yt-dlp produced no output")
+                return TrackFinalizer.FinalizeResult.Failed("Unable to download this recording")
         }
 
         // Checked before the commit: a junk body (a ~274-byte yt-dlp error)
@@ -547,22 +499,26 @@ class SearchDownloadCoordinator @Inject constructor(
             return TrackFinalizer.FinalizeResult.Failed("Downloaded file failed validation")
         }
 
-        // opus/0 are placeholder values — TrackFinalizer probes the real codec
-        // post-download and upsertSearchTrack writes the probed values if available.
-        val format = AudioFormat(codec = "opus", bitrateKbps = 0)
         val finalized = trackFinalizer.finalizeFile(
             sourceFile = tempFile,
             track = track.toDomainStub(existingTrackId(track)),
             format = format,
+            beforeWrite = { path -> pendingFiles.prepare(target, track.videoId, tempFile, path) },
         )
+        if (finalized !is TrackFinalizer.FinalizeResult.Success) return finalized
+        return publishYouTube(track, target.id, format, finalized)
+    }
 
-        var outcome: TrackFinalizer.FinalizeResult = finalized
-        if (finalized is TrackFinalizer.FinalizeResult.Success) {
-            outcome = persistFinalizedTrack(track, format, finalized, track.thumbnailUrl)
-            if (outcome is TrackFinalizer.FinalizeResult.Success) {
-                // v0.9.36 lyrics integration: parity with the lossless branch.
-                stampEmbeddedAt(track.videoId)?.let { lyricsFetchTrigger.enqueueFor(it) }
-            }
+    private suspend fun publishYouTube(
+        track: TrackItem,
+        receiptId: Long,
+        format: AudioFormat,
+        finalized: TrackFinalizer.FinalizeResult.Success,
+    ): TrackFinalizer.FinalizeResult {
+        val outcome = persistFinalizedTrack(track, format, finalized, track.thumbnailUrl)
+        if (outcome is TrackFinalizer.FinalizeResult.Success) {
+            runCatching { pendingFiles.published(receiptId, finalized.committed.filePath) }
+            stampEmbeddedAt(track.videoId)?.let { lyricsFetchTrigger.enqueueFor(it) }
         }
         return outcome
     }
@@ -588,7 +544,7 @@ class SearchDownloadCoordinator @Inject constructor(
             trackId
         }.onFailure { e ->
             if (e is CancellationException) throw e
-            Log.w(TAG, "setMetadataEmbeddedAt failed for $videoId: ${e.message}")
+            Log.w(TAG, "setMetadataEmbeddedAt failed")
         }.getOrNull()
     }
 
@@ -597,9 +553,7 @@ class SearchDownloadCoordinator @Inject constructor(
     // -------------------------------------------------------------------------
 
     /**
-     * Looks up an existing Track row by videoId, or by canonical identity
-     * under [SameSongRule] ([findReusableRow]); inserts a new row when
-     * neither matches. Then records the
+     * Reuses only the row for the selected ID. Then records the
      * download columns and links to the "Your Downloads" playlist so
      * orphan-cleanup cannot delete the file.
      */
@@ -617,22 +571,18 @@ class SearchDownloadCoordinator @Inject constructor(
                 artist = track.artist, title = track.title,
                 spotifyUri = null, youtubeId = track.videoId,
             )) {
-            android.util.Log.d("SearchDownload", "Refused download of blocked: ${track.artist} - ${track.title}")
+            Log.w(TAG, "Refused download of blocked")
             throw PersistenceRejectedException("Track is blocked")
         }
-        // Reject a committed file before inserting or mutating library rows.
-        if (!localFileOps.acceptDownloadOrDelete(finalized.committed.filePath)) {
-            Log.w(TAG, "search download: discarded invalid file for videoId=${track.videoId}: ${finalized.committed.filePath}")
-            throw PersistenceRejectedException("Downloaded file failed validation")
-        }
-
-
+        // A failed probe of a final document must not delete it or an older file.
+        if (!localFileOps.validDownload(
+                finalized.committed.filePath, finalized.meta, (track.durationSeconds * 1_000).toLong(),
+                finalized.committed.sizeBytes,
+            )
+        ) throw PersistenceRejectedException("Downloaded file failed validation")
         val existing = findReusableRow(track)
-        // A stub taken by its words has no video id (SameSongRule): record this one, so the
-        // next download or lookup of the same video finds the row by id, and the row says which
-        // video its file came from. Guarded: a concurrent claim leaves the row as it is.
-        if (existing != null && existing.youtubeId.isNullOrBlank()) {
-            trackDao.updateYoutubeIdIfUnclaimed(existing.id, track.videoId)
+        if (existing != null && (existing.selectedVideoId() != track.videoId || existing.filePath != null)) {
+            throw PersistenceRejectedException("Recording target changed")
         }
 
         val albumName = track.album.orEmpty()
@@ -673,14 +623,14 @@ class SearchDownloadCoordinator @Inject constructor(
             runCatching { trackDao.updateAlbumIfEmpty(trackId, albumName) }
                 .onFailure { e ->
                     if (e is CancellationException) throw e
-                    Log.w(TAG, "updateAlbumIfEmpty failed: ${e.message}")
+                    Log.w(TAG, "updateAlbumIfEmpty failed")
                 }
         }
         if (existing != null && existing.albumArtist.isBlank() && albumArtistName.isNotBlank()) {
             runCatching { trackDao.updateAlbumArtistIfEmpty(trackId, albumArtistName) }
                 .onFailure { e ->
                     if (e is CancellationException) throw e
-                    Log.w(TAG, "updateAlbumArtistIfEmpty failed: ${e.message}")
+                    Log.w(TAG, "updateAlbumArtistIfEmpty failed")
                 }
         }
 
@@ -689,7 +639,8 @@ class SearchDownloadCoordinator @Inject constructor(
         // a downloaded row whose file can be deleted on the next cleanup.
         musicRepository.linkTrackToDownloadsMix(trackId)
 
-        val updated = trackDao.markAsDownloaded(
+        val updated = trackDao.markExactDownload(
+            videoId = track.videoId,
             trackId = trackId,
             filePath = finalized.committed.filePath,
             fileSizeBytes = finalized.committed.sizeBytes,
@@ -708,7 +659,7 @@ class SearchDownloadCoordinator @Inject constructor(
                 runCatching { trackDao.setFormatAndQuality(trackId, meta.format, meta.bitrateKbps) }
                     .onFailure { e ->
                         if (e is CancellationException) throw e
-                        Log.w(TAG, "setFormatAndQuality failed: ${e.message}")
+                        Log.w(TAG, "setFormatAndQuality failed")
                     }
             }
         }
@@ -728,7 +679,7 @@ class SearchDownloadCoordinator @Inject constructor(
             runCatching { trackDao.fillMissingAlbumArtUrl(trackId, it) }
                 .onFailure { e ->
                     if (e is CancellationException) throw e
-                    Log.w(TAG, "fillMissingAlbumArtUrl failed: ${e.message}")
+                    Log.w(TAG, "fillMissingAlbumArtUrl failed")
                 }
         }
 
@@ -769,67 +720,25 @@ class SearchDownloadCoordinator @Inject constructor(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.w(TAG, "blocklist lookup failed for ${track.videoId}: ${e.message}")
-        false
+        Log.w(TAG, "Blocklist lookup failed")
+        true
     }
 
-    /**
-     * The library's own copy of [track], when it has one: the same video's row with a file, or a
-     * row with a file that is this song by its words, in the same version ([SameSongRule]) and of
-     * about the same length ([lengthsAgree]). Then [download] fetches nothing
-     * ([SearchDownloadStatus.AlreadyInLibrary]). A failed lookup reads as no copy: the download
-     * goes ahead, and [upsertSearchTrack] never overwrites a file another row holds.
-     *
-     * Unlike a row's identity ([findReusableRow]), the video id doesn't count here: another upload
-     * of a song you have is still that song. With lossless on, the audio is fetched by title and
-     * artist, not by video, so tapping a second upload downloaded the same recording again under
-     * a second row (device-checked: two near-identical FLACs of one song).
-     */
-    private suspend fun libraryCopyOf(track: TrackItem): com.stash.core.data.db.entity.TrackEntity? = try {
-        val sameVideo = trackDao.findByYoutubeId(track.videoId)
-        sameVideo?.takeIf(SameSongRule::holdsFile)
-            ?: trackDao.findSameSongByWords(
-                title = track.title,
-                artist = track.artist,
-                youtubeId = null,
-                spotifyUri = null,
-            ).firstOrNull { SameSongRule.holdsFile(it) && lengthsAgree(it.durationMs, track.durationSeconds) }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Log.w(TAG, "library-copy lookup failed for ${track.videoId}: ${e.message}")
-        null
+    private suspend fun libraryCopyOf(track: TrackItem) = findReusableRow(track)?.takeIf { row ->
+        val path = row.filePath
+        row.isDownloaded && path != null && row.selectedVideoId() == track.videoId &&
+            localFileOps.validDownload(path, audioDurationExtractor.extract(path), (track.durationSeconds * 1000).toLong())
     }
 
-    /**
-     * Whether a row of [rowMs] and a search result of [itemSeconds] can be one recording: within
-     * 10 s or 5 %, or either length unknown. A same-titled track of clearly different length (two
-     * "Interlude"s by one artist, a music video with a long intro) is another track.
-     */
-    private fun lengthsAgree(rowMs: Long, itemSeconds: Double): Boolean {
-        if (rowMs <= 0L || itemSeconds <= 0.0) return true
-        val diffMs = kotlin.math.abs(rowMs - (itemSeconds * 1000).toLong())
-        return diffMs <= maxOf(10_000L, rowMs / 20)
+    // A direct video selection can use the owner of a legacy Spotify row without
+    // promoting its old ID into automatic evidence for future Spotify resolution.
+    private fun com.stash.core.data.db.entity.TrackEntity.selectedVideoId(): String? = when {
+        matchFlagged || matchDismissed -> null
+        matchPickedAt != null -> knownRecordingVideoId()
+        else -> youtubeId
     }
 
-    /**
-     * The library row a download of [track] is recorded on, or null for a new row. The same
-     * video always reuses its row. Otherwise a row with the same canonical words is taken only
-     * under [SameSongRule] for a download: no conflicting video or Spotify id, the same version
-     * ("Song (Live)" never lands on "Song"), and no file of its own (a row that already has audio
-     * is another copy, which this download must not replace). In practice that is a synced song's
-     * stub still waiting for its download, which this download then fills: [download] already
-     * stopped at a same-song row with a file ([libraryCopyOf]), so one here landed meanwhile.
-     */
-    private suspend fun findReusableRow(track: TrackItem) =
-        trackDao.findByYoutubeId(track.videoId)
-            ?: trackDao.findReusableByWords(
-                title = track.title,
-                artist = track.artist,
-                youtubeId = track.videoId,
-                spotifyUri = null,
-                forDownload = true,
-            )
+    private suspend fun findReusableRow(track: TrackItem) = trackDao.findByYoutubeId(track.videoId)
 
     /**
      * The library row this download will be recorded on, when there is one:
@@ -843,7 +752,7 @@ class SearchDownloadCoordinator @Inject constructor(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.w(TAG, "existing-row lookup failed for ${track.videoId}: ${e.message}")
+        Log.w(TAG, "existing-row lookup failed")
         null
     }
 

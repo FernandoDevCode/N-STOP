@@ -92,8 +92,10 @@ class StreamingPrefetchTest {
     fun progress_above60Percent_withCacheHit_doesNotResolve() = runTest {
         // Already cached → skip resolve, skip put.
         coEvery { streamingPreference.current() } returns true
-        coEvery { streamUrlCache.get(99L) } returns
-            StreamUrl(url = "https://cdn/cached?etsp=9999999999", expiresAtMs = Long.MAX_VALUE)
+        val row = streamableTrack(id = 99L).copy(youtubeId = "ABCDEFGHIJK")
+        coEvery { trackDao.getById(99L) } returns row
+        coEvery { streamUrlCache.readAccess(row) } returns
+            StreamUrl(url = "https://cdn/cached?etsp=9999999999", expiresAtMs = Long.MAX_VALUE, origin = "youtube", videoId = "ABCDEFGHIJK")
 
         orchestrator.onPlaybackProgress(
             scope = testScope,
@@ -103,7 +105,7 @@ class StreamingPrefetchTest {
         )
         testScope.advanceUntilIdle()
 
-        coVerify(exactly = 0) { trackDao.getById(any()) }
+        coVerify(exactly = 1) { trackDao.getById(99L) }
         coVerify(exactly = 0) { streamResolver.resolve(any()) }
         verify(exactly = 0) { streamUrlCache.put(any(), any()) }
     }

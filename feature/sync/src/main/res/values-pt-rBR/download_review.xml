@@ -1,0 +1,17 @@
+<resources>
+    <string name="review_download_title">Aprovar e baixar?</string>
+    <string name="review_download_body">Faixas selecionadas para ouvir offline (%1$d). Baixe apenas áudios que você tem autorização para salvar.</string>
+    <string name="review_download_confirm">Aprovar e baixar</string>
+    <string name="review_download_cancel">Cancelar</string>
+    <string name="download_failure_auth">Entre na conta novamente</string>
+    <string name="download_failure_storage">Armazenamento indisponível</string>
+    <string name="download_failure_network">Falha de conexão</string>
+    <string name="download_failure_unavailable">Áudio indisponível</string>
+    <string name="download_failure_encoding">Falha na conversão</string>
+    <string name="download_failure_lookup">Consulta da gravação incompleta</string>
+    <string name="download_failure_restricted">Acesso restrito</string>
+    <string name="download_failure_file">Arquivo de áudio inválido</string>
+    <string name="download_failure_target">A gravação mudou. Revise sua escolha.</string>
+    <string name="download_failure_persistence">Falha ao salvar na biblioteca</string>
+    <string name="download_failure_unknown">Erro desconhecido</string>
+</resources>

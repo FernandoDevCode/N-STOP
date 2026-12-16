@@ -175,7 +175,7 @@ class TrackDownloadWorkerStopRestoreTest {
                     syncNotificationManager = mockk(relaxed = true),
                     trackDownloader = trackDownloader,
                     tokenManager = mockk(relaxed = true),
-                    audioDurationExtractor = mockk(relaxed = true),
+                    publication = mockk(relaxed = true),
                     blocklistGuard = mockk(relaxed = true),
                     streamingPreference = mockk(relaxed = true),
                     classifier = mockk(relaxed = true),

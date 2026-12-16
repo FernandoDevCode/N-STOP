@@ -1745,6 +1745,8 @@ class SpotifyApiClient @Inject constructor(
                             album = album,
                             duration_ms = durationMs,
                             uri = uri,
+                            explicit = parseTrackExplicitness(data),
+                            isrc = (data["external_ids"] as? JsonObject)?.get("isrc")?.jsonPrimitive?.contentOrNull,
                         ),
                     )
                 } catch (e: Exception) {

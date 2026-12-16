@@ -8,7 +8,9 @@ interface UniversalSearchActions {
     fun onPinToggled()
     fun onRestoreDefaultSources()
     fun onRetrySource(source: CatalogSource)
+    fun onVideosRequested(generation: Long)
     fun onLoadMore(query: String, type: SearchResultType)
+    fun onResultsDisplayed(generation: Long, source: CatalogSource)
     fun onVisibleResultsChanged(query: String, stableKeys: Set<String>)
     fun onResultAction(
         result: UniversalSearchResult,

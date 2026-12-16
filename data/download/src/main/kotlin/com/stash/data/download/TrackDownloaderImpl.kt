@@ -1,6 +1,6 @@
 package com.stash.data.download
 
-import android.util.Log
+import com.stash.core.common.constants.StashConstants
 import com.stash.core.data.db.dao.DownloadQueueDao
 import com.stash.core.data.files.LocalFileOps
 import com.stash.core.data.files.TrackFileReplacement
@@ -28,29 +28,23 @@ class TrackDownloaderImpl @Inject constructor(
     override suspend fun downloadTrack(track: Track, preResolvedUrl: String?): TrackDownloadOutcome {
         return when (val result = downloadManager.downloadTrack(track, preResolvedUrl)) {
             is TrackDownloadResult.Success -> {
-                // Validate the committed file before it can be marked downloaded.
-                // A "successful" download can still be junk — e.g. yt-dlp writing
-                // a ~274-byte error body into a .webm. If that were marked
-                // isDownloaded it would later fail playback with
-                // ERROR_CODE_PARSING_CONTAINER_MALFORMED and skip-storm the queue.
-                // acceptDownloadOrDelete deletes the junk + returns false, so the
-                // track stays not-downloaded (and therefore streamable); the
-                // worker routes Failed through its normal bounded-retry handling.
-                // DownloadManager already refuses a junk temp file before the
-                // commit, where it could still replace the track's own file in
-                // place; this is the backstop for the committed one.
-                // The track's previous file is NOT deleted here: the worker
-                // deletes it once the row records the new one (see
-                // TrackFileReplacement.deleteReplacedFile).
-                if (localFileOps.acceptDownloadOrDelete(result.filePath)) {
-                    TrackDownloadOutcome.Success(result.filePath)
+                // This path may already belong to the user. Never delete it after an
+                // inconclusive SAF read. Publication checks metadata and identity again.
+                val size = localFileOps.sizeBytes(result.filePath)
+                if (size >= StashConstants.MIN_PLAYABLE_LOCAL_BYTES) {
+                    TrackDownloadOutcome.Success(result.filePath, result.videoId, result.sizeBytes)
                 } else {
-                    Log.w(TAG, "discarded too-small download for '${track.artist} - ${track.title}': ${result.filePath}")
-                    TrackDownloadOutcome.Failed("Downloaded file too small — discarded as a failed download")
+                    // The committer creates a new file. Only dispose of a positive,
+                    // known-small local body distinct from the retained recording.
+                    if (size > 0L && !result.filePath.startsWith("content://") &&
+                        !localFileOps.isSameFile(track.filePath, result.filePath)
+                    ) localFileOps.delete(result.filePath)
+                    val type = com.stash.core.model.DownloadFailureType.INVALID_FILE
+                    TrackDownloadOutcome.Failed(type.name, type)
                 }
             }
             is TrackDownloadResult.Unmatched -> TrackDownloadOutcome.Unmatched(result.rejectedVideoId)
-            is TrackDownloadResult.Failed -> TrackDownloadOutcome.Failed(result.error)
+            is TrackDownloadResult.Failed -> TrackDownloadOutcome.Failed(result.error, result.failureType)
             // v0.9.17: Deferred is the strict-FLAC stay-in-queue signal.
             // Translate to a DownloadStatus.WAITING_FOR_LOSSLESS DAO write so
             // the row persists in the queue (out of the retryable-FAILED set)
@@ -71,9 +65,5 @@ class TrackDownloaderImpl @Inject constructor(
                 TrackDownloadOutcome.Deferred
             }
         }
-    }
-
-    private companion object {
-        const val TAG = "TrackDownloader"
     }
 }

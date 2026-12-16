@@ -75,6 +75,7 @@ data class SearchArtistRoute(
     val name: String,
     val avatarUrl: String? = null,
     val focusAlbum: String? = null,
+    val fromMusicSearch: Boolean = false,
 )
 
 @Serializable

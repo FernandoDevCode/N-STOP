@@ -214,6 +214,10 @@ class InnerTubeClient @Inject constructor(
     private val cookieHelper: YouTubeCookieHelper,
     private val poTokenMinter: PoTokenMinter = PoTokenMinter.None,
 ) {
+    class AudioAccessDenied(val loginRequired: Boolean) : Exception()
+    class AudioRateLimited : Exception()
+    class AudioUnplayable : Exception()
+
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json".toMediaType()
 
@@ -330,7 +334,14 @@ class InnerTubeClient @Inject constructor(
      * @param browseId The InnerTube browse ID.
      * @return The parsed JSON response, or null on failure.
      */
-    suspend fun browse(browseId: String, params: String? = null): JsonObject? = withContext(Dispatchers.IO) {
+    suspend fun browse(browseId: String, params: String? = null): JsonObject? =
+        browseRequest(browseId, params, cancellable = false)
+
+    internal suspend fun browseRecording(browseId: String): JsonObject? =
+        browseRequest(browseId, params = null, cancellable = true)
+
+    private suspend fun browseRequest(browseId: String, params: String?, cancellable: Boolean): JsonObject? =
+        withContext(Dispatchers.IO) {
         val variant = InnerTubeVariant.WEB_REMIX
         val body = buildJsonObject {
             put("context", buildContext(variant))
@@ -339,7 +350,7 @@ class InnerTubeClient @Inject constructor(
             // to albums-only vs singles-only). Omitted → unfiltered/default view.
             if (!params.isNullOrBlank()) put("params", params)
         }
-        executeRequest("$BASE_URL/browse", body, null, variant)
+        executeRequestWithStatus("$BASE_URL/browse", body, null, variant, cancellable = cancellable).body
     }
 
     /**
@@ -476,7 +487,14 @@ class InnerTubeClient @Inject constructor(
         videoId: String,
         variant: InnerTubeVariant = InnerTubeVariant.WEB_REMIX,
         poTokens: PoTokenPair? = null,
-    ): JsonObject? = withContext(Dispatchers.IO) {
+    ): JsonObject? = requestPlayer(videoId, variant, poTokens, cancellable = false).body
+
+    private suspend fun requestPlayer(
+        videoId: String,
+        variant: InnerTubeVariant,
+        poTokens: PoTokenPair?,
+        cancellable: Boolean,
+    ): RequestOutcome = withContext(Dispatchers.IO) {
         val cookie = tokenManager.getYouTubeCookie()
         // Minting is the audio path's business (playerForAudio); metadata callers pass nothing and get nothing.
         val playerToken = if (variant.acceptsPoToken) poTokens?.playerToken else null
@@ -487,7 +505,7 @@ class InnerTubeClient @Inject constructor(
             put("racyCheckOk", true)
             playerToken?.let { put("serviceIntegrityDimensions", buildJsonObject { put("poToken", it) }) }
         }
-        executeRequest("${apiBaseOverride ?: variant.apiBase}/player", body, cookie, variant)
+        executeRequestWithStatus("${apiBaseOverride ?: variant.apiBase}/player", body, cookie, variant, cancellable)
     }
 
     /**
@@ -525,7 +543,7 @@ class InnerTubeClient @Inject constructor(
         )
         outcome.body != null && outcome.statusCode in 200..299
     }.getOrElse { e ->
-        Log.w(TAG, "like action failed for $videoId at $url: ${e.message}")
+        Log.w(TAG, "like action outcome=failed")
         false
     }
 
@@ -535,21 +553,8 @@ class InnerTubeClient @Inject constructor(
         sendLikeAction(url, videoId)
 
     /**
-     * Audio-focused player lookup. Tries each variant in [AUDIO_VARIANT_ORDER]
-     * — currently IOS only — until one returns `streamingData.adaptiveFormats`
-     * with at least one entry carrying a direct `url` (i.e. unciphered).
-     * Returns that response, or the last-tried response if none were
-     * unciphered so downstream code still has *something* to parse.
-     *
-     * Rationale: YouTube serves different response shapes per client. The IOS
-     * client (queried against www.youtube.com) frequently returns direct,
-     * unciphered URLs that play natively, cutting extraction to ~200 ms. On a
-     * miss the last response is returned, which downstream maps to the yt-dlp
-     * fallback (~14 s with QuickJS) for the `signatureCipher` case.
-     *
-     * Walks the audio clients, remembered winner first, and hands every response
-     * with a direct URL to [accept], which answers with the URL it judged playable
-     * or null. The first accepted stream wins and its client is remembered.
+     * Only a response with a usable format is passed to the URL judge. An explicit
+     * access decision ends the operation even when no formats were supplied.
      */
     suspend fun playerForAudio(
         videoId: String,
@@ -559,16 +564,28 @@ class InnerTubeClient @Inject constructor(
         // The client that last served goes first: YouTube blocks clients one policy
         // change at a time, and a working day should cost one request, not a hunt.
         val order = listOfNotNull(lastAudioWinner) + AUDIO_VARIANT_ORDER.filterNot { it == lastAudioWinner }
+        var technicalFailure = false
         for (variant in order) {
-            val response = runCatching { player(videoId, variant, poTokens) }
-                .onFailure {
-                    if (it is kotlinx.coroutines.CancellationException) throw it
-                    Log.w(TAG, "playerForAudio variant=$variant threw: ${it.message}")
+            val outcome = requestPlayer(videoId, variant, poTokens, cancellable = true)
+            when (outcome.statusCode) {
+                401 -> throw AudioAccessDenied(loginRequired = true)
+                403 -> throw AudioAccessDenied(loginRequired = false)
+                429 -> throw AudioRateLimited()
+            }
+            val response = outcome.body
+            when (response?.navigatePath("playabilityStatus", "status")?.asString()) {
+                "LOGIN_REQUIRED" -> throw AudioAccessDenied(loginRequired = true)
+                "AGE_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED", "CONTENT_CHECK_REQUIRED" ->
+                    throw AudioAccessDenied(loginRequired = false)
+                "UNPLAYABLE" -> throw AudioUnplayable()
+                "OK" -> Unit
+                else -> {
+                    technicalFailure = true
+                    continue
                 }
-                .getOrNull()
-                ?: continue
+            }
             if (!hasDirectAudioUrl(response)) {
-                Log.d(TAG, "playerForAudio variant=$variant gave no direct URL for $videoId")
+                Log.d(TAG, "playerForAudio variant=$variant outcome=no_url")
                 continue
             }
             // The judge (select + stamp + tail probe) decides. A direct URL that is
@@ -576,13 +593,14 @@ class InnerTubeClient @Inject constructor(
             // moves the walk on to the next client instead of ending it here.
             val url = accept(response, poTokens?.sessionToken)
             if (url == null) {
-                Log.d(TAG, "playerForAudio variant=$variant URL refused for $videoId; next client")
+                Log.d(TAG, "playerForAudio variant=$variant outcome=url_refused")
                 continue
             }
-            Log.d(TAG, "playerForAudio videoId=$videoId won with variant=$variant pot=${poTokens != null}")
+            Log.d(TAG, "playerForAudio variant=$variant outcome=available")
             lastAudioWinner = variant
             return AudioStream(url, response, variant)
         }
+        if (technicalFailure) throw java.io.IOException("Audio request failed")
         return null
     }
 
@@ -799,19 +817,16 @@ class InnerTubeClient @Inject constructor(
                 }
             }
 
-            Log.d(TAG, "searchCanonical('$query'): ${candidates.size} candidates, " +
-                "atv=${candidates.count { it.type == MusicVideoType.ATV }}, " +
-                "omv=${candidates.count { it.type == MusicVideoType.OMV }}, " +
-                "ugc=${candidates.count { it.type == MusicVideoType.UGC }}")
+            Log.d(TAG, "searchCanonical candidates=" + candidates.size)
 
             // Prefer ATV first, then OMV; skip UGC and everything else.
             val best = candidates.firstOrNull { it.type == MusicVideoType.ATV }
                 ?: candidates.firstOrNull { it.type == MusicVideoType.OMV }
 
             if (best == null) {
-                Log.w(TAG, "searchCanonical('$query'): no ATV/OMV candidate found")
+                Log.w(TAG, "searchCanonical outcome=no_candidate")
             } else {
-                Log.d(TAG, "searchCanonical('$query'): resolved → ${best.videoId} (${best.type})")
+                Log.d(TAG, "searchCanonical outcome=selected")
             }
             best?.let { CanonicalLookup.Found(CanonicalMatch(it.videoId, it.thumbnailUrl)) }
                 ?: CanonicalLookup.NoMatch
@@ -878,7 +893,7 @@ class InnerTubeClient @Inject constructor(
             else -> "${url}${separator}prettyPrint=false" // keyless (IOS etc.)
         }
 
-        Log.d(TAG, "executeRequest: POST $fullUrl (authenticated=${sapiSid != null}, variant=$variant)")
+        Log.d(TAG, "executeRequest variant=$variant")
 
         val requestBuilder = Request.Builder()
             .url(fullUrl)
@@ -907,12 +922,33 @@ class InnerTubeClient @Inject constructor(
             val readResponse: (okhttp3.Response) -> RequestOutcome = { resp ->
                 if (resp.code == 401) invalidateAuthCache()
                 if (!resp.isSuccessful) {
-                    val errorBodyLen = resp.body?.string()?.length ?: 0
-                    Log.e(TAG, "executeRequest: HTTP ${resp.code}, errorBodyLen=$errorBodyLen")
+                    Log.e(TAG, "executeRequest http=" + resp.code)
                     RequestOutcome(body = null, statusCode = resp.code)
                 } else {
                     val responseBody = resp.body?.string()
                     val parsed = responseBody?.let { json.parseToJsonElement(it).jsonObject }
+                    if (url.endsWith("/player") && Log.isLoggable("SonoraAccess", Log.DEBUG)) {
+                        // Closed vocabulary only. Never log request material, free text or media identifiers.
+                        val playback = parsed?.get("playabilityStatus")?.asObject()
+                        val status = when (val value = playback?.get("status")?.asString()) {
+                            "OK", "LOGIN_REQUIRED", "AGE_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED",
+                            "CONTENT_CHECK_REQUIRED", "UNPLAYABLE", "ERROR" -> value
+                            null -> "MISSING"
+                            else -> "OTHER"
+                        }
+                        val session = when {
+                            "Authorization" in resp.request.headers.names() -> "ATTACHED"
+                            effectiveCookie.isNullOrBlank() -> "NONE"
+                            else -> "NOT_SENT"
+                        }
+                        // Diagnostic only. The access decision above uses the provider status exclusively.
+                        val challenge = when (playback?.get("reason")?.asString()?.replace("’", "'")) {
+                            "Sign in to confirm you're not a bot" -> "VERIFICATION"
+                            else -> "UNSPECIFIED"
+                        }
+                        Log.d("SonoraAccess", "audioResponse client=$variant http=${resp.code} status=$status " +
+                            "session=$session challenge=$challenge")
+                    }
                     parsed?.let(::rememberVisitorData)
                     RequestOutcome(parsed, resp.code)
                 }
@@ -921,7 +957,7 @@ class InnerTubeClient @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "executeRequest: threw ${e.javaClass.simpleName}: ${e.message}")
+            Log.w(TAG, "executeRequest outcome=failed")
             RequestOutcome(body = null, statusCode = RequestOutcome.STATUS_NETWORK_ERROR)
         }
     }

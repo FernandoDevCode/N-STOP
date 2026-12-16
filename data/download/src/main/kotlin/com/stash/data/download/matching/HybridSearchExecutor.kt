@@ -47,7 +47,7 @@ class HybridSearchExecutor @Inject constructor(
         return try {
             ytDlpSearch.search(query, maxResults)
         } catch (e: Exception) {
-            Log.w(TAG, "yt-dlp direct search failed", e)
+            Log.w(TAG, "Direct search failed")
             emptyList()
         }
     }
@@ -67,16 +67,16 @@ class HybridSearchExecutor @Inject constructor(
         val innerTubeResults = innerTubeSearch.search(query, maxResults)
 
         if (innerTubeResults.isNotEmpty()) {
-            Log.d(TAG, "InnerTube returned ${innerTubeResults.size} results for '$query'")
+            Log.d(TAG, "InnerTube returned ${innerTubeResults.size} results")
             return innerTubeResults
         }
 
         // Slow fallback: yt-dlp only when InnerTube returns nothing
-        Log.d(TAG, "InnerTube empty, falling back to yt-dlp for: $query")
+        Log.d(TAG, "InnerTube empty, trying secondary search")
         return try {
             ytDlpSearch.search(query, maxResults = 5)
         } catch (e: Exception) {
-            Log.w(TAG, "yt-dlp search failed", e)
+            Log.w(TAG, "Search failed")
             emptyList()
         }
     }

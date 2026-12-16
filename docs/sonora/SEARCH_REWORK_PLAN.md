@@ -1,22 +1,31 @@
 # Sonora — especificação vigente e contrato do rework da Busca
 
-## Decisão de produto — 2026-12-01 (Spotify como catálogo, YouTube como áudio)
+## Decisão de produto de 12/12/2026 · Busca nativa no YouTube Music
 
-Substitui as decisões de fontes e equivalência anteriores. O experimento de reprodução Spotify do PR #126 não deve ser integrado como motor de áudio. Aproveitar seletivamente somente a pesquisa de metadados e o diagnóstico local, após auditoria dos arquivos contra a base canônica.
+Esta decisão substitui a autoridade exclusiva do Spotify na Busca definida em 01/12. Os contratos de importação, equivalência para faixas Spotify, dados e reprodução autorizada permanecem. As decisões históricas e os experimentos de WebView não autorizam consultas Spotify, complementação de capas nem fallback na Busca.
 
-### Adendo v241 — áudio e personalização das Curtidas (2026-12-08)
+### Equivalência e persistência · revisão de 12/12/2026
 
-- Na resolução automática de faixas Spotify, só aceitar candidato YT Music com classificação ATV ligada ao próprio videoId (inclusive faixa de álbum), sem confiar só no rótulo visual “Song”. Endpoints contraditórios não são evidência de áudio. WEB permanece limitado a Topic e áudio identificado a partir do canal do artista e metadados de equivalência. Se não houver candidato aprovado, manter a identidade Spotify sem escolher um clipe por aproximação. Não substituir o vídeo selecionado explicitamente no chip YouTube nem vínculos escolhidos manualmente; não apagar arquivos históricos.
-- Versão 5 da chave do cache invalida decisões anteriores que não exigiam a classificação ATV. Metadados não provam igualdade de PCM/master nem permitem garantir que toda gravação está disponível.
+- Classificar a evidência de áudio para o próprio vídeo. Um Art Track confirmado e uma resposta sem classificação têm efeitos distintos. Contradição de tipo exclui o ID. Uma faixa de álbum sem classificação só ganha evidência se outra superfície ligou o mesmo vídeo a áudio verificado e título e créditos concordam. O rótulo “Song” sozinho é insuficiente.
+- Dar prioridade ao ISRC quando ambos os lados o fornecem para a gravação exata. Divergência cadastral exige evidência adicional. A regra preserva os filtros de crédito, edição, duração e explicitude. A validade de cada gravação é distinta da igualdade de master.
+- A regra 6 substitui decisões automáticas temporárias anteriores. Guardar o vínculo validado na faixa, independentemente da URL temporária. Uma escolha manual permanece disponível até correção explícita. Os arquivos existentes e o proprietário histórico da coluna de vídeo são preservados, mesmo quando duas edições usam o mesmo áudio.
+- A v241 foi o ponto de partida com exigência de ATV na própria linha. Os critérios e a comparação reproduzível desta revisão estão em [Equivalência](motor-musical-v249/MATCHING.md) e [Implementação](motor-musical-v249/IMPLEMENTACAO.md).
 - Personalização local dos previews de Top: usar metadados das curtidas efetivas (título, artista, álbum), incluindo importadas ainda sem download. Desempatar resultados adjacentes na mesma faixa positiva de relevância, sem alterar Top oficial/featured, ordem completa da categoria ou envio de consulta. Uma leitura leve por sessão de Busca, sem enviar biblioteca a provedores. Não inferir gênero inexistente a partir do título.
 
-### Experiência e identidade
+### Experiência e identidade · revisão de 12/12/2026
 
-- A pesquisa musical de Top, Artistas, Álbuns e Músicas usa o catálogo real do Spotify, respeitando ordenação por categoria e, quando disponível, o ranking Top do provedor. Não usar popularidade do YouTube para ordenar o catálogo Spotify. Não prometer paridade 1:1 do Top, paginação ou disponibilidade antes de medir.
-- O chip YouTube mantém busca independente por vídeos e reprodução pelo ID exato. Na busca musical, resultados YTM não substituem silenciosamente uma falha do Spotify. Se houver modo de contingência, identificar explicitamente sua fonte.
-- Identidade Spotify (ID/URI, título completo, créditos, álbum/edição, capa, duração, explicitude quando conhecida) permanece a autoridade visual e da biblioteca. Identidade de áudio (provedor real, videoId, evidência e versão da regra de matching) é independente. Não rotular áudio YouTube como Spotify original nem confundir edição equivalente com identidade de master comprovada.
+Esta revisão substitui as regras históricas da V217 sobre o painel de fontes, consultas simultâneas, paginação e filtros globais. Mantém as identidades, o histórico e os dados das preferências antigas. A implementação local aguarda validação integrada e em aparelho.
+
+- **Tudo · Músicas · Artistas · Álbuns · YouTube** é a ordem dos chips. Tudo apresenta o destaque e as prévias. As quatro primeiras categorias compartilham uma consulta lógica ao YouTube Music, com seus IDs, créditos, tipos, singles e posições. Tudo mostra apenas gravações, artistas e lançamentos, incluindo singles. Músicas mostra apenas gravações. Excluir vídeos também do destaque e das prévias, mesmo se vierem no cartão principal do YouTube Music. Somente a abertura explícita de YouTube inicia a consulta de vídeos WEB. Não transportar vídeos da resposta musical para esse chip.
+- Usar o tipo nativo e as evidências do próprio item. Uma gravação pode ter videoId, ser cover, remix, ao vivo ou acústica. Preservar o ID, os créditos e a versão. Um vídeo ou uma contradição de tipo no mesmo ID não autoriza exibi-lo como gravação. Se a resposta musical só contiver vídeos, mostrar o estado vazio sem consultar outra fonte. O adaptador atual não oferece continuação musical. Os resultados do YouTube WEB ficam somente no último chip.
+- Uma nova consulta começa em Tudo. A digitação espera 300 ms e o envio antecipa o pedido pendente. Mudanças de caixa ou espaços redundantes preservam a geração. A sessão cancela trabalho anterior e ignora respostas antigas, mesmo se o texto voltar a ser igual. A entrada de navegação mantém páginas, erros e posição por chip na volta de artista ou álbum.
+- A pesquisa visual no YouTube WEB só começa quando o usuário abre YouTube, inclusive pelo atalho no aviso de versão. Cada continuação usa o cursor e a posição entregues pelo provedor. Uma falha mantém as páginas anteriores. O usuário pode repetir apenas a fonte ou página afetada. Cursor ausente ou já consumido encerra a lista. Não usar vídeos como substituição silenciosa de uma falha do YouTube Music.
+- Sem qualificador, o destaque segue o primeiro item musical elegível na ordem da resposta. Com intenção explícita de versão, Tudo procura a primeira faixa compatível pelo título, contexto e versão, na ordem do catálogo. Sem evidência suficiente, mostra as alternativas e oferece a busca no YouTube. Essa escolha local preserva o ranking original das categorias e independe da equivalência de áudio.
+- Abrir artista ou álbum usa o browseId recebido. Preservar fotos escolhidas e histórico tipado, inclusive destinos YTM já associados a registros Spotify legados. Não pesquisar retratos Spotify automaticamente ao abrir um perfil pela Busca.
+- Tocar em música ou vídeo encaminha seu videoId exato, sem matching entre catálogos. Usar primeiro arquivo local válido, depois acesso autorizado ao mesmo ID. Associação Spotify na linha local não muda a seleção. Falha de acesso não autoriza outra gravação. A investigação de áudio após o toque independe do chip visual. A tela oferece uma nova tentativa para falhas recuperáveis e uma escolha explícita para dúvida ou ausência de equivalente. Se a faixa anterior continuar tocando, o aviso informa essa continuidade.
+- Nas importações, a identidade Spotify (ID/URI, título completo, créditos, álbum/edição, capa, duração, explicitude quando conhecida) permanece a autoridade visual e da biblioteca. Identidade de áudio (provedor real, videoId, evidência e versão da regra de matching) é independente. Não rotular áudio YouTube como Spotify original nem confundir edição equivalente com identidade de master comprovada.
 - Manter Media3, Player Sonora, fila, mini-player, animações, controles, dados locais, curtidas e playlists. Não introduzir motor Spotify, DRM, mod, Web Player visível ou servidor intermediário.
-- Aplicar o mesmo resolvedor de equivalência a resultados Spotify na Busca, faixas importadas, curtidas, playlists, álbuns, pré-carregamento e ações de obtenção de áudio autorizadas. Respeitar disponibilidade e permissões das fontes. Sync Spotify → Sonora permanece unidirecional; não alterar o catálogo original ou sincronizar curtidas locais de volta.
+- Aplicar o mesmo resolvedor de equivalência a faixas Spotify importadas, curtidas, playlists, álbuns, pré-carregamento e ações de obtenção de áudio autorizadas. Respeitar disponibilidade e permissões das fontes. Sync Spotify → Sonora permanece unidirecional; não alterar o catálogo original ou sincronizar curtidas locais de volta.
 
 ### Revisão de equivalência após v236 — precisão e cobertura
 
@@ -24,12 +33,12 @@ Substitui a igualdade obrigatória e o limite fixo de 3 s das regras abaixo quan
 
 - Normalizar delimitadores de versão, diferenças ortográficas latinas e separadores de créditos, preservando diferenças de gravação, informações específicas de apresentação e caracteres de outros alfabetos. Não usar popularidade como evidência de identidade.
 - Título/versão e créditos completos devem ser compatíveis. Contradição explícita de censura, apresentação, edição ou duração incompatível não é compensada pelo score.
-- Áudio YTM de álbum correspondente tem precedência; para gravações sem edição específica, Art Track de outro lançamento ou álbum ausente pode ser aceito com diferença de duração até 1,5 s e demais evidências concordantes. Variação acima de 3 s e até 2% (teto 6 s) exige álbum correspondente e evidência musical YTM; não se aplica a versões sensíveis nem WEB. Ano ausente não é contradição; ano conflitante em edição sensível é.
+- Áudio YTM de álbum correspondente tem precedência quando há evidência suficiente; para gravações sem edição específica, Art Track de outro lançamento ou álbum ausente pode ser aceito com diferença de duração até 1,5 s e demais evidências concordantes. Variação acima de 3 s e até 2% (teto 6 s) exige álbum correspondente e evidência musical YTM; não se aplica a versões sensíveis nem WEB. Ano ausente não é contradição; ano conflitante em edição sensível é.
 - Pontuação inicial heurística, não probabilidade calibrada. Seleção exige evidência suficiente e vantagem sobre concorrentes, com preferência pelo vínculo de álbum. Ambiguidade provoca busca complementar; não registrar falha temporária como ausência definitiva. WEB continua limitado a evidência de áudio e sem inventar álbum ou edição.
-- Cache local versionado por identidade e metadados; revalidar evidência ao ler. Preservar dados, arquivos, vínculos manuais e não fundir identidades Spotify diferentes.
+- O vínculo da faixa registra evidência e versão de regra. A URL expira separadamente. A leitura revalida a decisão contra os metadados aplicáveis e a escolha manual.
 - Medir precisão = correspondências corretas / aceites automáticos; cobertura = gravações corretamente resolvidas / gravações com equivalente disponível. Relatar separadamente ambiguidades, indisponibilidade real e falha técnica. Fixtures de regressão não são benchmark de catálogo real. Publicação de validação pessoal não equivale à homologação dessas métricas.
 
-### Resolução de áudio
+### Resolução de áudio para identidades Spotify sem seleção direta
 
 1. Reutilizar vínculo já validado e ainda disponível para a identidade/edição exata; reutilizar arquivos existentes sem apagá-los. Não considerar vínculos históricos automaticamente verificados; revalidar sob demanda, sem varredura destrutiva da biblioteca.
 2. YouTube Music: procurar faixa no lançamento correspondente e validar artista, álbum/edição e duração; buscar também na categoria músicas/Art Tracks. Reunir e deduplicar por videoId. Priorizar áudio de álbum oficial, não clipes.
@@ -39,7 +48,7 @@ Substitui a igualdade obrigatória e o limite fixo de 3 s das regras abaixo quan
 6. Ambiguidade/ausência real: manter a música com os dados Spotify, marcar não resolvida, permitir revisão/correção manual explícita. Não escolher o "menos errado". Persistir vínculo aprovado, origem e motivo; não confundir indisponibilidade com ausência nem remover curtida/ocorrência.
 7. A resolução ocorre sob demanda e prefetch limitado; coalescer chamadas, cancelar consultas superadas, respeitar backoff e rede. O ranking de busca não depende de aguardar a resolução de todos os itens. Reutilizar caches existentes, sem guardar tokens ou URLs assinadas no diagnóstico. Preservar identidade do vínculo na fila e restauração de processo.
 
-### Auditoria e implementação
+### Auditoria e implementação históricas da etapa Spotify
 
 - A base canônica possui `CatalogIdentity` e `AudioIdentity` separados; `exactPlaybackVideoId` aceita somente identidade YouTube direta. Estender o caminho Spotify validado sem fingir que seu ID é videoId ou perder o URI original. Revisar `SearchViewModel`, `PlayerRepositoryImpl.playExactSearchResult`, persistência e restauração.
 - A base possui `TrackMatcher` (canonicalização perde qualificadores entre parênteses/colchetes; tolerância fuzzy de 10s), `MatchScorer` (popularidade ponderada, limite de 15s e duração desconhecida passa, limiar autoaceite 0.60) e `AlbumMatchExecutor` (busca por álbum). Auditar usos ativos em streaming e download; fortalecer apenas a confirmação de identidade para Spotify, sem mudar globalmente a canonicalização de dedup/blocklist/sync. Reaproveitar provedores, não criar segundo pipeline divergente.
@@ -48,7 +57,7 @@ Substitui a igualdade obrigatória e o limite fixo de 3 s das regras abaixo quan
 
 ### Critérios de aceite (pendentes)
 
-- Benchmark de busca com consultas naturais, artista, título ambíguo, títulos japoneses/acentos, erros de digitação, álbuns e faixas raras; comparar Top e top 10 com Spotify no mesmo mercado/sessão, medir latência fria/quente e memória.
+- Benchmark de busca com consultas naturais, artista, título ambíguo, títulos japoneses/acentos, erros de digitação, álbuns e faixas raras; comparar destaque e até dez resultados com o YouTube Music na mesma sessão, medir latência fria/quente e memória.
 - Benchmark de matching com pelo menos 100 faixas rotuladas manualmente (incluindo remaster, deluxe, live, clean/explicit, versões longas, raridades sem equivalente e clipes mais populares que o áudio). Meta inicial proposta: nenhum falso positivo no conjunto difícil e medir cobertura separadamente, sem alegar 100% no catálogo. A faixa Shekhinah – I Love Music (Spotify Singles) deve permanecer não resolvida se não houver evidência de gravação equivalente.
 - Validar mesma identidade visual e mesmo vínculo de áudio em busca, importação, curtidas, playlist, fila, restauração, reprodução offline autorizada, correção manual e falha de rede. Testar duplicatas de playlist, concorrência, cancelamento, caches e regressões.
 - Gate de identidade, testes modulares, compilação APK e teste físico antes de considerar integrado. Este commit é apenas especificação proposta; não altera runtime nem aprova release.
@@ -73,7 +82,7 @@ Substitui a igualdade obrigatória e o limite fixo de 3 s das regras abaixo quan
 
 **Autoridade:** este documento prevalece, para a Busca, sobre planos históricos e experimentais. `AGENTS.md` e `docs/SONORA_CONSOLIDATION.md` continuam prevalecendo nas regras gerais do repositório.
 
-## Revisão estrutural pós-V217
+## Revisão estrutural pós-V217 · histórico superado pelas decisões acima
 
 A V217 foi integrada pelo PR #104. A revisão abaixo atualiza os contratos de fontes, recuperação e ranking descritos nos checkpoints V217 deste documento. Os controles de pin e restauração, histórico, identidade de catálogo e fronteiras de reprodução continuam aplicáveis.
 

@@ -6,6 +6,7 @@ import com.stash.core.data.db.entity.TrackTagEntity
 import com.stash.data.spotify.SpotifyTrackCandidate
 import com.stash.core.data.repository.MusicRepository
 import com.stash.core.model.Track
+import com.stash.core.model.MusicEngineTrace
 import com.stash.data.spotify.SpotifyApiClient
 import com.stash.data.ytmusic.YTMusicApiClient
 import com.stash.data.ytmusic.model.AlbumSummary
@@ -122,14 +123,45 @@ class SonoraWeeklyDiscoveryEngine @Inject constructor(
 
     fun reject(videoId: String) = feedback.reject(videoId)
 
-    suspend fun generate(onPartial: suspend (SonoraWeeklyDiscovery) -> Unit = {}): SonoraWeeklyDiscovery =
-        generationLock.withLock { generateLocked(onPartial) }
+    suspend fun generate(onPartial: suspend (SonoraWeeklyDiscovery) -> Unit = {}): SonoraWeeklyDiscovery {
+        val trace = MusicEngineTrace.Attempt(MusicEngineTrace.Source.DISCOVERY)
+        trace.mark(MusicEngineTrace.Stage.WAIT)
+        var sawPartial = false
+        var terminal = MusicEngineTrace.Outcome.FAILED
+        try {
+            return generationLock.withLock {
+                generateLocked(trace) { partial ->
+                    if (!sawPartial) {
+                        trace.mark(MusicEngineTrace.Stage.VISIBLE)
+                        sawPartial = true
+                    }
+                    onPartial(partial)
+                }
+            }.also {
+                if (!sawPartial && (it.releases.isNotEmpty() || it.current.isNotEmpty() ||
+                        it.forgotten.isNotEmpty() || it.libraryRecommendations.isNotEmpty() ||
+                        it.albumsToExplore.isNotEmpty() || it.relatedArtists.isNotEmpty())) {
+                    trace.mark(MusicEngineTrace.Stage.VISIBLE)
+                }
+                terminal = MusicEngineTrace.Outcome.SUCCEEDED
+            }
+        } catch (cancel: CancellationException) {
+            terminal = MusicEngineTrace.Outcome.CANCELLED
+            throw cancel
+        } finally {
+            trace.finish(terminal)
+        }
+    }
 
-    private suspend fun generateLocked(onPartial: suspend (SonoraWeeklyDiscovery) -> Unit): SonoraWeeklyDiscovery {
+    private suspend fun generateLocked(
+        trace: MusicEngineTrace.Attempt,
+        onPartial: suspend (SonoraWeeklyDiscovery) -> Unit,
+    ): SonoraWeeklyDiscovery {
         val tracks = attempt { music.getAllTracks().first() }.orEmpty()
         if (tracks.isEmpty()) return SonoraWeeklyDiscovery()
         val libraryFingerprint = fingerprint(tracks)
         cache.read(libraryFingerprint)?.let { snapshot ->
+            trace.mark(MusicEngineTrace.Stage.BINDING)
             val rejected = feedback.rejectedVideoIds()
             return snapshot.copy(
                 current = snapshot.current.filterNot { it.videoId in rejected },

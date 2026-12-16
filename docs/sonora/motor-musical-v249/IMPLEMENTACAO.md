@@ -1,0 +1,25 @@
+# Revisão do motor musical no Sonora
+
+A implementação parte da v249, revisão Git 7097ba132c82880d570a6eb96a0b58313fd00716. A auditoria começou em 12/12/2026. O [plano aprovado](PLANO.md) define o fluxo. O [baseline](BASELINE.md) e o [diagnóstico](DIAGNOSTICO.md) descrevem a referência original. [Validação local](VALIDACAO.md).
+
+## Alterações por grupo
+
+| Grupo | Implementação | Prova esperada |
+|---|---|---|
+| Diagnóstico | Eventos monotônicos com ID efêmero por ação. O log de rede conserva status e duração. Captura e ZIP aceitam campos estruturados. Motivos de lookup, contagens e exceções passam pela filtragem antes da exportação. | Contraprova de cookies compostos, parâmetros de URL, títulos, artefatos de crash e cancelamento. |
+| Seleção e cache | Seleção explícita protege a geração atual. A URL é reutilizada só para a mesma identidade de áudio e variante. A fila e o cache usam papéis independentes. A abertura fria e a antecipação recebem o alvo fixado por ocorrência. | Controles A/B, ID sem linha local, seleção concorrente, extração cancelada e manual compartilhado. |
+| Equivalência | Duração, crédito, álbum e ISRC são dados de gravação quando associados à entidade exata. Tipos de áudio distinguem dado ausente e conteúdo incompatível. Album sem classificação pode usar prova positiva do mesmo vídeo, com título e créditos compatíveis. As contradições permanecem bloqueantes. | Testes de álbum, evidência convergente, falha de catálogo, ISRC e variantes. Replay com conjunto congelado. |
+| Vínculo e fila | Migração Room 56→57 aditiva. Evidência versionada por faixa mantém proprietário legado e admite áudio compartilhado. As decisões manuais conservam precedência. A fila conserva o alvo exato e cada ocorrência no formato novo, com leitura legada. A renovação confere a identidade e o offset. Na fila offline, o leitor entrega o erro de arquivo ausente ao player de imediato. O avanço evita resolução de streaming quando a rede está indisponível. O preparo defensivo em estado ocioso respeita a recuperação de falha em curso. | Migração real em SQLite/Room, propriedade exclusiva, duas edições, operação offline, restauração e 403/410 simulados. |
+| Busca | [Atualização de catálogo](CATALOGO_YTM.md). Tudo, Músicas, Artistas e Álbuns reutilizam a consulta YouTube Music. As medições anteriores com Spotify são a referência histórica. YouTube WEB só inicia no chip e percorre continuações reais. Dados, cursor e rolagem são mantidos na mesma sessão. Qualificador explícito limita o destaque. | UI em português e testes de fonte isolada, cursor, erro parcial, retorno, troca de consulta e seleção direta. |
+| Recuperação | Lookup, acesso e player devolvem causas distintas quando conhecidas. Avisos da Busca mantêm a ação vinculada à geração correta. | Falha seguida de edição diferente, cancelamento silencioso, retomada, ação e preservação da faixa corrente. |
+| Downloads | Aprovar grava escolha manual e pendência. Sucesso exige arquivo e identidade verificados. A reserva de uma tarefa conserva o histórico. Os provedores de download seguem a política de áudio vigente. Arquivos legados continuam elegíveis para biblioteca e reprodução. | Ensaio SQLite inverso, erro e recuperação sem perda do histórico, worker e arquivo sintéticos. |
+| Antecipação e segundo plano | Perfil e álbum deixam de iniciar extrações sem consumidor. A antecipação acompanha um próximo alvo real. O worker de loudness informa pendentes, processados e ignorados. A telemetria permite medir a primeira parcial de descoberta. | Ciclos de navegação, teste de próxima faixa, termos sem extração e progresso de fundo. |
+
+O desenho preserva a infraestrutura Media3, a separação entre Spotify e fonte de áudio e a personalização semanal da biblioteca local. Os dados privados de matching permanecem na pasta local do laboratório. Os artefatos deste diretório usam apenas totais, tempos e casos sintéticos. Transferência em lote e homologação física são etapas separadas do ensaio local.
+
+## O que a comparação pode demonstrar
+
+- A v249 incorreta serve A duas vezes na sonda de cache. O teste de regressão monta duas recomendações sem linha no banco e exige A seguido de B. A prova mede o recurso entregue ao player.
+- Antes, o caso sintético de aprovação manual chegou a COMPLETED sem arquivo. Depois, a aprovação ou interrupção conserva PENDING, com vínculo manual. Uma falha de arquivo conserva a decisão e o histórico em vez de sobrescrevê-los.
+- A avaliação congelada usa a mesma referência e os mesmos limites de rotulagem. Metadados legados sem classificação confiável não podem ser reinterpretados como áudio comprovado. Um novo candidato sem veredito continua indeterminado.
+- Após falha individual, distinguir a sessão anterior ainda tocando da efetiva chegada de áudio novo. Em testes automatizados, resultado, fila e recursos são examinados diretamente. No AVD, compare estado da sessão, posição e sinal do mixer ao mesmo tempo. A confirmação da gravação ao ouvir pertence à homologação física.

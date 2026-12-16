@@ -137,9 +137,11 @@ class HomeViewModel @Inject constructor(
 
     /** Plays a verified YouTube Music recommendation through the shared player. */
     fun playWeeklyDiscovery(track: com.stash.data.ytmusic.model.TrackSummary) {
-        if (track.videoId.isBlank()) return
+        if (!com.stash.core.model.YouTubeVideoId.isValid(track.videoId)) return
         viewModelScope.launch {
             playerRepository.setQueue(listOf(com.stash.core.model.Track(
+                id = com.stash.core.media.transientPlaybackId(),
+                isStreamable = true,
                 title = track.title,
                 artist = track.artist,
                 album = track.album.orEmpty(),

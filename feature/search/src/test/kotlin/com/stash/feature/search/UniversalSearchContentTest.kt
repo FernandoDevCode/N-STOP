@@ -16,6 +16,9 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -43,10 +46,12 @@ import com.stash.feature.search.contract.SourceSearchState
 import com.stash.feature.search.contract.UniversalSearchActions
 import com.stash.feature.search.contract.UniversalSearchResult
 import com.stash.feature.search.contract.UniversalSearchUiState
+import com.stash.feature.search.contract.VideoContinuation
 import com.stash.feature.search.engine.queryHistoryItem
 import com.stash.feature.search.engine.toUniversalSearchResult
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -146,6 +151,24 @@ class UniversalSearchContentTest {
     }
 
     @Test
+    fun nativeVideoCannotBecomeTheBestMatchOrTriggerWeb() {
+        val video = com.stash.data.ytmusic.YTMusicCatalogItem(
+            com.stash.data.ytmusic.YTMusicCatalogItem.Kind.VIDEO, "ABCDEFGHIJK", "Native video",
+            "Channel", null, 123000L, false, 0,
+        ).toUniversalSearchResult()
+        show(UniversalSearchUiState(
+            query = "native",
+            sourceStates = mapOf(YOUTUBE_MUSIC to SourceSearchState.Data("native", listOf(video))),
+            orderedResults = listOf(video),
+        ))
+        compose.onNodeWithTag(video.stableKey).assertDoesNotExist()
+        compose.onNodeWithText("Best match").assertDoesNotExist()
+        selectCategory("SONGS")
+        compose.onNodeWithTag(video.stableKey).assertDoesNotExist()
+        verify(actions, never()).onVideosRequested(any())
+    }
+
+    @Test
     fun `Top and each music category exclude even the highest ranked YouTube result`() {
         val artist = hit(YOUTUBE_MUSIC, "artist", "Best artist", SearchResultType.ARTIST)
         val related = hit(YOUTUBE_MUSIC, "related", "Related artist", SearchResultType.ARTIST)
@@ -162,10 +185,11 @@ class UniversalSearchContentTest {
                 YOUTUBE_MUSIC to SourceSearchState.Data("rock", music + musicVideo),
                 YOUTUBE to SourceSearchState.Data("rock", listOf(webVideo, misclassifiedWeb)),
             ),
-            orderedResults = listOf(webVideo, misclassifiedWeb) + music + musicVideo,
+            orderedResults = listOf(webVideo, misclassifiedWeb, musicVideo) + music,
         ))
         compose.onNodeWithText("Best match").assertExists()
         compose.onNodeWithTag(artist.stableKey).assertExists()
+        compose.onNodeWithTag(musicVideo.stableKey).assertDoesNotExist()
         compose.onNodeWithTag(webVideo.stableKey).assertDoesNotExist()
         compose.onNodeWithTag(misclassifiedWeb.stableKey).assertDoesNotExist()
         compose.onNodeWithContentDescription("See all: Artists").performClick()
@@ -280,6 +304,108 @@ class UniversalSearchContentTest {
         compose.onNodeWithTag("searchList").performScrollToKey(tracks.last().stableKey)
         compose.waitForIdle()
         verify(actions, never()).onLoadMore(any(), any())
+    }
+
+    @Test
+    fun `qualified miss offers explicit video search without presenting the original as a best match`() {
+        val original = hit(SPOTIFY, "id", "Bound 2", SearchResultType.TRACK).copy(topRank = 0)
+        show(UniversalSearchUiState(
+            query = "bound 2 slowed", generation = 19,
+            selection = SearchSourceSelection(spotifyPrimary = true),
+            sourceStates = mapOf(SPOTIFY to SourceSearchState.Data("bound 2 slowed", listOf(original))),
+            orderedResults = listOf(original),
+        ))
+        compose.onNodeWithText("All").assertExists()
+        val xs = listOf("TOP", "SONGS", "ARTISTS", "ALBUMS", "YOUTUBE").map {
+            compose.onNodeWithTag("searchCategory$it").getUnclippedBoundsInRoot().left.value
+        }
+        assertTrue(xs.zipWithNext().all { (a, b) -> b > a })
+        compose.onNodeWithText("Best match").assertDoesNotExist()
+        compose.onNodeWithTag(original.stableKey).assertIsDisplayed()
+        verify(actions, never()).onVideosRequested(any())
+        compose.onNodeWithText("Search YouTube").performClick()
+        verify(actions).onVideosRequested(19)
+        compose.onNodeWithTag("searchCategoryYOUTUBE").assertIsSelected()
+    }
+
+    @Test
+    fun `each chip restores its own position after a route return and second page`() {
+        val songs = (1..30).map { hit(SPOTIFY, "s$it", "Song $it", SearchResultType.TRACK).copy(providerRank = it) }
+        val videos = (1..40).map { hit(YOUTUBE, "v$it", "Video $it", SearchResultType.VIDEO).copy(providerRank = it) }
+        fun page(length: Int) = UniversalSearchUiState(
+            query = "song", generation = 12,
+            selection = SearchSourceSelection(spotifyPrimary = true),
+            sourceStates = mapOf(
+                SPOTIFY to SourceSearchState.Data("song", songs),
+                YOUTUBE to SourceSearchState.Data("song", videos.take(length)),
+            ),
+            orderedResults = songs + videos.take(length),
+        )
+        val state = mutableStateOf(page(20))
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            VisualTheme { UniversalSearchContent(state.value, actions, autoFocus = false) }
+        }
+        selectCategory("SONGS")
+        compose.onNodeWithTag("searchList").performScrollToIndex(14)
+        compose.onNodeWithTag(songs[14].stableKey).assertIsDisplayed()
+        val position = compose.onNodeWithTag(songs[14].stableKey).getUnclippedBoundsInRoot().top
+        selectCategory("YOUTUBE")
+        compose.onNodeWithTag("searchList").performScrollToIndex(10)
+        compose.runOnIdle { state.value = page(40) }
+        compose.onNodeWithTag("searchList").performScrollToIndex(26)
+        compose.onNodeWithTag(videos[26].stableKey).assertIsDisplayed()
+        selectCategory("SONGS")
+        assertEquals(position, compose.onNodeWithTag(songs[14].stableKey).getUnclippedBoundsInRoot().top)
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("searchCategorySONGS").assertIsSelected()
+        assertEquals(position, compose.onNodeWithTag(songs[14].stableKey).getUnclippedBoundsInRoot().top)
+        selectCategory("YOUTUBE")
+        compose.onNodeWithTag(videos[26].stableKey).assertIsDisplayed()
+        verify(actions, never()).onQueryChanged(any())
+    }
+
+    @Test
+    fun `a failed video page keeps rows and has a scoped retry`() {
+        val video = hit(YOUTUBE, "first", "First video", SearchResultType.VIDEO)
+        val page = SourceSearchState.Data(
+            "rock", listOf(video), nextPage = VideoContinuation("next", 3),
+            pageError = SourceSearchState.Error("rock", "internal", true),
+        )
+        show(UniversalSearchUiState(
+            query = "rock", sourceStates = mapOf(YOUTUBE to page), orderedResults = listOf(video),
+        ))
+        selectCategory("YOUTUBE")
+        compose.onNodeWithTag(video.stableKey).assertIsDisplayed()
+        compose.onNodeWithText("internal").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Try searching again").performClick()
+        verify(actions).onRetrySource(YOUTUBE)
+        verify(actions, never()).onRetrySource(SPOTIFY)
+        verify(actions, never()).onLoadMore(any(), any())
+    }
+
+    @Test
+    fun `retry from the playback notice keeps the original selection and reports continuing audio`() {
+        val song = hit(SPOTIFY, "id", "Song", SearchResultType.TRACK).copy(
+            topRank = 0, supportedActions = setOf(SearchResultAction.PLAY),
+        )
+        val state = UniversalSearchUiState(
+            query = "song", generation = 4,
+            selection = SearchSourceSelection(spotifyPrimary = true),
+            sourceStates = mapOf(SPOTIFY to SourceSearchState.Data("song", listOf(song))),
+            orderedResults = listOf(song),
+        )
+        val notice = SearchNotice(
+            SearchFailureCopy(R.string.universal_search_lookup_incomplete), song, 4, previousPlaying = true,
+        )
+        compose.setContent {
+            VisualTheme { UniversalSearchContent(state, actions, autoFocus = false, notice = notice) }
+        }
+        compose.onNodeWithText("The previous track is still playing.", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Retry").performClick()
+        compose.waitForIdle()
+        verify(actions).onResultAction(song, SearchResultAction.PLAY, null)
+        verify(actions, never()).onVideosRequested(any())
     }
 
     private fun selectCategory(category: String) {

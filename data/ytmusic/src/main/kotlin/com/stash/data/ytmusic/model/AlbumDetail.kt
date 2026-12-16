@@ -1,5 +1,6 @@
 package com.stash.data.ytmusic.model
 
+import com.stash.data.ytmusic.AudioProvenance
 import kotlinx.serialization.Serializable
 
 /**
@@ -40,4 +41,5 @@ data class AlbumDetail(
     val moreByArtist: List<AlbumSummary>,
     // Art Track provenance reported by the album row, not inferred from its shelf.
     val verifiedAudioTrackIds: Set<String> = emptySet(),
+    val audioProvenanceById: Map<String, AudioProvenance> = emptyMap(),
 )

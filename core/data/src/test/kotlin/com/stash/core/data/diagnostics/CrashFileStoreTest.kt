@@ -82,7 +82,7 @@ class CrashFileStoreTest {
             "expected stack trace header",
             report.contains("Stack trace") && report.contains("-----------"),
         )
-        assertTrue("expected exception message in trace", report.contains("boom-marker-xyz"))
+        assertFalse("exception message is private", report.contains("boom-marker-xyz"))
         assertTrue("expected RuntimeException in trace", report.contains("RuntimeException"))
     }
 
@@ -123,9 +123,9 @@ class CrashFileStoreTest {
 
         val report = store.formatReport(Thread.currentThread(), wrapped)
 
-        assertTrue(report.contains("wrapper-msg"))
+        assertFalse(report.contains("wrapper-msg"))
         assertTrue(report.contains("Caused by"))
-        assertTrue(report.contains("root-cause-msg"))
+        assertFalse(report.contains("root-cause-msg"))
     }
 
     @Test fun `rotate keeps the most recent 10 files`() {
@@ -167,7 +167,8 @@ class CrashFileStoreTest {
         val remaining = store.allCrashFiles()
         assertEquals(10, remaining.size)
         assertEquals(store.latestCrashFile(), remaining[0])
-        assertTrue(remaining[0].readText().contains("fresh"))
+        assertTrue(remaining[0].readText().contains("java.lang.RuntimeException"))
+        assertFalse(remaining[0].readText().contains("fresh"))
     }
 
     @Test fun `allCrashFiles ignores non-txt entries`() {

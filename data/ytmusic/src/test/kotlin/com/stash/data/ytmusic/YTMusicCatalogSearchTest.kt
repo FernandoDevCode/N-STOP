@@ -73,10 +73,10 @@ class YTMusicCatalogSearchTest {
         val atv = endpoint("ATVtrackAB1", "MUSIC_VIDEO_TYPE_ATV")
         val omv = endpoint("ATVtrackAB1", "MUSIC_VIDEO_TYPE_OMV")
         val another = endpoint("UGCdemoAB12", "MUSIC_VIDEO_TYPE_ATV")
-        assertTrue(listOf(atv).verifiedAudioFor("ATVtrackAB1"))
-        assertTrue(!listOf(atv, omv).verifiedAudioFor("ATVtrackAB1"))
-        assertTrue(!listOf(another).verifiedAudioFor("ATVtrackAB1"))
-        assertTrue(!listOf(omv).verifiedAudioFor("ATVtrackAB1"))
+        assertEquals(AudioProvenance.ART_TRACK, listOf(atv).audioProvenanceFor("ATVtrackAB1"))
+        assertEquals(AudioProvenance.CONFLICTING_CONTENT, listOf(atv, omv).audioProvenanceFor("ATVtrackAB1"))
+        assertEquals(AudioProvenance.UNSPECIFIED, listOf(another).audioProvenanceFor("ATVtrackAB1"))
+        assertEquals(AudioProvenance.CONFLICTING_CONTENT, listOf(omv).audioProvenanceFor("ATVtrackAB1"))
     }
 
     @Test

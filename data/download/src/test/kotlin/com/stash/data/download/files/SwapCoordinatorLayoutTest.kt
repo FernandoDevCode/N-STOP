@@ -63,13 +63,13 @@ class SwapCoordinatorLayoutTest {
         musicDir = File(filesDir, "music")
         every { qualityPrefs.qualityTier } returns flowOf(QualityTier.MAX)
         every { localFileOps.acceptDownloadOrDelete(any()) } returns true
-        every { audioExtractor.extract(any()) } returns null
+        every { audioExtractor.extract(any()) } returns com.stash.core.data.audio.AudioMetadata(200_000L, 128, "aac")
         coEvery { trackDao.getFirstPlaylistNameForTrack(any()) } returns "Gothic"
         // No other track has the video (a relaxed mock would return a dummy row).
         coEvery { trackDao.findByYoutubeId(any()) } returns null
         coEvery {
-            trackDao.completeSwap(
-                trackId = 7L,
+            trackDao.completeSwapIfCurrent(
+                expected = match { it.id == 7L },
                 youtubeId = any(),
                 filePath = capture(saved),
                 fileSizeBytes = any(),
@@ -86,7 +86,7 @@ class SwapCoordinatorLayoutTest {
         coEvery { downloadExecutor.download(any(), any(), any(), any(), any()) } answers {
             val dir = secondArg<File>()
             val name = thirdArg<String>()
-            DownloadResult.Success(File(dir, "$name.opus").apply { writeText("synthesis audio") })
+            DownloadResult.Success(File(dir, "$name.opus").apply { writeText("synthesis audio".padEnd(24_000)) })
         }
     }
 
@@ -141,7 +141,7 @@ class SwapCoordinatorLayoutTest {
 
         assertEquals("track 8's audio is untouched and still there", "open door audio", shared.readText())
         assertNotEquals("track 7 got its own file", shared.absolutePath, saved.captured)
-        assertEquals("synthesis audio", File(saved.captured).readText())
+        assertEquals("synthesis audio", File(saved.captured).readText().trimEnd())
         assertEquals("same folder, distinct name", shared.parent, File(saved.captured).parent)
     }
 
@@ -177,7 +177,7 @@ class SwapCoordinatorLayoutTest {
         coordinator(LibraryLayout.ARTIST_ALBUM).performSwap(7L, "vid12345678")
 
         assertEquals(File(musicDir, "evanescence/synthesis/lacrymosa.opus").absolutePath, saved.captured)
-        assertEquals("synthesis audio", File(saved.captured).readText())
+        assertEquals("synthesis audio", File(saved.captured).readText().trimEnd())
         assertFalse("its own wrong file is gone", wrongFile.exists())
         assertEquals("open door audio", siblings.readText())
     }

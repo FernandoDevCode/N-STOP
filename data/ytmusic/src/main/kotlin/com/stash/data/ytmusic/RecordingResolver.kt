@@ -2,6 +2,8 @@ package com.stash.data.ytmusic
 
 import android.content.Context
 import android.util.Log
+import com.stash.core.model.MusicEngineTrace
+import com.stash.data.ytmusic.model.AlbumDetail
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.security.MessageDigest
 import org.json.JSONObject
@@ -21,6 +23,8 @@ import okhttp3.OkHttpClient
  * Shared metadata resolver. No audio extraction, mutations or search-rank influence.
  * Only successes are cached; a missing result or failed request stays retryable.
  */
+enum class RecordingLookupIssue { INCOMPLETE, AMBIGUOUS, INSUFFICIENT_EVIDENCE, NO_MATCH }
+
 @Singleton
 class RecordingResolver @Inject constructor(
     private val music: YTMusicApiClient,
@@ -35,7 +39,12 @@ class RecordingResolver @Inject constructor(
     private val links = context.getSharedPreferences("sonora_verified_recordings_v3", Context.MODE_PRIVATE)
 
     /** Missing is not evidence of unavailability if any lookup stage failed. */
-    data class LookupResult(val candidate: RecordingCandidate?, val incomplete: Boolean)
+    data class LookupResult(
+        val candidate: RecordingCandidate?,
+        val incomplete: Boolean,
+        val issue: RecordingLookupIssue? = if (candidate != null) null else
+            if (incomplete) RecordingLookupIssue.INCOMPLETE else RecordingLookupIssue.NO_MATCH,
+    )
 
     suspend fun resolve(target: RecordingTarget): RecordingCandidate? = resolveForDownload(target).candidate
 
@@ -44,16 +53,32 @@ class RecordingResolver @Inject constructor(
         // Serialize only equal targets; cancellation releases the gate and
         // failed lookups remain retryable rather than becoming negative cache entries.
         lookupGate.withTarget(target) {
-            var incomplete = false
-            val candidate = resolveCachedOrLookup(target) { incomplete = true }
-            LookupResult(candidate, candidate == null && incomplete)
+            val trace = MusicEngineTrace.Attempt(MusicEngineTrace.Source.YTM)
+            var issue = RecordingLookupIssue.NO_MATCH
+            var terminal = MusicEngineTrace.Outcome.FAILED
+            try {
+                trace.mark(MusicEngineTrace.Stage.LOOKUP)
+                val candidate = resolveCachedOrLookup(target) { issue = it }
+                if (candidate != null) terminal = MusicEngineTrace.Outcome.SUCCEEDED
+                LookupResult(candidate, candidate == null && issue == RecordingLookupIssue.INCOMPLETE,
+                    issue.takeIf { candidate == null })
+            } catch (cancel: CancellationException) {
+                terminal = MusicEngineTrace.Outcome.CANCELLED
+                throw cancel
+            } finally {
+                trace.finish(terminal)
+            }
         }
     }
 
-    private suspend fun resolveCachedOrLookup(target: RecordingTarget, onIncomplete: () -> Unit): RecordingCandidate? {
+    private suspend fun resolveCachedOrLookup(
+        target: RecordingTarget,
+        onIssue: (RecordingLookupIssue) -> Unit,
+    ): RecordingCandidate? {
         if (target.title.isBlank() || target.artist.isBlank() ||
             (target.durationMs ?: 0) <= 0) {
             Log.d("SpotifyPlaybackDiag", "stage=recording_lookup outcome=missing_target_metadata")
+            onIssue(RecordingLookupIssue.INSUFFICIENT_EVIDENCE)
             return null
         }
         val cacheKey = recordingCacheKey(target)
@@ -71,7 +96,10 @@ class RecordingResolver @Inject constructor(
             Log.d("SpotifyPlaybackDiag", "stage=recording_lookup outcome=cache_hit")
             return cached.result
         }
-        val match = resolveUncached(target, onIncomplete) ?: run {
+        val result = withTimeoutOrNull(18_000L) { resolveUncached(target) }
+            ?: LookupResult(null, incomplete = true)
+        val match = result.candidate ?: run {
+            result.issue?.let(onIssue)
             Log.d("SpotifyPlaybackDiag", "stage=recording_lookup outcome=no_approved_candidate")
             return null
         }
@@ -92,7 +120,8 @@ class RecordingResolver @Inject constructor(
         val candidate = RecordingCandidate(data.getString("id"), data.getString("title"), data.getString("artist"),
             data.optString("album").takeUnless { data.isNull("album") }, data.optLong("duration").takeIf { it > 0 },
             data.opt("explicit") as? Boolean, RecordingEvidence.valueOf(data.getString("evidence")),
-            data.optString("year").takeUnless { data.isNull("year") || it.isBlank() })
+            data.optString("year").takeUnless { data.isNull("year") || it.isBlank() },
+            data.optString("isrc").takeUnless { data.isNull("isrc") || it.isBlank() })
         candidate.takeIf { RecordingEquivalence.accepts(target, it) }?.let { Cached(it, data.getLong("expires")) }
     }.getOrNull()
 
@@ -101,7 +130,8 @@ class RecordingResolver @Inject constructor(
             .put("artist", candidate.artist).put("album", candidate.album ?: JSONObject.NULL)
             .put("duration", candidate.durationMs ?: JSONObject.NULL)
             .put("explicit", candidate.explicit ?: JSONObject.NULL)
-            .put("evidence", candidate.evidence.name).put("year", candidate.year ?: JSONObject.NULL).put("expires", expires)
+            .put("evidence", candidate.evidence.name).put("year", candidate.year ?: JSONObject.NULL)
+            .put("isrc", candidate.isrc ?: JSONObject.NULL).put("expires", expires)
         val edit = links.edit()
         val old = links.all.entries.filter { it.key != key }
             .map { it.key to runCatching { JSONObject(it.value as String).optLong("expires") }.getOrDefault(0) }
@@ -114,10 +144,10 @@ class RecordingResolver @Inject constructor(
     }
 
     private fun YTMusicCatalogItem.candidate(): RecordingCandidate? {
-        if (kind != YTMusicCatalogItem.Kind.TRACK || !verifiedAudio) return null
+        if (kind != YTMusicCatalogItem.Kind.TRACK) return null
         val artist = subtitle?.takeIf { it.isNotBlank() } ?: return null
         return RecordingCandidate(id, title, artist, releaseTitle, durationMs,
-            isExplicit, RecordingEvidence.MUSIC_TRACK, releaseYear)
+            true.takeIf { isExplicit }, RecordingEvidence.MUSIC_TRACK, releaseYear, isrc, audioProvenance)
     }
 
     // Failures are not negative cache entries. Continue only through independent
@@ -136,6 +166,10 @@ class RecordingResolver @Inject constructor(
             onIncomplete()
             Log.d("RecordingResolver", "stage=$stage outcome=unavailable")
             null
+        } catch (error: IllegalArgumentException) {
+            onIncomplete()
+            Log.d("RecordingResolver", "stage=$stage outcome=unrecognized")
+            null
         } catch (error: IllegalStateException) {
             onIncomplete()
             Log.d("RecordingResolver", "stage=$stage outcome=unrecognized")
@@ -143,54 +177,101 @@ class RecordingResolver @Inject constructor(
         }
     }
 
-    private suspend fun resolveUncached(target: RecordingTarget, onIncomplete: () -> Unit): RecordingCandidate? {
+    private suspend fun resolveUncached(target: RecordingTarget): LookupResult {
         val candidates = mutableListOf<RecordingCandidate>()
+        val conflicts = mutableSetOf<String>()
+        var incomplete = false
+        val markIncomplete = { incomplete = true }
         val query = listOf(target.artist, target.title).joinToString(" ")
         val album = target.album?.takeIf { it.isNotBlank() }
-        val first = attempt("music", onIncomplete) { music.searchCatalog(query) }
-        candidates += first.orEmpty().mapNotNull { it.candidate() }
 
+        fun addMusic(items: List<YTMusicCatalogItem>) {
+            items.filter { it.audioProvenance == AudioProvenance.CONFLICTING_CONTENT }
+                .mapTo(conflicts) { it.id }
+            candidates += items.mapNotNull { it.candidate() }
+        }
+
+        var usable = emptyList<RecordingCandidate>()
         fun winner(stage: String): RecordingCandidate? {
-            val accepted = candidates.filter { RecordingEquivalence.accepts(target, it) }
-            val selected = RecordingEquivalence.select(target, candidates)
-            Log.d("RecordingResolver", "stage=$stage candidates=${candidates.size} compatible=${accepted.size} selected=${selected != null}")
+            usable = combineRecordingEvidence(candidates, conflicts)
+            val assessments = usable.map { RecordingEquivalence.assess(target, it) }
+            val eligible = usable.filter { RecordingEquivalence.accepts(target, it) }.distinctBy { it.videoId }
+            val selected = RecordingEquivalence.select(target, usable)
+            Log.d("RecordingResolver", "stage=$stage candidates=${usable.distinctBy { it.videoId }.size} compatible=${eligible.size} selected=${selected != null}")
+            assessments.groupingBy { it.reason }.eachCount().forEach { (reason, count) ->
+                Log.d("RecordingResolver", "stage=$stage reason=$reason count=$count")
+            }
             return selected
         }
-        // Fast path for a unique same-release match. Other releases need an
-        // additional search before choosing, so a compilation cannot displace
-        // an available original release.
-        winner("music")?.takeIf { RecordingEquivalence.assess(target, it).reason == "same_release" }?.let { return it }
+
+        fun selected(result: RecordingCandidate) = LookupResult(result, incomplete = false)
+        fun RecordingCandidate.early() =
+            RecordingEquivalence.assess(target, this).reason in setOf("same_release", "same_isrc")
+
+        val first = attempt("music", markIncomplete) { music.searchCatalog(query) }
+        addMusic(first.orEmpty())
+        winner("music")?.takeIf { it.early() }?.let { return selected(it) }
 
         if (album != null) {
-            val releaseSearch = attempt("album_search", onIncomplete) { music.searchAlbums(album, target.artist) }
-            if (releaseSearch == AlbumSearch.Failed) onIncomplete()
+            val releaseSearch = attempt("album_search", markIncomplete) { music.searchRecordingAlbums(album, target.artist) }
+            if (releaseSearch == AlbumSearch.Failed) markIncomplete()
             val matchingAlbums = (releaseSearch as? AlbumSearch.Answered)?.albums.orEmpty().filter {
-                RecordingEquivalence.foldedAlbum(it.title) == RecordingEquivalence.foldedAlbum(album) &&
-                    RecordingEquivalence.artistKey(it.artist) == RecordingEquivalence.artistKey(target.artist)
+                matchesRecordingRelease(target, album, it.title, it.artist)
             }.distinctBy { it.id }.sortedByDescending { target.year != null && it.year == target.year }.take(2)
             for (release in matchingAlbums) {
-                val detail = attempt("album_detail", onIncomplete) { music.getAlbum(release.id) } ?: continue
-                if (RecordingEquivalence.foldedAlbum(detail.title) != RecordingEquivalence.foldedAlbum(album) ||
-                    RecordingEquivalence.artistKey(detail.artist) != RecordingEquivalence.artistKey(target.artist)) continue
-                for (track in detail.tracks) {
-                    if (track.videoId !in detail.verifiedAudioTrackIds) continue
-                    val known = candidates.firstOrNull { it.videoId == track.videoId }
-                    candidates += RecordingCandidate(track.videoId, track.title, track.artist, detail.title,
-                        (track.durationSeconds * 1000).toLong(), known?.explicit, RecordingEvidence.ALBUM_TRACK, detail.year)
-                }
+                val detail = attempt("album_detail", markIncomplete) { music.getRecordingAlbum(release.id) } ?: continue
+                if (!matchesRecordingRelease(target, album, detail.title, detail.artist)) continue
+                if (detail.tracks.isEmpty()) markIncomplete()
+                addAlbumCandidates(target, detail, candidates, conflicts)
             }
-            winner("album_detail")?.takeIf { RecordingEquivalence.assess(target, it).reason == "same_release" }?.let { return it }
-            val expanded = attempt("music_with_album", onIncomplete) { music.searchCatalog("$query $album") }
-            candidates += expanded.orEmpty().mapNotNull { it.candidate() }
+            winner("album_detail")?.takeIf { it.early() }?.let { return selected(it) }
+            val expanded = attempt("music_with_album", markIncomplete) { music.searchCatalog("$query $album") }
+            addMusic(expanded.orEmpty())
         }
-        winner("music_combined")?.let { return it }
+        winner("music_combined")?.let { return selected(it) }
 
-        // Do not discard music candidates on an ambiguous result. The combined
-        // evidence can disambiguate; the WEB result never outranks a stronger
-        // compatible album recording just because it appeared first.
-        val webResults = attempt("web", onIncomplete) { web.search("$query official audio").videos }
+        val webResults = attempt("web", markIncomplete) { web.search("$query official audio").videos }
         candidates += webResults.orEmpty().mapNotNull { RecordingEquivalence.webCandidate(target, it) }
-        return winner("combined")
+        winner("combined")?.let { return selected(it) }
+
+        val stillPlausible = setOf("audio_unconfirmed", "missing_duration", "explicit_unknown", "isrc_conflict")
+        val issue = when {
+            incomplete -> RecordingLookupIssue.INCOMPLETE
+            usable.filter { RecordingEquivalence.accepts(target, it) }.distinctBy { it.videoId }.size > 1 ->
+                RecordingLookupIssue.AMBIGUOUS
+            usable.any { RecordingEquivalence.assess(target, it).reason in stillPlausible } ->
+                RecordingLookupIssue.INSUFFICIENT_EVIDENCE
+            else -> RecordingLookupIssue.NO_MATCH
+        }
+        return LookupResult(null, incomplete, issue)
+    }
+}
+
+private fun matchesRecordingRelease(target: RecordingTarget, title: String, album: String, artist: String): Boolean {
+    if (RecordingEquivalence.foldedAlbum(album) != RecordingEquivalence.foldedAlbum(title)) return false
+    val targetCredits = RecordingEquivalence.artistKey(target.artist)
+    val albumCredits = RecordingEquivalence.artistKey(artist)
+    return albumCredits.isNotEmpty() && (albumCredits == targetCredits || albumCredits == targetCredits.substringBefore(" / "))
+}
+
+private fun addAlbumCandidates(
+    target: RecordingTarget,
+    detail: AlbumDetail,
+    candidates: MutableList<RecordingCandidate>,
+    conflicts: MutableSet<String>,
+) {
+    detail.audioProvenanceById.filterValues { it == AudioProvenance.CONFLICTING_CONTENT }.keys.forEach {
+        conflicts.add(it)
+    }
+    for (track in detail.tracks) {
+        if (!RecordingEquivalence.sameTitle(target.title, track.title) ||
+            RecordingEquivalence.artistKey(track.artist) != RecordingEquivalence.artistKey(target.artist)) continue
+        val provenance = detail.audioProvenanceById[track.videoId] ?: AudioProvenance.UNSPECIFIED
+        candidates += RecordingCandidate(
+            track.videoId, track.title, track.artist, detail.title,
+            (track.durationSeconds * 1000).toLong().takeIf { it > 0L },
+            null, RecordingEvidence.ALBUM_TRACK, detail.year, audioProvenance = provenance,
+        )
     }
 }
 
@@ -198,11 +279,11 @@ class RecordingResolver @Inject constructor(
 internal fun recordingCacheKey(target: RecordingTarget): String? {
     val uri = target.spotifyUri?.takeIf { it.matches(Regex("spotify:track:[A-Za-z0-9]{22}")) } ?: return null
     // Length-prefix fields to distinguish null, empty and embedded delimiters.
-    // v5 requires positive Art Track provenance; earlier cached display labels are insufficient.
+    // Changing the rule versions invalidates older automatic decisions.
     val values = listOf(uri, target.title, target.artist, target.album,
-        target.durationMs?.toString(), target.explicit?.toString(), target.year)
+        target.durationMs?.toString(), target.explicit?.toString(), target.year, normalizedRecordingIsrc(target.isrc))
         .joinToString(separator = "") { field -> field?.let { "${it.length}:$it" } ?: "-1:" }
-    return MessageDigest.getInstance("SHA-256").digest(("v5:$values").toByteArray(Charsets.UTF_8))
+    return MessageDigest.getInstance("SHA-256").digest(("v" + RecordingEquivalence.RULE_VERSION + ":" + values).toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }
 

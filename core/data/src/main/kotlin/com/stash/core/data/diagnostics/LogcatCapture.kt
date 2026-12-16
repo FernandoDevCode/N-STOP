@@ -75,17 +75,17 @@ open class LogcatCapture @Inject constructor(
      */
     @Synchronized
     internal fun append(line: String) {
-        if (FRAME_SPAM.containsMatchIn(line)) return
+        val safe = DiagnosticsRedactor.safeLogLine(line) ?: return
         runCatching {
             if (bytesWritten >= maxBytes) rotate()
             val out = writer ?: openWriter().also { writer = it }
-            out.write(line)
+            out.write(safe)
             out.write("\n")
             out.flush()
             // Counted rather than stat'ed. UTF-8 multi-byte lines make this
             // an under-estimate, so the cap is approximate by design — it is
             // a diagnostics ceiling, not a quota.
-            bytesWritten += line.length + 1
+            bytesWritten += safe.length + 1
         }
     }
 
@@ -113,18 +113,12 @@ open class LogcatCapture @Inject constructor(
             if (rotated.exists()) addAll(rotated.readLines())
             if (active.exists()) addAll(active.readLines())
         }
-        all.takeLast(maxLines).joinToString("\n")
+        all.mapNotNull(DiagnosticsRedactor::safeLogLine).takeLast(maxLines).joinToString("\n")
     }.getOrDefault("")
 
     companion object {
         private const val TAG = "LogcatCapture"
 
-        /**
-         * Samsung One UI logs `View: setRequestedFrameRate…` and `VRI[<Activity>]@<id>: Requested
-         * frameRateCategory…` on every frame. In a Galaxy S26 Ultra bundle (2026-09-27) they were 96%
-         * of the bytes, so the rotating 1 MB window held seconds of real logs. Neither tag is ours.
-         */
-        private val FRAME_SPAM = Regex("""^\S+ \S+\s+\d+\s+\d+ [VDIWEF] (View|VRI\[[^\]]*\]@\w+)\s*: """)
         private const val ACTIVE = "applog.txt"
         private const val ROTATED = "applog.1.txt"
     }

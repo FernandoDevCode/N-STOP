@@ -1,6 +1,5 @@
 package com.stash.data.download
 
-import com.stash.core.data.db.dao.PlaylistDao
 import com.stash.core.data.db.dao.TrackDao
 import com.stash.core.model.MusicSource
 import com.stash.core.model.QualityTier
@@ -9,15 +8,9 @@ import com.stash.data.download.files.AlbumArtCache
 import com.stash.data.download.files.FileOrganizer
 import com.stash.data.download.files.MetadataEmbedder
 import com.stash.data.download.lyrics.LyricsFetchTrigger
-import com.stash.data.download.jiosaavn.JioSaavnResolver
 import com.stash.data.download.lossless.LosslessSourcePreferences
 import com.stash.data.download.lossless.LosslessSourceRegistry
 import com.stash.data.download.lossless.LosslessUrlDownloader
-import com.stash.data.download.matching.AlbumMatchExecutor
-import com.stash.data.download.matching.HybridSearchExecutor
-import com.stash.data.download.matching.MatchScorer
-import com.stash.data.download.matching.DuplicateDetectionService
-import com.stash.data.download.matching.YtLibraryCanonicalizer
 import com.stash.data.download.prefs.QualityPreferencesManager
 import com.stash.data.download.shared.TrackFinalizer
 import io.mockk.coEvery
@@ -51,21 +44,12 @@ import org.junit.Test
 class DownloadManagerDeferTest {
 
     private val downloadExecutor: DownloadExecutor = mockk(relaxed = true)
-    private val searchExecutor: HybridSearchExecutor = mockk(relaxed = true)
-    private val albumMatchExecutor: AlbumMatchExecutor = mockk(relaxed = true)
-    private val matchScorer: MatchScorer = mockk(relaxed = true)
-    private val duplicateDetection: DuplicateDetectionService = mockk(relaxed = true)
     private val fileOrganizer: FileOrganizer = mockk(relaxed = true)
     private val qualityPrefs: QualityPreferencesManager = mockk(relaxed = true)
-    private val ytLibraryCanonicalizer: YtLibraryCanonicalizer = mockk(relaxed = true)
     private val trackDao: TrackDao = mockk(relaxed = true)
-    private val playlistDao: PlaylistDao = mockk(relaxed = true)
     private val losslessRegistry: LosslessSourceRegistry = mockk()
     private val losslessUrlDownloader: LosslessUrlDownloader = mockk(relaxed = true)
     private val losslessPrefs: LosslessSourcePreferences = mockk(relaxed = true)
-    private val jioSaavnResolver: JioSaavnResolver = mockk {
-        coEvery { resolve(any(), any()) } returns null
-    }
     private val trackFinalizer: TrackFinalizer = mockk(relaxed = true)
     private val loudnessMeasurer: com.stash.core.data.audio.LoudnessMeasurer = mockk(relaxed = true)
     private val metadataEmbedder: MetadataEmbedder = mockk(relaxed = true)
@@ -77,20 +61,14 @@ class DownloadManagerDeferTest {
         mockk(relaxed = true)
 
     private fun newSubject(): DownloadManager = DownloadManager(
+        pendingFiles = mockk { io.mockk.every { recover(any(), any()) } returns null },
         downloadExecutor = downloadExecutor,
-        searchExecutor = searchExecutor,
-        albumMatchExecutor = albumMatchExecutor,
-        matchScorer = matchScorer,
-        duplicateDetection = duplicateDetection,
         fileOrganizer = fileOrganizer,
         qualityPrefs = qualityPrefs,
-        ytLibraryCanonicalizer = ytLibraryCanonicalizer,
         trackDao = trackDao,
-        playlistDao = playlistDao,
         losslessRegistry = losslessRegistry,
         losslessUrlDownloader = losslessUrlDownloader,
         losslessPrefs = losslessPrefs,
-        jioSaavnResolver = jioSaavnResolver,
         trackFinalizer = trackFinalizer,
         loudnessMeasurer = loudnessMeasurer,
         metadataEmbedder = metadataEmbedder,
@@ -119,7 +97,6 @@ class DownloadManagerDeferTest {
         coEvery { losslessPrefs.enabledNow() } returns true
         coEvery { losslessPrefs.youtubeFallbackEnabledNow() } returns false
         coEvery { losslessRegistry.resolve(any()) } returns null
-        coEvery { playlistDao.isTrackInStashMix(any()) } returns false
 
         val result = newSubject().downloadTrack(track = stubTrack(), preResolvedUrl = null)
 
@@ -133,7 +110,6 @@ class DownloadManagerDeferTest {
         coEvery { losslessPrefs.enabledNow() } returns true
         coEvery { losslessPrefs.youtubeFallbackEnabledNow() } returns false
         coEvery { losslessRegistry.resolve(any()) } returns null
-        coEvery { playlistDao.isTrackInStashMix(any()) } returns false
         val subject = newSubject()
 
         subject.downloadTrack(track = stubTrack(), preResolvedUrl = null)
@@ -150,14 +126,10 @@ class DownloadManagerDeferTest {
         coEvery { losslessPrefs.enabledNow() } returns true
         coEvery { losslessPrefs.youtubeFallbackEnabledNow() } returns true
         coEvery { losslessRegistry.resolve(any()) } returns null
-        coEvery { playlistDao.isTrackInStashMix(any()) } returns false
         // Force resolveUrl to bail with no match (Unmatched). That's enough
         // to prove we reached the yt-dlp branch — we just need to NOT see
         // Deferred. Stub all search paths to return empty so resolveUrl
         // hits its "all strategies failed" exit.
-        coEvery { albumMatchExecutor.findTrackInAlbum(any(), any(), any(), any()) } returns null
-        coEvery { searchExecutor.search(any(), any()) } returns emptyList()
-        coEvery { searchExecutor.searchYtDlpDirect(any(), any()) } returns emptyList()
 
         val result = newSubject().downloadTrack(track = stubTrack(), preResolvedUrl = null)
 
@@ -175,7 +147,6 @@ class DownloadManagerDeferTest {
         coEvery { losslessPrefs.enabledNow() } returns true
         coEvery { losslessPrefs.youtubeFallbackEnabledNow() } returns false
         coEvery { losslessRegistry.resolve(any()) } returns null
-        coEvery { playlistDao.isTrackInStashMix(any()) } returns false
         // Stub the fall-through path so that, PRE-fix, the test fails on the
         // assertion (returns a non-Deferred result) rather than throwing
         // inside the yt-dlp branch.
@@ -204,7 +175,6 @@ class DownloadManagerDeferTest {
         coEvery { losslessPrefs.enabledNow() } returns true
         coEvery { losslessPrefs.youtubeFallbackEnabledNow() } returns false
         coEvery { losslessRegistry.resolve(any()) } returns null
-        coEvery { playlistDao.isTrackInStashMix(any()) } returns false
 
         val result = newSubject().downloadTrack(
             track = stubTrack().copy(source = MusicSource.YOUTUBE),
@@ -225,10 +195,6 @@ class DownloadManagerDeferTest {
         coEvery { losslessPrefs.enabledNow() } returns true
         coEvery { losslessPrefs.youtubeFallbackEnabledNow() } returns false
         coEvery { losslessRegistry.resolve(any()) } returns null
-        coEvery { playlistDao.isTrackInStashMix(any()) } returns true
-        coEvery { albumMatchExecutor.findTrackInAlbum(any(), any(), any(), any()) } returns null
-        coEvery { searchExecutor.search(any(), any()) } returns emptyList()
-        coEvery { searchExecutor.searchYtDlpDirect(any(), any()) } returns emptyList()
 
         val result = newSubject().downloadTrack(track = stubTrack(), preResolvedUrl = null)
 
@@ -239,53 +205,23 @@ class DownloadManagerDeferTest {
     fun `Lossless off + Stash Mix track makes no lossless attempt and goes lossy`() = runTest {
         // #521: Lossless off, yet mix songs arrived as FLAC. The switch governs
         // the mix too: no registry call, no mix lookup, straight to the lossy
-        // rungs (JioSaavn, then YouTube, whose empty search ends in Unmatched).
+        // rungs (YouTube, whose empty search ends in Unmatched).
         coEvery { losslessPrefs.enabledNow() } returns false
         coEvery { losslessRegistry.resolve(any()) } returns null
-        coEvery { playlistDao.isTrackInStashMix(any()) } returns true
-        coEvery { albumMatchExecutor.findTrackInAlbum(any(), any(), any(), any()) } returns null
-        coEvery { searchExecutor.search(any(), any()) } returns emptyList()
-        coEvery { searchExecutor.searchYtDlpDirect(any(), any()) } returns emptyList()
 
         val result = newSubject().downloadTrack(track = stubTrack(), preResolvedUrl = null)
 
         coVerify(exactly = 0) { losslessRegistry.resolve(any()) }
-        coVerify(exactly = 0) { playlistDao.isTrackInStashMix(any()) }
-        assertTrue("expected the YouTube rung's Unmatched, got $result", result is TrackDownloadResult.Unmatched)
-    }
-
-    /** What the relay client does on a "paced" answer: note it on the caller's label, return no URL. */
-    private fun registryPacesDownloads() {
-        coEvery { losslessRegistry.resolve(any()) } coAnswers {
-            currentCoroutineContext()[LosslessDownloadPurpose]?.pacedRetryAfterSec = 3600
-            null
-        }
+        assertEquals(com.stash.core.model.DownloadFailureType.INSUFFICIENT_EVIDENCE, (result as TrackDownloadResult.Failed).failureType)
     }
 
     @Test
-    fun `a paced download waits for FLAC even with the YouTube fallback on`() = runTest {
+    fun `no alternate registry is queried even with the old fallback enabled`() = runTest {
         coEvery { losslessPrefs.enabledNow() } returns true
         coEvery { losslessPrefs.youtubeFallbackEnabledNow() } returns true
-        coEvery { playlistDao.isTrackInStashMix(any()) } returns false
-        registryPacesDownloads()
-
-        val result = newSubject().downloadTrack(track = stubTrack(), preResolvedUrl = null)
-
-        assertTrue("a paced download must defer, got $result", result is TrackDownloadResult.Deferred)
-    }
-
-    @Test
-    fun `a paced Stash Mix track keeps its exemption and does not defer`() = runTest {
-        coEvery { losslessPrefs.enabledNow() } returns true
-        coEvery { losslessPrefs.youtubeFallbackEnabledNow() } returns true
-        coEvery { playlistDao.isTrackInStashMix(any()) } returns true
-        registryPacesDownloads()
-        coEvery { albumMatchExecutor.findTrackInAlbum(any(), any(), any(), any()) } returns null
-        coEvery { searchExecutor.search(any(), any()) } returns emptyList()
-        coEvery { searchExecutor.searchYtDlpDirect(any(), any()) } returns emptyList()
-
-        val result = newSubject().downloadTrack(track = stubTrack(), preResolvedUrl = null)
-
-        assertFalse("a Stash Mix track must not wait, got $result", result is TrackDownloadResult.Deferred)
+        val result = newSubject().downloadTrack(track = stubTrack())
+        assertEquals(com.stash.core.model.DownloadFailureType.INSUFFICIENT_EVIDENCE, (result as TrackDownloadResult.Failed).failureType)
+        coVerify(exactly = 0) { losslessRegistry.resolve(any()) }
+        coVerify(exactly = 0) { downloadExecutor.download(any(), any(), any(), any(), any()) }
     }
 }

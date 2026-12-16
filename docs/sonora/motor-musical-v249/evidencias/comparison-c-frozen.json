@@ -1,0 +1,83 @@
+{
+  "all": {
+    "n": 110,
+    "support": 44,
+    "before": {
+      "abstain": 74,
+      "unsure": 11,
+      "positive": 23,
+      "unlabeled": 2
+    },
+    "after": {
+      "abstain": 74,
+      "unsure": 11,
+      "positive": 23,
+      "unlabeled": 2
+    },
+    "changes": {
+      "abstain->abstain": 74,
+      "unsure->unsure": 11,
+      "positive->positive": 23,
+      "unlabeled->unlabeled": 2
+    },
+    "stages": {
+      "none": 74,
+      "EXP": 17,
+      "ALBUM": 15,
+      "WEB": 4
+    }
+  },
+  "development": {
+    "n": 88,
+    "support": 34,
+    "before": {
+      "abstain": 59,
+      "unsure": 8,
+      "positive": 19,
+      "unlabeled": 2
+    },
+    "after": {
+      "abstain": 59,
+      "unsure": 8,
+      "positive": 19,
+      "unlabeled": 2
+    },
+    "changes": {
+      "abstain->abstain": 59,
+      "unsure->unsure": 8,
+      "positive->positive": 19,
+      "unlabeled->unlabeled": 2
+    },
+    "stages": {
+      "none": 59,
+      "EXP": 13,
+      "ALBUM": 13,
+      "WEB": 3
+    }
+  },
+  "validation": {
+    "n": 22,
+    "support": 10,
+    "before": {
+      "abstain": 15,
+      "positive": 4,
+      "unsure": 3
+    },
+    "after": {
+      "abstain": 15,
+      "positive": 4,
+      "unsure": 3
+    },
+    "changes": {
+      "abstain->abstain": 15,
+      "positive->positive": 4,
+      "unsure->unsure": 3
+    },
+    "stages": {
+      "none": 15,
+      "EXP": 4,
+      "ALBUM": 2,
+      "WEB": 1
+    }
+  }
+}

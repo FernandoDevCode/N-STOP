@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.first
+import kotlinx.serialization.encodeToString
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -36,6 +37,7 @@ data class SavedPlaybackState(
     val isShuffled: Boolean,
     val repeatMode: com.stash.core.model.RepeatMode,
     val source: com.stash.core.model.PlaybackSource,
+    val selections: List<QueueSelection?> = emptyList(),
 )
 
 @Singleton
@@ -47,6 +49,7 @@ class PlaybackStateStore @Inject constructor(
         val POSITION_MS = longPreferencesKey("last_position_ms")
         val QUEUE_INDEX = intPreferencesKey("last_queue_index")
         val QUEUE_IDS = stringPreferencesKey("last_queue_ids")
+        val PICKS = stringPreferencesKey("last_queue_selections_v1")
         val IS_SHUFFLED = booleanPreferencesKey("last_is_shuffled")
         val REPEAT_MODE = stringPreferencesKey("last_repeat_mode")
         val SOURCE = stringPreferencesKey("last_source")
@@ -71,8 +74,12 @@ class PlaybackStateStore @Inject constructor(
         isShuffled: Boolean,
         repeatMode: com.stash.core.model.RepeatMode,
         source: com.stash.core.model.PlaybackSource,
+        selections: List<QueueSelection?> = emptyList(),
     ) {
+        require(selections.isEmpty() || selections.size == trackIds.size)
         context.playbackDataStore.edit { prefs ->
+            if (selections.isEmpty()) prefs.remove(Keys.PICKS)
+            else prefs[Keys.PICKS] = queueJson.encodeToString(selections)
             prefs[Keys.QUEUE_IDS] = trackIds.joinToString(",")
             prefs[Keys.IS_SHUFFLED] = isShuffled
             prefs[Keys.REPEAT_MODE] = repeatMode.name
@@ -91,6 +98,10 @@ class PlaybackStateStore @Inject constructor(
             ?.let { runCatching { com.stash.core.model.RepeatMode.valueOf(it) }.getOrNull() }
             ?: com.stash.core.model.RepeatMode.OFF
         val source = com.stash.core.model.PlaybackSource.deserialize(prefs[Keys.SOURCE])
+        val picks = prefs[Keys.PICKS]?.let { value ->
+            runCatching { queueJson.decodeFromString<List<QueueSelection?>>(value) }.getOrNull()
+                ?.takeIf { it.size == queueTrackIds.size } ?: return null
+        }.orEmpty()
         return SavedPlaybackState(
             trackId = trackId,
             positionMs = prefs[Keys.POSITION_MS] ?: 0L,
@@ -99,6 +110,7 @@ class PlaybackStateStore @Inject constructor(
             isShuffled = prefs[Keys.IS_SHUFFLED] ?: false,
             repeatMode = repeatMode,
             source = source,
+            selections = picks,
         )
     }
 

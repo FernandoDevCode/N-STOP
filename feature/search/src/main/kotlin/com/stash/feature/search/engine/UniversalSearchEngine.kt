@@ -37,7 +37,7 @@ object UniversalSearchEngine {
             .asSequence()
             .flatMap { (_, state) -> state.visibleItems().asSequence() }
             .distinctBy(UniversalSearchResult::stableKey)
-            .sortedWith(resultComparator)
+            .sortedWith(if (selection.spotifyPrimary) catalogOrder else resultComparator)
             .toList()
 
         return UniversalSearchUiState(
@@ -48,6 +48,12 @@ object UniversalSearchEngine {
             recentSearches = recentSearches,
         )
     }
+
+    // The mixed Spotify Top and the WEB feed have independent ordinal positions.
+    // A high-scoring video must never become the first musical hit after a chip switch.
+    private val catalogOrder = compareBy<UniversalSearchResult> { it.identity.source == CatalogSource.YOUTUBE }
+        .thenBy { it.topRank ?: Int.MAX_VALUE }
+        .thenBy { it.providerRank }
 
     private val resultComparator =
         compareByDescending<UniversalSearchResult> { it.rankingScore }

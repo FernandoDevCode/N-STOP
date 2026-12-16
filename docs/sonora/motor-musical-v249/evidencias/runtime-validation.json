@@ -1,0 +1,621 @@
+{
+  "referenceApkSha256": "8a2a8f3f16a5824fbf5803d38ad058c2ac8d356d987cc664d123eba83ed91dd9",
+  "pairedRevisedApkSha256": "92cc3e73729179cc610dd71de090d76007b28b4f806e3279520c1ce097927e85",
+  "lookupBefore": {
+    "n": 6,
+    "v249FirstSourceMs": {
+      "n": 6,
+      "p50": 1478.0,
+      "p95": 3350,
+      "min": 1198,
+      "max": 3350
+    },
+    "revisedFirstVisibleSpotifyMs": {
+      "n": 0
+    },
+    "youtubeNetworkDuringTyping": null,
+    "spotifyNetworkDuringTyping": null,
+    "recognizedTop": 3,
+    "hostCpu": {
+      "n": 6,
+      "p50": 79.1,
+      "p95": 88.5,
+      "min": 45.7,
+      "max": 88.5
+    },
+    "hostMiB": {
+      "n": 6,
+      "p50": 3455.5,
+      "p95": 3467,
+      "min": 3371,
+      "max": 3467
+    },
+    "slowScenario": {
+      "topIsSlowed": false,
+      "versionHint": false,
+      "catalogReady": false
+    },
+    "frames": {
+      "rendered": 1240,
+      "janky": 1120
+    },
+    "memoryKiB": {
+      "idle_nav_before": {
+        "TOTAL PSS": 232461,
+        "TOTAL RSS": 402228,
+        "Java Heap": 19344,
+        "Native Heap": 25668,
+        "Graphics": 0,
+        "Code": 126772,
+        "Private Other": 17968,
+        "WebViews": 1,
+        "Activities": 1,
+        "MemAvailable": 2254792,
+        "renderersSystem": 1
+      },
+      "idle_nav_after": {
+        "TOTAL PSS": 274000,
+        "TOTAL RSS": 450436,
+        "TOTAL SWAP PSS": 73,
+        "Java Heap": 24308,
+        "Native Heap": 54248,
+        "Graphics": 0,
+        "Code": 124956,
+        "Private Other": 26188,
+        "WebViews": 2,
+        "Activities": 1,
+        "MemAvailable": 1997016,
+        "renderersSystem": 2
+      }
+    },
+    "chip": {
+      "contentsMoved": true,
+      "restored": false,
+      "firstNetworkMs": null,
+      "webEvents": 0,
+      "switchAfterMs": 13666,
+      "rows": [
+        24,
+        24,
+        24
+      ]
+    }
+  },
+  "lookupAfter": {
+    "n": 6,
+    "v249FirstSourceMs": {
+      "n": 0
+    },
+    "revisedFirstVisibleSpotifyMs": {
+      "n": 6,
+      "p50": 1461.5,
+      "p95": 20181,
+      "min": 1389,
+      "max": 20181
+    },
+    "youtubeNetworkDuringTyping": 0,
+    "spotifyNetworkDuringTyping": 6,
+    "recognizedTop": 4,
+    "hostCpu": {
+      "n": 6,
+      "p50": 63.400000000000006,
+      "p95": 72.0,
+      "min": 45.1,
+      "max": 72.0
+    },
+    "hostMiB": {
+      "n": 6,
+      "p50": 4046.5,
+      "p95": 4075,
+      "min": 4033,
+      "max": 4075
+    },
+    "slowScenario": {
+      "topIsSlowed": false,
+      "versionHint": false,
+      "catalogReady": false
+    },
+    "frames": {
+      "rendered": 944,
+      "janky": 764
+    },
+    "memoryKiB": {
+      "idle_nav_before": {
+        "TOTAL PSS": 233637,
+        "TOTAL RSS": 394740,
+        "TOTAL SWAP PSS": 76,
+        "Java Heap": 22536,
+        "Native Heap": 25392,
+        "Graphics": 0,
+        "Code": 126028,
+        "Private Other": 17896,
+        "WebViews": 1,
+        "Activities": 1,
+        "MemAvailable": 2259712,
+        "renderersSystem": 1
+      },
+      "idle_nav_after": {
+        "TOTAL PSS": 284461,
+        "TOTAL RSS": 464136,
+        "TOTAL SWAP PSS": 76,
+        "Java Heap": 28620,
+        "Native Heap": 55600,
+        "Graphics": 0,
+        "Code": 128768,
+        "Private Other": 25920,
+        "WebViews": 2,
+        "Activities": 1,
+        "MemAvailable": 1979208,
+        "renderersSystem": 2
+      }
+    },
+    "chip": {
+      "contentsMoved": true,
+      "restored": true,
+      "firstNetworkMs": 2380,
+      "webEvents": 2,
+      "switchAfterMs": 16519,
+      "rows": [
+        24,
+        26,
+        26
+      ]
+    }
+  },
+  "playback": {
+    "selections": 3,
+    "webSelections": 3,
+    "webWithSignal": 0,
+    "webAccessFailures": 3,
+    "webSignalMs": {
+      "n": 0
+    },
+    "spotifySelections": 0,
+    "playStopped": "three_direct_selections_without_signal",
+    "hostCpu": {
+      "n": 3,
+      "p50": 38.4,
+      "p95": 42.6,
+      "min": 36.9,
+      "max": 42.6
+    }
+  },
+  "queue-pre-fix": {
+    "played": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      8,
+      9,
+      10,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26
+    ],
+    "missingTransitionsMs": {
+      "7": 25407,
+      "18": 24390
+    },
+    "summary": {
+      "summary": true,
+      "played": 23,
+      "injections": 2,
+      "planned": 33,
+      "elapsedMs": 98533
+    },
+    "injectionOutcomes": {
+      "NoConnectivity": 2
+    },
+    "injectionTimingMs": {
+      "n": 0
+    },
+    "observedSignalSlots": 0,
+    "sourceErrorCounts": null,
+    "resume": [
+      {
+        "resumedSlot": 27,
+        "position": 108
+      }
+    ]
+  },
+  "queue-v249": {
+    "played": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "missingTransitionsMs": {
+      "7": 24271,
+      "18": 21620
+    },
+    "summary": {
+      "summary": true,
+      "played": 26,
+      "injections": 2,
+      "planned": 33,
+      "elapsedMs": 118633
+    },
+    "injectionOutcomes": {
+      "NoConnectivity": 2
+    },
+    "injectionTimingMs": {
+      "n": 2,
+      "p50": 33.5,
+      "p95": 34,
+      "min": 33,
+      "max": 34
+    },
+    "observedSignalSlots": 26,
+    "sourceErrorCounts": null,
+    "resume": [
+      {
+        "resumedSlot": 30,
+        "position": 100
+      }
+    ]
+  },
+  "queue-c7-normal": {
+    "played": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      30,
+      31,
+      32,
+      33
+    ],
+    "missingTransitionsMs": {
+      "7": 2806,
+      "18": 2541,
+      "29": 2678
+    },
+    "summary": {
+      "summary": true,
+      "played": 30,
+      "injections": 2,
+      "planned": 33,
+      "elapsedMs": 66512
+    },
+    "injectionOutcomes": {
+      "NoConnectivity": 2
+    },
+    "injectionTimingMs": {
+      "n": 2,
+      "p50": 194.5,
+      "p95": 216,
+      "min": 173,
+      "max": 216
+    },
+    "observedSignalSlots": 30,
+    "sourceErrorCounts": null,
+    "resume": [
+      {
+        "resumedSlot": 33,
+        "position": 958
+      }
+    ]
+  },
+  "queue-c7-stress": {
+    "played": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      31,
+      32,
+      33
+    ],
+    "missingTransitionsMs": {
+      "7": 2890,
+      "18": 2712
+    },
+    "summary": {
+      "summary": true,
+      "played": 29,
+      "injections": 29,
+      "planned": 33,
+      "elapsedMs": 64527
+    },
+    "injectionOutcomes": {
+      "NoConnectivity": 29
+    },
+    "injectionTimingMs": {
+      "n": 29,
+      "p50": 117,
+      "p95": 279,
+      "min": 5,
+      "max": 303
+    },
+    "observedSignalSlots": 29,
+    "sourceErrorCounts": null,
+    "resume": [
+      {
+        "resumedSlot": 33,
+        "position": 1088
+      }
+    ]
+  },
+  "local-queue": {
+    "played": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      30,
+      31,
+      32,
+      33
+    ],
+    "missingTransitionsMs": {
+      "7": 2768,
+      "18": 2838,
+      "29": 2568
+    },
+    "summary": {
+      "summary": true,
+      "played": 30,
+      "injections": 2,
+      "planned": 33,
+      "elapsedMs": 66642
+    },
+    "injectionOutcomes": {
+      "NoConnectivity": 2
+    },
+    "injectionTimingMs": {
+      "n": 2,
+      "p50": 107.0,
+      "p95": 123,
+      "min": 91,
+      "max": 123
+    },
+    "observedSignalSlots": 30,
+    "sourceErrorCounts": {
+      "OfflineStreamException": 3,
+      "FileDataSourceException": 0
+    },
+    "resume": [
+      {
+        "resumedSlot": 33,
+        "position": 1137
+      }
+    ]
+  },
+  "local-queue-stress": {
+    "played": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      30,
+      31,
+      32,
+      33
+    ],
+    "missingTransitionsMs": {
+      "7": 2648,
+      "18": 2776,
+      "29": 2511
+    },
+    "summary": {
+      "summary": true,
+      "played": 30,
+      "injections": 30,
+      "planned": 33,
+      "elapsedMs": 66521
+    },
+    "injectionOutcomes": {
+      "NoConnectivity": 30
+    },
+    "injectionTimingMs": {
+      "n": 30,
+      "p50": 168.5,
+      "p95": 316,
+      "min": 41,
+      "max": 335
+    },
+    "observedSignalSlots": 30,
+    "sourceErrorCounts": {
+      "OfflineStreamException": 3,
+      "FileDataSourceException": 0
+    },
+    "resume": [
+      {
+        "resumedSlot": 33,
+        "position": 1070
+      }
+    ]
+  },
+  "local-queue-stress-repeticao": {
+    "played": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      30,
+      31,
+      32,
+      33
+    ],
+    "missingTransitionsMs": {
+      "7": 2678,
+      "18": 2528,
+      "29": 2622
+    },
+    "summary": {
+      "summary": true,
+      "played": 30,
+      "injections": 30,
+      "planned": 33,
+      "elapsedMs": 66499
+    },
+    "injectionOutcomes": {
+      "NoConnectivity": 30
+    },
+    "injectionTimingMs": {
+      "n": 30,
+      "p50": 139.5,
+      "p95": 300,
+      "min": 3,
+      "max": 372
+    },
+    "observedSignalSlots": 30,
+    "sourceErrorCounts": {
+      "OfflineStreamException": 3,
+      "FileDataSourceException": 0
+    },
+    "resume": [
+      {
+        "resumedSlot": 33,
+        "position": 1095
+      }
+    ]
+  }
+}

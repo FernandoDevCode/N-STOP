@@ -1,6 +1,7 @@
 package com.stash.core.data.sync.workers
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.Constraints
@@ -74,7 +75,8 @@ open class LoudnessBackfillWorker @AssistedInject constructor(
 ) : CoroutineWorker(ctx, params) {
 
     override suspend fun doWork(): Result {
-        val deadline = System.currentTimeMillis() + MAX_RUN_MS
+        val deadline = elapsedNow() + MAX_RUN_MS
+        progressStore.beginBatch(trackDao.countTracksNeedingLoudness())
         var page = trackDao.tracksNeedingLoudness(afterId = 0L, limit = BATCH_SIZE)
         if (page.isEmpty()) {
             progressStore.setRemaining(0)
@@ -91,9 +93,9 @@ open class LoudnessBackfillWorker @AssistedInject constructor(
         paging@ while (page.isNotEmpty()) {
             for (track in page) {
                 if (batchCompleted >= BATCH_SIZE || shouldStop() ||
-                    System.currentTimeMillis() > deadline
+                    elapsedNow() > deadline
                 ) break@paging
-                val file = track.filePath?.let { File(it) }?.takeIf { it.exists() }
+                val file = track.filePath?.let(::File)?.takeIf { it.isFile && it.canRead() }
                 if (file == null) {
                     skipped++
                     continue
@@ -109,7 +111,9 @@ open class LoudnessBackfillWorker @AssistedInject constructor(
             completed = batchCompleted,
             at = System.currentTimeMillis(),
         )
-        Log.i(TAG, "LoudnessBackfill complete: processed $batchCompleted, skipped $skipped unmeasurable")
+        val pending = trackDao.countTracksNeedingLoudness()
+        progressStore.setRemaining(pending)
+        Log.i(TAG, "processed=$batchCompleted skipped=$skipped pending=$pending")
         return Result.success()
     }
 
@@ -124,7 +128,7 @@ open class LoudnessBackfillWorker @AssistedInject constructor(
                     now = System.currentTimeMillis(),
                 )
             is LoudnessMeasurer.Result.Failed -> {
-                Log.w(TAG, "LoudnessBackfill: measurement failed for trackId=$trackId: ${r.reason}")
+                Log.w(TAG, "outcome=measurement_failed")
                 trackDao.markLoudnessFailed(
                     id = trackId,
                     now = System.currentTimeMillis(),
@@ -149,6 +153,8 @@ open class LoudnessBackfillWorker @AssistedInject constructor(
      * be overridden directly.
      */
     protected open fun shouldStop(): Boolean = isStopped
+
+    protected open fun elapsedNow(): Long = SystemClock.elapsedRealtime()
 
     companion object {
         private const val TAG = "LoudnessBackfill"

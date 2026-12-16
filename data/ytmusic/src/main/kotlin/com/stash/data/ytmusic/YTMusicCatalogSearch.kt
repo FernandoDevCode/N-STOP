@@ -26,6 +26,9 @@ data class YTMusicCatalogItem(
     val artistBrowseId: String? = null,
     // A display label (e.g. Songs) is not evidence of the audio-only recording.
     val verifiedAudio: Boolean = false,
+    val audioProvenance: AudioProvenance =
+        if (verifiedAudio) AudioProvenance.ART_TRACK else AudioProvenance.UNSPECIFIED,
+    val isrc: String? = null,
 ) {
     enum class Kind { TRACK, VIDEO, ARTIST, ALBUM }
 }
@@ -66,8 +69,10 @@ private fun parseTop(card: JsonObject, rank: Int): YTMusicCatalogItem? {
     return when (val top = parseTopResultCard(card)) {
         is TopResultItem.ArtistTop -> top.artist.catalogItem(rank)
         is TopResultItem.TrackTop -> mediaKind(watch, label)?.let {
+            val endpoints = listOfNotNull(watch)
             top.track.catalogItem(it, rank, card.hasExplicitBadge(), top.track.album, subtitle.artistBrowseId(),
-                verifiedAudio = listOfNotNull(watch).verifiedAudioFor(top.track.videoId))
+                provenance = endpoints.audioProvenanceFor(top.track.videoId),
+                isrc = endpoints.recordingIsrcFor(top.track.videoId))
         }
         null -> parseAlbumTopCard(card)?.catalogItem(rank, subtitle.artistBrowseId())
     }
@@ -123,8 +128,9 @@ private fun parseRow(entry: JsonObject, category: String?, rank: Int): YTMusicCa
     }
     val kind = mediaKind(watch, fallback) ?: return null
     return track.catalogItem(
-        kind, rank, row.hasExplicitBadge(), parseListItemSubtitle(subtitle).album, subtitle.artistBrowseId(),
-        verifiedAudio = endpoints.verifiedAudioFor(track.videoId),
+        kind, rank, row.hasExplicitBadge(), track.album, subtitle.artistBrowseId(),
+        provenance = endpoints.audioProvenanceFor(track.videoId),
+        isrc = endpoints.recordingIsrcFor(track.videoId),
     )
 }
 
@@ -143,10 +149,21 @@ internal fun JsonObject.rawMediaType(): String? = navigatePath(
 )?.asString()
 
 /** Only an ATV endpoint bound to this exact id is sufficient; conflicts fail closed. */
-internal fun List<JsonObject>.verifiedAudioFor(videoId: String): Boolean {
-    val types = filter { it["videoId"]?.asString() == videoId }.mapNotNull { it.rawMediaType() }.distinct()
-    return types.singleOrNull() == "MUSIC_VIDEO_TYPE_ATV"
+internal fun List<JsonObject>.audioProvenanceFor(videoId: String): AudioProvenance {
+    val types = filter { it["videoId"]?.asString() == videoId }.mapNotNull { it.rawMediaType() }.toSet()
+    return when {
+        types.isEmpty() -> AudioProvenance.UNSPECIFIED
+        types == setOf("MUSIC_VIDEO_TYPE_ATV") -> AudioProvenance.ART_TRACK
+        types.size > 1 || "MUSIC_VIDEO_TYPE_OMV" in types || "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" in types ->
+            AudioProvenance.CONFLICTING_CONTENT
+        else -> AudioProvenance.UNSPECIFIED
+    }
 }
+
+private fun List<JsonObject>.recordingIsrcFor(videoId: String): String? =
+    filter { it["videoId"]?.asString() == videoId }
+        .mapNotNull { normalizedRecordingIsrc(it["isrc"]?.asString()) }.distinct().singleOrNull()
+
 
 private fun mediaKind(watch: JsonObject?, label: String?): YTMusicCatalogItem.Kind? =
     when (MusicVideoType.fromInnerTube(watch?.rawMediaType())) {
@@ -173,14 +190,17 @@ private fun TrackSummary.catalogItem(
     explicit: Boolean,
     releaseTitle: String?,
     artistBrowseId: String?,
-    verifiedAudio: Boolean,
+    provenance: AudioProvenance,
+    isrc: String?,
 ): YTMusicCatalogItem? {
     if (!YouTubeVideoId.isValid(videoId) || title.isBlank()) return null
     return YTMusicCatalogItem(
         kind, videoId, title, artist.takeIf { it.isNotBlank() }, thumbnailUrl,
         durationSeconds.takeIf { it.isFinite() && it > 0 }?.let { (it * 1000).roundToLong() },
         explicit, rank, releaseTitle = releaseTitle?.takeIf { it.isNotBlank() }, artistBrowseId = artistBrowseId,
-        verifiedAudio = verifiedAudio,
+        verifiedAudio = provenance == AudioProvenance.ART_TRACK,
+        audioProvenance = provenance,
+        isrc = isrc,
     )
 }
 

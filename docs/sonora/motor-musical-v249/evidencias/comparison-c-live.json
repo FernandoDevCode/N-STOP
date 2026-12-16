@@ -1,0 +1,96 @@
+{
+  "total": {
+    "n": 37,
+    "knownEquivalent": 25,
+    "old": {
+      "unsure": 5,
+      "abstain": 28,
+      "positive": 4
+    },
+    "new": {
+      "abstain": 29,
+      "positive": 5,
+      "unsure": 3
+    },
+    "changes": {
+      "unsure->abstain": 3,
+      "abstain->abstain": 26,
+      "positive->positive": 4,
+      "unsure->unsure": 2,
+      "abstain->positive": 1,
+      "abstain->unsure": 1
+    },
+    "issues": {
+      "INSUFFICIENT_EVIDENCE": 8,
+      "NO_MATCH": 21,
+      "OK": 8
+    },
+    "evidence": {
+      "MUSIC_TRACK": 4,
+      "ALBUM_TRACK": 3,
+      "WEB_TOPIC": 1
+    },
+    "withIsrc": 0
+  },
+  "development": {
+    "n": 15,
+    "knownEquivalent": 15,
+    "old": {
+      "unsure": 2,
+      "abstain": 13
+    },
+    "new": {
+      "abstain": 13,
+      "positive": 1,
+      "unsure": 1
+    },
+    "changes": {
+      "unsure->abstain": 1,
+      "abstain->abstain": 12,
+      "abstain->positive": 1,
+      "unsure->unsure": 1
+    },
+    "issues": {
+      "INSUFFICIENT_EVIDENCE": 2,
+      "NO_MATCH": 11,
+      "OK": 2
+    },
+    "evidence": {
+      "MUSIC_TRACK": 1,
+      "ALBUM_TRACK": 1
+    },
+    "withIsrc": 0
+  },
+  "validation": {
+    "n": 22,
+    "knownEquivalent": 10,
+    "old": {
+      "abstain": 15,
+      "positive": 4,
+      "unsure": 3
+    },
+    "new": {
+      "abstain": 16,
+      "positive": 4,
+      "unsure": 2
+    },
+    "changes": {
+      "abstain->abstain": 14,
+      "positive->positive": 4,
+      "unsure->unsure": 1,
+      "unsure->abstain": 2,
+      "abstain->unsure": 1
+    },
+    "issues": {
+      "NO_MATCH": 10,
+      "OK": 6,
+      "INSUFFICIENT_EVIDENCE": 6
+    },
+    "evidence": {
+      "MUSIC_TRACK": 3,
+      "ALBUM_TRACK": 2,
+      "WEB_TOPIC": 1
+    },
+    "withIsrc": 0
+  }
+}

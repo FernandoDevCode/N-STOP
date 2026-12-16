@@ -104,7 +104,12 @@ class DownloadManagementViewModel @Inject constructor(
                     PipelineStatus.UNMATCHED,
                     PipelineStatus.DEFERRED,
                     -> progressByTrackId.value - update.trackId
-                    else -> progressByTrackId.value + (update.trackId to update)
+                    else -> if (update.progress >= 1f) {
+                        // The transfer is done. The Room row still waits for validation.
+                        progressByTrackId.value - update.trackId
+                    } else {
+                        progressByTrackId.value + (update.trackId to update)
+                    }
                 }
             }
         }
@@ -152,7 +157,7 @@ private fun DownloadManagementRow.toItem(progress: DownloadProgress?): DownloadM
             status == QueueStatus.PENDING -> "Queued"
             status == QueueStatus.WAITING_FOR_LOSSLESS -> "Waiting for a lossless source"
             status == QueueStatus.COMPLETED -> "Downloaded"
-            status == QueueStatus.FAILED && failureType == DownloadFailureType.NO_MATCH -> "Needs review"
+            status == QueueStatus.FAILED && failureType in reviewTypes -> "Needs review"
             status == QueueStatus.FAILED -> "Failed"
             else -> status.name.lowercase().replaceFirstChar(Char::titlecase)
         },
@@ -170,8 +175,15 @@ private fun DownloadManagementRow.toItem(progress: DownloadProgress?): DownloadM
             // re-enqueues it (getUnqueuedTrackIds skips SKIPPED on purpose),
             // so a mis-tap on Cancel was unrecoverable from this screen.
             status == QueueStatus.SKIPPED -> DownloadManagementAction.RETRY
-            status == QueueStatus.FAILED && failureType != DownloadFailureType.NO_MATCH -> DownloadManagementAction.RETRY
+            status == QueueStatus.FAILED && failureType !in reviewTypes -> DownloadManagementAction.RETRY
             else -> DownloadManagementAction.NONE
         },
     )
 }
+
+
+private val reviewTypes = setOf(
+    DownloadFailureType.NO_MATCH,
+    DownloadFailureType.AMBIGUOUS,
+    DownloadFailureType.INSUFFICIENT_EVIDENCE,
+)

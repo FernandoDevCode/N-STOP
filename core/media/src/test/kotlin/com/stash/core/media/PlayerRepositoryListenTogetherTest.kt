@@ -297,6 +297,7 @@ class PlayerRepositoryListenTogetherTest {
             )
             .build()
         // What ExoPlayer raises for a 403: the cause carries the full URL in its DataSpec.
+        every { controller.hasNextMediaItem() } returns true
         val forbidden = HttpDataSource.InvalidResponseCodeException(
             403, "Forbidden", null, emptyMap(), DataSpec(Uri.parse(url)), ByteArray(0),
         )
@@ -309,7 +310,11 @@ class PlayerRepositoryListenTogetherTest {
         assertThat(e.trackId).isEqualTo(42L)
         assertThat(e.code).isEqualTo("ERROR_CODE_IO_BAD_HTTP_STATUS")
         assertThat(e.httpStatus).isEqualTo(403)
-        assertThat(e.branch).isEqualTo("STREAMING_CASCADE → RetrySameItem")
+        // A rejected URL has already reached the data source's identity/renewal gate.
+        // A second prepare on the same signed URL would repeat a terminal request.
+        assertThat(e.branch).isEqualTo("STREAMING_CASCADE → Recover")
+        verify(exactly = 1) { controller.seekToNextMediaItem() }
+        verify(exactly = 0) { controller.seekTo(any<Int>(), any<Long>()) }
         assertThat(e.origin).isEqualTo("youtube")
         assertThat(e.scheme).isEqualTo("https")
         assertThat(e.toString()).doesNotContain("Secret Song")

@@ -98,7 +98,7 @@ class AlbumArtCache @Inject constructor(
             Files.move(partial.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             file
         }.getOrElse { e ->
-            Log.w(TAG, "art write failed for ${file.name}: ${e.message}")
+            Log.w(TAG, "Album art write failed")
             partial.delete()
             null
         }
@@ -129,7 +129,7 @@ class AlbumArtCache @Inject constructor(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.w(TAG, "art fetch failed for $url: ${e.message}")
+        Log.w(TAG, "Album art request failed")
         null
     }
 

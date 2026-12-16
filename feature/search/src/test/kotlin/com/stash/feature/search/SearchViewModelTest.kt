@@ -24,6 +24,9 @@ import com.stash.core.data.artistphotos.SelectedArtistPhoto
 import com.stash.core.media.PlayerRepository
 import com.stash.core.media.StreamRoutingResult
 import com.stash.core.model.TrackItem
+import com.stash.core.model.Track
+import com.stash.core.model.PlayerState
+import com.stash.core.media.PlaybackFailure
 import com.stash.data.spotify.SpotifyCatalogItem
 import com.stash.data.spotify.SpotifyCatalogPage
 import com.stash.data.ytmusic.YouTubeWebVideo
@@ -52,6 +55,7 @@ import org.junit.Before
 import org.junit.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
@@ -95,6 +99,9 @@ class SearchViewModelTest {
         session.onSourceToggled(YOUTUBE_MUSIC)
         session.onQueryChanged("live demo")
         advanceTimeBy(300)
+        runCurrent()
+        assertTrue(!youtubeStarted)
+        session.onVideosRequested(session.state.value.generation)
         runCurrent()
         assertTrue(youtubeStarted)
         assertEquals("live demo", handle.get<String>(SearchViewModel.KEY_QUERY))
@@ -188,7 +195,7 @@ class SearchViewModelTest {
     @Test
     fun `music fallback and YouTube play only the selected result's own video id`() = runTest {
         val entry = Entry()
-        val player = mock<PlayerRepository>()
+        val player = mock<PlayerRepository> { on { playerState } doReturn MutableStateFlow(PlayerState()) }
         whenever(player.playExactSearchResult(any())).thenReturn(StreamRoutingResult.Deduped)
         val music = listOf(
             catalogItem(YTMusicCatalogItem.Kind.TRACK, "ABCDEFGHIJK", "Track"),
@@ -207,6 +214,8 @@ class SearchViewModelTest {
         val session = checkNotNull(model.session.value)
         session.onQueryChanged("track")
         advanceTimeBy(300)
+        runCurrent()
+        session.onVideosRequested(session.state.value.generation)
         runCurrent()
         assertEquals(setOf(YOUTUBE_MUSIC, YOUTUBE), session.state.value.orderedResults.map { it.identity.source }.toSet())
         val tracks = (music + web).filter { it.supports(SearchResultAction.PLAY) }
@@ -229,6 +238,7 @@ class SearchViewModelTest {
         val second = catalogItem(YTMusicCatalogItem.Kind.TRACK, "ABCDEFGHIJL", "Track (Remix)")
         val selections = mutableListOf<String>()
         val player = object : PlayerRepository by mock<PlayerRepository>() {
+            override val playerState = MutableStateFlow(PlayerState())
             override suspend fun playExactSearchResult(item: TrackItem): StreamRoutingResult {
                 selections += item.videoId
                 if (item.videoId == first.identity.catalogId) awaitCancellation()
@@ -243,7 +253,7 @@ class SearchViewModelTest {
         }
         val model = entry.viewModel(factory, player = player)
         val errors = mutableListOf<Int>()
-        backgroundScope.launch { model.playErrors.collect { errors += it } }
+        backgroundScope.launch { model.playErrors.collect { notice -> notice?.let { errors += it.failure.message } } }
         runCurrent()
         val session = checkNotNull(model.session.value)
         session.onQueryChanged("track")
@@ -265,9 +275,43 @@ class SearchViewModelTest {
     }
 
     @Test
+    fun nativeFactoryUsesOneMusicQueryAndKeepsWebIdle() = runTest {
+        val music = mock<com.stash.data.ytmusic.YTMusicApiClient>()
+        val dao = mock<com.stash.core.data.db.dao.TrackDao>()
+        whenever(dao.getLikedSearchMetadata()).thenReturn(emptyList())
+        val song = YTMusicCatalogItem(YTMusicCatalogItem.Kind.TRACK, "ABCDEFGHIJK", "Track (Live)",
+            "Artist & Guest", null, 123456, true, 0)
+        val clip = song.copy(id = "ABCDEFGHIJL", kind = YTMusicCatalogItem.Kind.VIDEO)
+        val conflict = song.copy(id = "ABCDEFGHIJM",
+            audioProvenance = com.stash.data.ytmusic.AudioProvenance.CONFLICTING_CONTENT)
+        whenever(music.searchCatalog("track live")).thenReturn(listOf(
+            clip, song.copy(id = clip.id), conflict, song,
+        ))
+        whenever(music.searchCatalog("only clips")).thenReturn(listOf(clip))
+        val factory = UniversalSearchSessionFactory(okhttp3.OkHttpClient(), mock(), history(), music, dao)
+        val session = factory.open(backgroundScope, {}, {}, { _, _ -> })
+        session.onQueryChanged("track  live")
+        advanceTimeBy(300)
+        runCurrent()
+        verify(music).searchCatalog("track live")
+        val state = session.state.value
+        assertEquals(YOUTUBE_MUSIC, state.selection.musicCatalog)
+        assertEquals(song.toUniversalSearchResult(), state.orderedResults.single())
+        assertEquals(com.stash.feature.search.contract.SourceSearchState.Idle, state.sourceStates[YOUTUBE])
+        assertEquals(com.stash.feature.search.contract.SourceSearchState.Idle, state.sourceStates[CatalogSource.SPOTIFY])
+        session.onQueryChanged("only clips")
+        advanceTimeBy(300)
+        runCurrent()
+        val empty = session.state.value
+        assertTrue(empty.orderedResults.isEmpty())
+        assertTrue(empty.sourceStates[YOUTUBE_MUSIC] is com.stash.feature.search.contract.SourceSearchState.Empty)
+        assertEquals(com.stash.feature.search.contract.SourceSearchState.Idle, empty.sourceStates[YOUTUBE])
+    }
+
+    @Test
     fun `YT Music album navigation and track playback preserve their native IDs`() = runTest {
         val entry = Entry()
-        val player = mock<PlayerRepository>()
+        val player = mock<PlayerRepository> { on { playerState } doReturn MutableStateFlow(PlayerState()) }
         whenever(player.playExactSearchResult(any())).thenReturn(StreamRoutingResult.Deduped)
         val album = catalogItem(YTMusicCatalogItem.Kind.ALBUM, "MPREbAnniversary", "Slipknot Anniversary")
         val song = catalogItem(YTMusicCatalogItem.Kind.TRACK, "ABCDEFGHIJK", "Eyeless")
@@ -292,6 +336,63 @@ class SearchViewModelTest {
         val item = org.mockito.kotlin.argumentCaptor<TrackItem>()
         verify(player).playExactSearchResult(item.capture())
         assertEquals(song.identity.catalogId, item.firstValue.videoId)
+        assertNull(item.firstValue.spotifyId)
+        entry.viewModelStore.clear()
+    }
+
+    @Test
+    fun `Spotify sends one unresolved identity on tap and reports typed failure with previous playback`() = runTest {
+        val entry = Entry()
+        val song = UniversalSearchResult(
+            identity = CatalogIdentity(CatalogSource.SPOTIFY, "catalog-id", "spotify:track:catalog-id"),
+            type = SearchResultType.TRACK, title = "Song (Remaster)", subtitle = "Artist, Guest",
+            durationMs = 121_980, release = SearchReleaseMetadata("Album", "2010"),
+            explicitKnown = false, providerRank = 0, rankingScore = 1.0, isrc = "USABC1234567",
+            supportedActions = setOf(SearchResultAction.PLAY),
+        )
+        val calls = mutableListOf<TrackItem>()
+        val player = object : PlayerRepository by mock<PlayerRepository>() {
+            override val playerState = MutableStateFlow(PlayerState(
+                currentTrack = Track(title = "Earlier", artist = "Artist"), isPlaying = true,
+            ))
+            override suspend fun playExactSearchResult(item: TrackItem): StreamRoutingResult {
+                calls += item
+                return StreamRoutingResult.Failure(PlaybackFailure.INCOMPLETE)
+            }
+        }
+        val factory = factory { scope, navigate, open, play ->
+            UniversalSearchSession(
+                scope, mapOf(CatalogSource.SPOTIFY to { listOf(song) }),
+                SearchSourceSelection(spotifyPrimary = true), {}, history(), navigate, open, play = play,
+            )
+        }
+        val model = entry.viewModel(factory, player = player)
+        runCurrent()
+        val session = checkNotNull(model.session.value)
+        session.onQueryChanged("song")
+        session.onSearchSubmitted()
+        runCurrent()
+        assertTrue(calls.isEmpty())
+        session.onResultAction(song, SearchResultAction.PLAY)
+        runCurrent()
+        val sent = calls.single()
+        assertEquals("", sent.videoId)
+        assertEquals(song.identity.catalogId, sent.spotifyId)
+        assertEquals(song.subtitle, sent.artist)
+        assertEquals("2010", sent.spotifyReleaseYear)
+        assertEquals("Album", sent.album)
+        assertEquals(121.98, sent.durationSeconds, 0.0001)
+        assertNull(sent.explicit)
+        assertEquals(song.isrc, sent.isrc)
+        val notice = checkNotNull(model.playErrors.value)
+        assertTrue(notice.previousPlaying)
+        assertEquals(Recovery.RETRY, notice.failure.recovery)
+        assertEquals(R.string.universal_search_lookup_incomplete, notice.failure.message)
+        session.onResultAction(notice.result, SearchResultAction.PLAY)
+        runCurrent()
+        model.dismissNotice(notice)
+        assertNotSame(notice, model.playErrors.value)
+        assertEquals(listOf(sent, sent), calls)
         entry.viewModelStore.clear()
     }
 

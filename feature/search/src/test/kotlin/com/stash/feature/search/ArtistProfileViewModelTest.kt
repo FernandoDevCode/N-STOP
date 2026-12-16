@@ -53,8 +53,7 @@ import org.mockito.kotlin.whenever
  *
  *  1. Hero hydrates from nav args BEFORE the cache emits, so the first
  *     frame after navigation paints a name + avatar (< 50 ms hero target).
- *  2. Once Popular resolves, the VM kicks [PreviewPrefetcher] exactly once
- *     with the popular `videoId`s so tapping a row hits a warm cache.
+ *  2. Popular refreshes local badges without requesting audio.
  *  3. A stale-refresh failure surfaces as a Snackbar-bound user message
  *     without flipping the screen into an error state — the cached data
  *     must keep rendering.
@@ -76,12 +75,12 @@ class ArtistProfileViewModelTest {
 
     private fun vmWith(
         cache: ArtistCache,
-        prefetcher: PreviewPrefetcher = mock(),
         delegate: TrackActionsDelegate = stubDelegate(),
         albumCache: AlbumCache = mock(),
         playerRepository: PlayerRepository = mock(),
         musicRepository: MusicRepository = mock(),
         spotify: SpotifyArtistPhotoLookup = mock(),
+        fromMusicSearch: Boolean = false,
         store: ArtistHeroPhotoStore = mock(),
         selectedPhotos: SelectedArtistPhotoRepository = mock {
             on { photos } doReturn MutableStateFlow<Map<String, com.stash.core.data.artistphotos.SelectedArtistPhoto>>(emptyMap()).asStateFlow()
@@ -90,6 +89,7 @@ class ArtistProfileViewModelTest {
         savedStateHandle = SavedStateHandle(
             mapOf(
                 "artistId" to "UC1",
+                "fromMusicSearch" to fromMusicSearch,
                 "name" to "LocalName",
                 "avatarUrl" to "u",
             ),
@@ -103,7 +103,6 @@ class ArtistProfileViewModelTest {
         albumCache = albumCache,
         musicBrainz = mock(),
         ytMusic = mock(),
-        prefetcher = prefetcher,
         playerRepository = playerRepository,
         musicRepository = musicRepository,
         streamingPreference = mock(),
@@ -142,7 +141,7 @@ class ArtistProfileViewModelTest {
     }
 
     @Test
-    fun `prefetcher is kicked with popular videoIds`() = runTest {
+    fun `Popular refreshes local badges without requesting audio`() = runTest {
         val profile = ArtistProfile(
             id = "UC1",
             name = "A",
@@ -155,10 +154,11 @@ class ArtistProfileViewModelTest {
         )
         val cache = mock<ArtistCache>()
         whenever(cache.get(eq("UC1"))).thenReturn(flowOf(CachedProfile.Fresh(profile)))
-        val pf = mock<PreviewPrefetcher>()
-        vmWith(cache, pf)
+        val delegate = stubDelegate()
+        vmWith(cache, delegate = delegate)
         advanceUntilIdle()
-        verify(pf).prefetch(eq(listOf("v1", "v2")))
+        verify(delegate).refreshDownloadedIds(eq(listOf("v1", "v2")))
+        verify(delegate, never()).previewTrack(any())
     }
 
     @Test
@@ -399,6 +399,21 @@ class ArtistProfileViewModelTest {
         // gated and the prior fill job was cancelled before it could append.
         verify(player, org.mockito.kotlin.times(2)).setQueue(any(), eq(0), any())
         verify(player, never()).addToQueue(any<List<Track>>())
+    }
+
+    @Test fun nativeSearchUsesArtistBrowseIdWithoutSpotifyRefresh() = runTest {
+        val cache = mock<ArtistCache>()
+        val profile = ArtistProfile(
+            id = "UC1", name = "Artist", avatarUrl = "https://example.org/native.jpg",
+            subscribersText = null, popular = emptyList(), albums = emptyList(),
+            singles = emptyList(), related = emptyList(),
+        )
+        whenever(cache.get(eq("UC1"))).thenReturn(flowOf(CachedProfile.Fresh(profile)))
+        val spotify = mock<SpotifyArtistPhotoLookup>()
+        val vm = vmWith(cache, spotify = spotify, fromMusicSearch = true)
+        advanceUntilIdle()
+        assertEquals(profile.avatarUrl, vm.uiState.value.hero.avatarUrl)
+        org.mockito.kotlin.verifyNoInteractions(spotify)
     }
 
     @Test fun officialSpotifyBecomesDefault() = runTest {

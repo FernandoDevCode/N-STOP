@@ -465,4 +465,117 @@ class PreviewUrlExtractorTest {
         assertThat(secondErr?.message).isEqualTo("boom 2")
         assertThat(invocations.get()).isEqualTo(2)
     }
+
+    @Test fun `last listener cancels the shared extraction and a successor starts fresh`() = runTest {
+        val extractor = PreviewUrlExtractor(mockk(), mockk(), mockk(), mockk(), mockk())
+        val entered = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        val hooks = TestableExtractor(
+            innertube = {
+                try {
+                    entered.complete(Unit)
+                    kotlinx.coroutines.awaitCancellation()
+                } finally {
+                    stopped.complete(Unit)
+                }
+            },
+            ytdlp = { error("unexpected fallback") },
+        )
+        val caller = async { extractor.extractStreamUrlForTest(hooks, "one") }
+        entered.await()
+        caller.cancel()
+        caller.join()
+        stopped.await()
+        val next = TestableExtractor(innertube = { "fresh" }, ytdlp = { error("unexpected fallback") })
+        assertEquals("fresh", extractor.extractStreamUrlForTest(next, "one"))
+    }
+
+    @Test fun `explicit restrictions abort the race before fallback`() = runTest {
+        for (reason in listOf(StreamAccessReason.RESTRICTED, StreamAccessReason.AUTHENTICATION)) {
+            val fallback = AtomicBoolean(false)
+            val hooks = TestableExtractor(
+                innertube = { throw StreamAccessException(reason) },
+                ytdlp = { fallback.set(true); "unexpected" },
+            )
+            val error = runCatching { PreviewUrlExtractor.raceForTest(hooks, "one") }.exceptionOrNull()
+            assertEquals(reason, (error as StreamAccessException).reason)
+            assertThat(fallback.get()).isFalse()
+        }
+    }
+
+    @Test fun `rejected access cannot be returned as fresh`() {
+        val error = runCatching { rejectRepeatedAccess("old", "old") }.exceptionOrNull()
+        assertEquals(StreamAccessReason.UNCHANGED, (error as StreamAccessException).reason)
+        assertEquals("fresh", rejectRepeatedAccess("fresh", "old"))
+    }
+
+    @Test fun slowLaneFailureWaitsForPendingInnerTube() = runTest {
+        for (failure in listOf(java.io.IOException(), StreamAccessException(StreamAccessReason.UNAVAILABLE))) {
+            val start = currentTime
+            val hooks = TestableExtractor(
+                innertube = { delay(1_650); "valid" },
+                ytdlp = { throw failure },
+            )
+            assertEquals("valid", PreviewUrlExtractor.raceForTest(hooks, "one"))
+            assertEquals(1_650L, currentTime - start)
+        }
+    }
+
+    @Test fun lateDenialWinsOverEarlierTechnicalFailure() = runTest {
+        val hooks = TestableExtractor(
+            innertube = { delay(1_650); throw StreamAccessException(StreamAccessReason.AUTHENTICATION) },
+            ytdlp = { throw java.io.IOException() },
+        )
+        val error = runCatching { PreviewUrlExtractor.raceForTest(hooks, "one") }.exceptionOrNull()
+        assertEquals(StreamAccessReason.AUTHENTICATION, (error as? StreamAccessException)?.reason)
+    }
+
+    @Test fun denialAfterGraceCancelsOtherLaneAndReleasesPermit() = runTest {
+        val stopped = CompletableDeferred<Unit>()
+        val hooks = TestableExtractor(
+            innertube = { delay(1_700); throw StreamAccessException(StreamAccessReason.RESTRICTED) },
+            ytdlp = { try { kotlinx.coroutines.awaitCancellation() } finally { stopped.complete(Unit) } },
+        )
+        val error = runCatching { PreviewUrlExtractor.raceForTest(hooks, "one") }.exceptionOrNull()
+        assertEquals(StreamAccessReason.RESTRICTED, (error as StreamAccessException).reason)
+        runCurrent()
+        assertTrue(stopped.isCompleted)
+        assertEquals("next", PreviewUrlExtractor.raceForTest(TestableExtractor({ null }, { "next" }), "two"))
+    }
+
+    @Test fun cancellationDuringConcurrentExtractionStopsBothLanes() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val stopped = AtomicInteger()
+        val hooks = TestableExtractor(
+            innertube = { try { kotlinx.coroutines.awaitCancellation() } finally { stopped.incrementAndGet() } },
+            ytdlp = { started.complete(Unit); try { kotlinx.coroutines.awaitCancellation() } finally { stopped.incrementAndGet() } },
+        )
+        val selection = async { PreviewUrlExtractor.raceForTest(hooks, "one") }
+        started.await()
+        selection.cancel()
+        selection.join()
+        runCurrent()
+        assertTrue(selection.isCancelled)
+        assertEquals(2, stopped.get())
+    }
+
+    @Test fun independentTimeoutDoesNotCancelOtherLane() = runTest {
+        val hooks = TestableExtractor(
+            innertube = { delay(1_800); "valid" },
+            ytdlp = { kotlinx.coroutines.withTimeout(100) { kotlinx.coroutines.awaitCancellation() } },
+        )
+        assertEquals("valid", PreviewUrlExtractor.raceForTest(hooks, "one"))
+        assertEquals(1_800L, currentTime)
+    }
+
+    @Test fun doubleFailureKeepsTechnicalCauseRegardlessOfOrder() = runTest {
+        for (wait in listOf(0L, 1_700L)) {
+            val hooks = TestableExtractor(
+                innertube = { delay(wait); throw java.io.IOException() },
+                ytdlp = { throw StreamAccessException(StreamAccessReason.UNAVAILABLE) },
+            )
+            val error = runCatching { PreviewUrlExtractor.raceForTest(hooks, "one") }.exceptionOrNull()
+            assertEquals(StreamAccessReason.TECHNICAL, (error as? StreamAccessException)?.reason)
+        }
+    }
 }

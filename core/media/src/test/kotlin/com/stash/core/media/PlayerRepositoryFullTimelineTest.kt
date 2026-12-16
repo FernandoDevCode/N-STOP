@@ -1,6 +1,7 @@
 package com.stash.core.media
 
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
@@ -173,7 +174,126 @@ class PlayerRepositoryFullTimelineTest {
     }
 
     @Test
+    fun failedOfflineTransitionNeverPreparesThePlaceholderOrSkipsItsLocalSuccessor() {
+        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        main.idle()
+        repo.controllerDeferred = controller
+        every { streamUrlCache.get(any()) } returns null
+        every { connectivity.isConnected() } returns false
+        fun item(id: Long, uri: String) = MediaItem.Builder().setMediaId(id.toString()).setUri(uri)
+            .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setExtras(
+                android.os.Bundle().apply { putLong(EXTRA_TRACK_ID, id) },
+            ).build()).build()
+        val items = listOf(
+            item(29, "stash-resolve://track/29"),
+            item(30, "file:///music/30.wav"),
+            item(31, "file:///music/31.wav"),
+        )
+        val error = PlaybackException("offline", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+        var index = 0
+        val prepared = mutableListOf<Int>()
+        every { controller.mediaItemCount } returns items.size
+        every { controller.getMediaItemAt(any()) } answers { items[firstArg<Int>()] }
+        every { controller.currentMediaItemIndex } answers { index }
+        every { controller.currentMediaItem } answers { items[index] }
+        every { controller.playWhenReady } returns true
+        every { controller.playbackState } returns Player.STATE_IDLE
+        every { controller.playerError } returns error
+        every { controller.hasNextMediaItem() } answers { index < items.lastIndex }
+        every { controller.seekToNextMediaItem() } answers { index++; Unit }
+        every { controller.prepare() } answers { prepared.add(index); Unit }
+
+        // Order seen on a real controller: IDLE transition, first error, then a late
+        // second network error after the controller has already advanced to a WAV.
+        repo.playerListener.onMediaItemTransition(items[0], Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        main.idle()
+        assertThat(prepared).isEmpty()
+        repo.playerListener.onPlayerError(error)
+        main.idle()
+        assertThat(prepared).containsExactly(1)
+        every { controller.playbackState } returns Player.STATE_READY
+        every { controller.playerError } returns null
+        repo.playerListener.onPlayerError(PlaybackException(
+            "late", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        ))
+        main.idle()
+        verify(exactly = 1) { controller.seekToNextMediaItem() }
+        assertThat(prepared).containsExactly(1)
+        assertThat(index).isEqualTo(1)
+        verify(exactly = 0) { controller.replaceMediaItem(any(), any()) }
+    }
+
+    @Test
+    fun idleWithoutErrorStillPreparesOnlyTheCurrentItem() {
+        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        main.idle()
+        repo.controllerDeferred = controller
+        val item = MediaItem.Builder().setMediaId("30").setUri("file:///music/30.wav").build()
+        every { streamUrlCache.get(any()) } returns null
+        every { controller.getMediaItemAt(0) } returns item
+        every { controller.currentMediaItem } returns item
+        every { controller.mediaItemCount } returns 1
+        every { controller.currentMediaItemIndex } returns 0
+        every { controller.playWhenReady } returns true
+        every { controller.playbackState } returns Player.STATE_IDLE
+        every { controller.playerError } returns null
+        repo.playerListener.onMediaItemTransition(item, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        every { controller.playerError } returns PlaybackException(
+            "source", null, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+        )
+        main.idle()
+        verify(exactly = 0) { controller.prepare() }
+
+        every { controller.playerError } returns null
+        repo.playerListener.onMediaItemTransition(item, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        main.idle()
+        verify(exactly = 1) { controller.prepare() }
+    }
+
+    @Test
+    fun offlineMissingDownloadSkipsOnceWithoutRemoteLookupOrQueueMutation() = runTest {
+        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        main.idle()
+        repo.controllerDeferred = controller
+        val missing = Track(
+            id = 77L, title = "Missing", artist = "Artist",
+            filePath = "/storage/music/gone.wav", fileSizeBytes = 105644L, isDownloaded = true,
+        )
+        val queue = listOf(missing.copy(id = 76L), missing, missing.copy(id = 78L))
+        repo.currentQueueTracks = queue
+        val item = MediaItem.Builder().setMediaId("77")
+            .setRequestMetadata(MediaItem.RequestMetadata.Builder()
+                .setMediaUri(android.net.Uri.parse("file:///storage/music/gone.wav")).build())
+            .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setExtras(
+                android.os.Bundle().apply { putLong(EXTRA_TRACK_ID, 77L) },
+            ).build()).build() // A controller can receive the request without localConfiguration.
+        every { connectivity.isConnected() } returns false
+        every { controller.mediaItemCount } returns 3
+        every { controller.nextMediaItemIndex } returns 1
+        every { controller.getMediaItemAt(1) } returns item
+        var checked = false
+        repo.filePathExistsOnDisk = { checked = true; false }
+        repo.prefetchNextTrack()
+        assertThat(checked).isTrue()
+
+        every { controller.currentMediaItemIndex } returns 1
+        every { controller.currentMediaItem } returns item
+        every { controller.hasNextMediaItem() } returns true
+        repo.playerListener.onPlayerError(androidx.media3.common.PlaybackException(
+            "missing", null, androidx.media3.common.PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        ))
+        main.idle()
+        verify(exactly = 1) { controller.seekToNextMediaItem() }
+        verify(exactly = 0) { controller.seekTo(any<Int>(), any<Long>()) }
+        verify(exactly = 0) { controller.replaceMediaItem(any(), any()) }
+        coVerify(exactly = 0) { trackDao.getById(77L) }
+        coVerify(exactly = 0) { streamResolver.resolve(any(), any(), any()) }
+        assertThat(repo.currentQueueTracks).isSameInstanceAs(queue)
+    }
+
+    @Test
     fun `prefetch replaces the exact duplicate slot chosen as Media3 next`() = runTest {
+        every { connectivity.isConnected() } returns true
         coEvery { streamingPreference.current() } returns true
         every { streamUrlCache.get(3L) } returns null
         coEvery { trackDao.getById(3L) } returns null

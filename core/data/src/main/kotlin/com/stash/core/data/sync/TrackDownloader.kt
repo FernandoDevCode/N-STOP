@@ -1,5 +1,6 @@
 package com.stash.core.data.sync
 
+import com.stash.core.model.DownloadFailureType
 import com.stash.core.model.Track
 
 /**
@@ -7,13 +8,13 @@ import com.stash.core.model.Track
  */
 sealed class TrackDownloadOutcome {
     /** Download succeeded. [filePath] is the absolute path on disk. */
-    data class Success(val filePath: String) : TrackDownloadOutcome()
+    data class Success(val filePath: String, val videoId: String? = null, val sizeBytes: Long? = null) : TrackDownloadOutcome()
 
     /** No YouTube match found for the track. [rejectedVideoId] is the best candidate that failed verification. */
     data class Unmatched(val rejectedVideoId: String? = null) : TrackDownloadOutcome()
 
     /** Download failed. [error] describes exactly what went wrong. */
-    data class Failed(val error: String) : TrackDownloadOutcome()
+    data class Failed(val error: String, val failureType: DownloadFailureType? = null) : TrackDownloadOutcome()
 
     /**
      * v0.9.17 — strict-FLAC stay-in-queue signal. The lossless registry

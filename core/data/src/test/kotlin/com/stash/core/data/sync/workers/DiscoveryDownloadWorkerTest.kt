@@ -2,7 +2,6 @@ package com.stash.core.data.sync.workers
 
 import android.content.Context
 import androidx.work.WorkerParameters
-import com.stash.core.data.audio.AudioDurationExtractor
 import com.stash.core.data.blocklist.BlocklistGuard
 import com.stash.core.data.db.dao.DownloadQueueDao
 import com.stash.core.data.db.dao.TrackDao
@@ -39,7 +38,7 @@ class DiscoveryDownloadWorkerTest {
     private val downloadQueueDao: DownloadQueueDao = mockk(relaxed = true)
     private val trackDao: TrackDao = mockk(relaxed = true)
     private val trackDownloader: TrackDownloader = mockk()
-    private val audioDurationExtractor: AudioDurationExtractor = mockk(relaxed = true)
+    private val publication: QueueDownloadPublication = mockk()
     private val blocklistGuard: BlocklistGuard = mockk {
         coEvery { isBlocked(any(), any(), any(), any()) } returns false
     }
@@ -56,14 +55,14 @@ class DiscoveryDownloadWorkerTest {
      */
     @Before fun stubClaimAndStatus() {
         coEvery { downloadQueueDao.claimForDownload(any()) } returns 1
-        coEvery { downloadQueueDao.completeIfInProgress(any(), any()) } returns 1
+        coEvery { publication.complete(any(), any(), any()) } returns 20_000L
         coEvery { downloadQueueDao.getStatusById(any()) } returns DownloadStatus.COMPLETED
     }
 
     private fun newWorker() = DiscoveryDownloadWorker(
         appContext, workerParams,
         downloadQueueDao, trackDao, trackDownloader,
-        audioDurationExtractor, blocklistGuard, syncNotificationManager, downloadJobs,
+        publication, blocklistGuard, syncNotificationManager, downloadJobs,
         fileReplacement = mockk(relaxed = true),
     )
 
@@ -119,7 +118,6 @@ class DiscoveryDownloadWorkerTest {
         coEvery { trackDownloader.downloadTrack(any(), any()) } returns TrackDownloadOutcome.Success(
             filePath = "/tmp/file.flac",
         )
-        coEvery { audioDurationExtractor.extract(any()) } returns null
         val worker = spyk(newWorker())
         every { worker.chainRefresh() } returns Unit
 
@@ -143,36 +141,22 @@ class DiscoveryDownloadWorkerTest {
         verify(exactly = 1) { worker.chainRefresh() }
     }
 
-    @Test fun `successful download marks COMPLETED and writes isDownloaded`() = runTest {
+    @Test fun `successful download passes its file and claim to transactional publication`() = runTest {
         val entry = entry(id = 100L, trackId = 1L)
         coEvery { downloadQueueDao.pendingDiscoveryDownloads() } returns listOf(entry)
         coEvery { trackDao.getById(1L) } returns stubTrack(1L)
         coEvery { trackDownloader.downloadTrack(any(), any()) } returns TrackDownloadOutcome.Success(
             filePath = "/tmp/file.flac",
         )
-        coEvery { audioDurationExtractor.extract(any()) } returns null
 
         newWorker().doWork()
 
         coVerify(exactly = 1) {
-            trackDao.markAsDownloaded(
-                trackId = 1L,
-                filePath = "/tmp/file.flac",
-                fileSizeBytes = any(),
-                // downloadedAt has a default of System.currentTimeMillis() at call time;
-                // MockK resolves defaults at verification time, so an explicit any()
-                // matcher avoids a sub-millisecond timestamp mismatch.
-                downloadedAt = any(),
-                sampleRateHz = null,
-                bitsPerSample = null,
-            )
-        }
-        coVerify(exactly = 1) {
-            downloadQueueDao.completeIfInProgress(id = 100L, completedAt = any())
+            publication.complete(100L, match { it.id == 1L }, TrackDownloadOutcome.Success("/tmp/file.flac"))
         }
     }
 
-    @Test fun `unmatched outcome marks FAILED with NO_MATCH and increments retry count`() = runTest {
+    @Test fun `unmatched outcome requests an atomic failure with NO_MATCH`() = runTest {
         val entry = entry(id = 100L, trackId = 1L)
         coEvery { downloadQueueDao.pendingDiscoveryDownloads() } returns listOf(entry)
         coEvery { trackDao.getById(1L) } returns stubTrack(1L)
@@ -182,7 +166,6 @@ class DiscoveryDownloadWorkerTest {
 
         newWorker().doWork()
 
-        coVerify(exactly = 1) { downloadQueueDao.incrementRetryCount(100L) }
         coVerify(exactly = 1) {
             downloadQueueDao.failIfInProgress(
                 id = 100L,
@@ -204,11 +187,10 @@ class DiscoveryDownloadWorkerTest {
 
         newWorker().doWork()
 
-        coVerify(exactly = 1) { downloadQueueDao.incrementRetryCount(100L) }
         coVerify(exactly = 1) {
             downloadQueueDao.failIfInProgress(
                 id = 100L,
-                errorMessage = match { it.contains("yt-dlp timeout") },
+                errorMessage = DownloadFailureType.NETWORK.name,
                 failureType = DownloadFailureType.NETWORK,
                 completedAt = any(),
                 rejectedVideoId = any(),
@@ -226,7 +208,6 @@ class DiscoveryDownloadWorkerTest {
 
         coVerify(exactly = 0) { downloadQueueDao.failIfInProgress(any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { downloadQueueDao.completeIfInProgress(any(), any()) }
-        coVerify(exactly = 0) { downloadQueueDao.incrementRetryCount(any()) }
     }
 
     @Test fun `blocked track deletes the queue row and does NOT invoke TrackDownloader`() = runTest {
@@ -249,7 +230,7 @@ class DiscoveryDownloadWorkerTest {
         newWorker().doWork()
 
         coVerify(exactly = 1) {
-            downloadQueueDao.completeIfInProgress(id = 100L, completedAt = any())
+            publication.complete(100L, match { it.isDownloaded }, null)
         }
         coVerify(exactly = 0) { trackDownloader.downloadTrack(any(), any()) }
     }

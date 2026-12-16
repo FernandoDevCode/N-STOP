@@ -101,7 +101,7 @@ data class SpotifyTrackObject(
      * currently does not parse it). Threaded through to domain [Track] so
      * the YouTube matcher can distinguish clean vs. explicit uploads.
      */
-    val explicit: Boolean = false,
+    val explicit: Boolean? = null,
     /**
      * International Standard Recording Code — a per-master unique identifier
      * Spotify exposes via `external_ids.isrc`. Populated only when the Web

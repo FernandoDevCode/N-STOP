@@ -169,7 +169,7 @@ class LikedSearchAffinity private constructor(
 }
 
 /**
- * Refine only the Spotify Top category previews. The provider's featured
+ * Refine only the musical Top category previews. The provider's featured
  * result, mixed-type Top order and complete category order are unchanged.
  * Reorder adjacent hits within the SAME positive relevance band; never
  * promote a weak match across a more relevant result.
@@ -180,7 +180,7 @@ internal fun personalizedTopPreviewKeys(
     affinity: LikedSearchAffinity,
 ): List<String> {
     if (query.isBlank()) return emptyList()
-    val music = results.filter { it.identity.source == CatalogSource.SPOTIFY && it.inCategory }
+    val music = results.filter { it.identity.source != CatalogSource.YOUTUBE && it.type != SearchResultType.VIDEO && it.inCategory }
     val scores = rankMusicSearch(query, music).associate { it.stableKey to it.rankingScore }
     return music.groupBy { it.type }.values.flatMap { group ->
         val ordered = group.sortedBy { it.providerRank }

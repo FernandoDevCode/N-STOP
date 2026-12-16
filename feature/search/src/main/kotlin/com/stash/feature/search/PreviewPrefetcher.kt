@@ -13,29 +13,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-/**
- * Warms [PreviewUrlExtractor] for a list of `videoId`s so that a later
- * `extractStreamUrl` call from the UI resolves instantly.
- *
- * [PreviewUrlExtractor] already owns its own InnerTube + yt-dlp semaphores,
- * so this class only orchestrates launches — it does NOT spin up its own
- * concurrency limiter. Dedupe is done against the shared [previewUrlCache]
- * that the UI/VM layer reads from.
- *
- * ### Constructor pattern (Hilt + tests)
- *
- * Hilt requires exactly one `@Inject`-annotated constructor per type. Kotlin
- * permits `@Inject` on a **secondary** constructor: the compiler emits a plain
- * Java constructor that Hilt's processor picks up. We use that pattern so:
- *
- *  - Production DI resolves [PreviewUrlExtractor] + [PreviewUrlCache] via the
- *    secondary `@Inject` constructor, which delegates to the primary using
- *    [PreviewUrlCache.asMutableMap] so the VM and the prefetcher share one
- *    cache (see Task 9 spec §9.3c).
- *  - Tests call the primary constructor directly to inject a test cache and
- *    a [CoroutineScope] tied to `runTest`'s scheduler so launched prefetch
- *    jobs can be drained deterministically via `advanceUntilIdle()`.
- */
+/** Legacy preview helper. Search, artist and album views do not prefetch audio. */
 class PreviewPrefetcher(
     private val extractor: PreviewUrlExtractor,
     private val previewUrlCache: MutableMap<String, String>,
@@ -43,12 +21,6 @@ class PreviewPrefetcher(
         CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
 
-    /**
-     * Hilt-visible entry point. Delegates to the primary constructor using
-     * the shared [PreviewUrlCache]'s backing map so any URL prefetched here
-     * is immediately visible to every [SearchViewModel] / `ArtistProfileViewModel`
-     * that reads the cache.
-     */
     @Inject
     constructor(extractor: PreviewUrlExtractor, cache: PreviewUrlCache) :
         this(extractor, cache.asMutableMap)
@@ -75,7 +47,7 @@ class PreviewPrefetcher(
                         previewUrlCache[id] = extractor.extractStreamUrl(id, allowYtDlp = false)
                     } catch (t: Throwable) {
                         if (t is CancellationException) throw t
-                        Log.w(TAG, "prefetch fail $id: ${t.message}")
+                        Log.w(TAG, "preview_failure kind=${t.javaClass.simpleName}")
                     }
                 }
                 jobs.add(job)

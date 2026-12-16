@@ -5,6 +5,7 @@ import com.stash.core.data.audio.AudioDurationExtractor
 import com.stash.core.data.audio.AudioMetadata
 import com.stash.core.data.db.dao.TrackDao
 import com.stash.core.data.db.entity.TrackEntity
+import com.stash.core.data.files.validDownload
 import com.stash.core.data.mapper.toDomain
 import com.stash.core.data.sync.TrackIdentityEvents
 import com.stash.core.model.YouTubeVideoId
@@ -243,7 +244,7 @@ class SwapCoordinator @Inject constructor(
             runSwap(trackId, newVideoId)
         } catch (e: Exception) {
             rethrowIfCancelled(e)
-            Log.w(TAG, "swap: unexpected error for videoId=$newVideoId", e)
+            Log.w(TAG, "Swap interrupted")
             SwapOutcome.DownloadFailed(trackId, newVideoId, title = "")
         }
         // Done before the report, so the screen no longer shows "Swapping…"
@@ -272,7 +273,7 @@ class SwapCoordinator @Inject constructor(
                 recover(entry)
             } catch (e: Exception) {
                 rethrowIfCancelled(e)
-                Log.w(TAG, "couldn't recover the interrupted swap of trackId=${entry.trackId}", e)
+                Log.w(TAG, "Recovery postponed")
             }
         }
     }
@@ -293,13 +294,13 @@ class SwapCoordinator @Inject constructor(
         }
         if (finished) {
             if (localFileOps.isSameFile(backup, track?.filePath)) {
-                Log.w(TAG, "recovery: $backup is trackId=$trackId's current file; keeping it")
+                Log.w(TAG, "Current file retained")
                 journal.clear(trackId)
             } else if (localFileOps.delete(backup)) {
                 journal.clear(trackId)
-                Log.i(TAG, "recovery: removed the set-aside copy of trackId=$trackId")
+                Log.i(TAG, "Old copy removed")
             } else {
-                Log.w(TAG, "recovery: couldn't delete $backup; trying again next start")
+                Log.w(TAG, "Old copy removal postponed")
             }
             return
         }
@@ -307,15 +308,15 @@ class SwapCoordinator @Inject constructor(
         val stillExpected = localFileOps.isSameFile(track?.filePath, original) &&
             trackDao.countOtherTracksWithFilePath(original, trackId) == 0
         if (!stillExpected) {
-            Log.w(TAG, "recovery: trackId=$trackId no longer expects $original; keeping its old audio at $backup")
+            Log.w(TAG, "Owner changed during recovery")
             journal.clear(trackId)
             return
         }
         if (localFileOps.restoreSetAside(backup, original)) {
             journal.clear(trackId)
-            Log.i(TAG, "recovery: put trackId=$trackId's old file back")
+            Log.i(TAG, "Previous file restored")
         } else {
-            Log.w(TAG, "recovery: couldn't put $original back from $backup; trying again next start")
+            Log.w(TAG, "Restore postponed")
         }
     }
 
@@ -337,7 +338,7 @@ class SwapCoordinator @Inject constructor(
         // written to the track. It came from a search answer, so one without the
         // YouTube video-id shape goes no further.
         val url = YouTubeVideoId.watchUrl(newVideoId) ?: run {
-            Log.w(TAG, "swap: trackId=$trackId was offered an id that isn't a YouTube video id; not swapping")
+            Log.w(TAG, "Invalid selection")
             return SwapOutcome.DownloadFailed(trackId, newVideoId, title)
         }
 
@@ -345,7 +346,7 @@ class SwapCoordinator @Inject constructor(
         // restore failed, or the app died). The next start's recovery deals
         // with it; a second set-aside now could bury the user's original audio.
         if (journal.has(trackId)) {
-            Log.w(TAG, "swap: trackId=$trackId still has a set-aside file; not swapping until it is handled")
+            Log.w(TAG, "Recovery in progress")
             return SwapOutcome.SaveFailed(trackId, newVideoId, title)
         }
 
@@ -355,7 +356,7 @@ class SwapCoordinator @Inject constructor(
                 artist = track.artist, title = title,
                 spotifyUri = null, youtubeId = newVideoId,
             )) {
-            Log.d(TAG, "Refused swap of blocked: ${track.artist} - $title")
+            Log.d(TAG, "Blocked selection")
             return SwapOutcome.Blocked(trackId, newVideoId, title)
         }
 
@@ -373,7 +374,7 @@ class SwapCoordinator @Inject constructor(
             qualityArgs = qualityArgs,
         )
         if (result !is DownloadResult.Success) {
-            Log.w(TAG, "swap: download failed for videoId=$newVideoId: $result")
+            Log.w(TAG, "Transfer failed")
             return SwapOutcome.DownloadFailed(trackId, newVideoId, title)
         }
         val tempFile = result.file
@@ -383,7 +384,7 @@ class SwapCoordinator @Inject constructor(
         // it usually replaces the old file in place, and rejecting it then
         // would delete the user's audio. acceptDownloadOrDelete deletes it.
         if (!localFileOps.acceptDownloadOrDelete(tempFile.absolutePath)) {
-            Log.w(TAG, "swap: discarded too-small download for trackId=$trackId: ${tempFile.name}")
+            Log.w(TAG, "Invalid transfer")
             return SwapOutcome.DownloadFailed(trackId, newVideoId, title)
         }
 
@@ -391,8 +392,11 @@ class SwapCoordinator @Inject constructor(
         // the download, and the file to replace is the one the row points at
         // now, not when the user approved.
         val before = trackDao.getById(trackId)
-        if (before == null) {
-            Log.w(TAG, "swap: trackId=$trackId was deleted during the download; dropping it")
+        if (before == null || before.spotifyUri != track.spotifyUri || before.youtubeId != track.youtubeId ||
+            before.matchPickedAt != track.matchPickedAt || before.recordingBinding != track.recordingBinding ||
+            before.matchDismissed != track.matchDismissed || before.matchFlagged != track.matchFlagged
+        ) {
+            Log.w(TAG, "Target changed")
             deleteTempFile(tempFile)
             return SwapOutcome.DownloadFailed(trackId, newVideoId, title)
         }
@@ -408,14 +412,13 @@ class SwapCoordinator @Inject constructor(
         val tagged = embedTags(tempFile, before)
         // Read off the temp copy: a plain path even when the library is a
         // SAF tree, and the same bytes the commit writes.
-        val meta = readAudioMetadata(tempFile)
-        return when (val saved = saveReplacement(before, newVideoId, tempFile, meta, tagged)) {
+        return when (val saved = saveReplacement(before, newVideoId, tempFile, tagged)) {
             is Save.Done -> {
                 // The cached StreamUrl was resolved against the OLD youtubeId —
                 // without evicting it, buildMediaItemForTrack keeps serving the
                 // stale (possibly-expired, definitely wrong-song) URL after a swap.
                 trackIdentityEvents.emitIdentityChanged(trackId)
-                Log.i(TAG, "swap: completed trackId=$trackId → videoId=$newVideoId path=${saved.path}")
+                Log.i(TAG, "Swap committed")
                 SwapOutcome.Swapped(trackId, newVideoId, title)
             }
             Save.VideoTaken ->
@@ -427,7 +430,7 @@ class SwapCoordinator @Inject constructor(
     /** [SwapOutcome.AlreadyLinked] when another track has [videoId]; null when it is free. */
     private suspend fun alreadyLinked(trackId: Long, videoId: String, title: String): SwapOutcome.AlreadyLinked? {
         val owner = trackDao.findByYoutubeId(videoId)?.takeIf { it.id != trackId } ?: return null
-        Log.w(TAG, "swap: videoId=$videoId is linked to trackId=${owner.id}; nothing written for trackId=$trackId")
+        Log.w(TAG, "Selected video in use")
         return SwapOutcome.AlreadyLinked(
             trackId = trackId,
             newVideoId = videoId,
@@ -446,7 +449,6 @@ class SwapCoordinator @Inject constructor(
         track: TrackEntity,
         newVideoId: String,
         tempFile: File,
-        meta: AudioMetadata?,
         tagged: Boolean,
     ): Save {
         val trackId = track.id
@@ -486,7 +488,7 @@ class SwapCoordinator @Inject constructor(
                 val movedTo = localFileOps.setAside(oldPath, plannedBackup)
                 if (movedTo == null) {
                     if (plannedBackup != null) journal.clear(trackId)
-                    Log.w(TAG, "swap: couldn't move $oldPath aside; not saving over it")
+                    Log.w(TAG, "Could not preserve original")
                     return Save.Failed
                 }
                 // Known to the undo before the SAF record, which can throw.
@@ -506,16 +508,19 @@ class SwapCoordinator @Inject constructor(
                 nameSuffix = nameSuffix,
             )
             committedPath = committed.filePath
+            val meta = audioExtractor.extract(committed.filePath) ?: return Save.Failed
+            // A manual replacement can have a different duration, but it must be playable.
+            if (!localFileOps.validDownload(committed.filePath, meta, 0L, committed.sizeBytes)) return Save.Failed
             val now = System.currentTimeMillis()
-            val recorded = trackDao.completeSwap(
-                trackId = trackId,
+            val recorded = trackDao.completeSwapIfCurrent(
+                expected = track,
                 youtubeId = newVideoId,
                 filePath = committed.filePath,
                 fileSizeBytes = committed.sizeBytes,
-                fileFormat = meta?.format?.takeIf { it != "unknown" } ?: formatOf(extension),
-                qualityKbps = meta?.bitrateKbps ?: 0,
-                sampleRateHz = meta?.sampleRateHz,
-                bitsPerSample = meta?.bitsPerSample,
+                fileFormat = meta.format,
+                qualityKbps = meta.bitrateKbps,
+                sampleRateHz = meta.sampleRateHz,
+                bitsPerSample = meta.bitsPerSample,
                 durationMs = newLength(meta, track.durationMs),
                 metadataEmbeddedAt = if (tagged) now else null,
                 pickedAt = now,
@@ -524,12 +529,12 @@ class SwapCoordinator @Inject constructor(
             result = if (recorded) {
                 Save.Done(committed.filePath)
             } else {
-                Log.w(TAG, "swap: the final write for trackId=$trackId found the video taken or the track gone")
+                Log.w(TAG, "Target unavailable")
                 Save.VideoTaken
             }
         } catch (e: Exception) {
             rethrowIfCancelled(e)
-            Log.w(TAG, "swap: couldn't save the replacement for trackId=$trackId", e)
+            Log.w(TAG, "Publication failed")
         } finally {
             if (result !is Save.Done) {
                 withContext(NonCancellable) {
@@ -550,12 +555,12 @@ class SwapCoordinator @Inject constructor(
                 if (localFileOps.delete(backup)) {
                     journal.clear(trackId)
                 } else {
-                    Log.w(TAG, "swap: couldn't delete the set-aside copy $backup; the next start tries again")
+                    Log.w(TAG, "Backup removal postponed")
                 }
             }
             oldPath != null && !oldShared && !localFileOps.isSameFile(oldPath, done.path) -> {
                 localFileOps.delete(oldPath)
-                Log.d(TAG, "swap: deleted the old file $oldPath")
+                Log.d(TAG, "Old file retained")
             }
         }
         return done
@@ -603,7 +608,7 @@ class SwapCoordinator @Inject constructor(
             if (localFileOps.restoreSetAside(backup, oldPath)) {
                 journal.clear(trackId)
             } else {
-                Log.e(TAG, "swap: couldn't put $oldPath back; it is at $backup, and the next start tries again")
+                Log.e(TAG, "Restore postponed")
             }
             return
         }
@@ -631,24 +636,13 @@ class SwapCoordinator @Inject constructor(
         true
     } catch (e: Exception) {
         rethrowIfCancelled(e)
-        Log.w(TAG, "swap: couldn't tag the replacement for trackId=${track.id}", e)
+        Log.w(TAG, "Metadata embed failed")
         false
     }
 
     /**
      * Codec, bitrate, bit depth and length of the downloaded file, or null
      * when it can't be read (the swap still goes ahead, as in sync).
-     */
-    private fun readAudioMetadata(file: File): AudioMetadata? = try {
-        audioExtractor.extract(file.absolutePath)
-    } catch (e: Exception) {
-        Log.w(TAG, "swap: couldn't read audio metadata from ${file.name}", e)
-        null
-    }
-
-    /**
-     * The file's length when the row's is missing or more than 10% off: the
-     * file is the truth, as in sync. Null keeps the row's length.
      */
     private fun newLength(meta: AudioMetadata?, rowDurationMs: Long): Long? {
         val fileMs = meta?.durationMs?.takeIf { it > 0 } ?: return null
@@ -658,15 +652,8 @@ class SwapCoordinator @Inject constructor(
     }
 
     /** The stored format of a file whose codec couldn't be read, from its extension. */
-    private fun formatOf(extension: String): String = when (val ext = extension.lowercase()) {
-        "m4a", "mp4", "aac" -> "aac"
-        "opus", "webm" -> "opus"
-        "ogg" -> "vorbis"
-        else -> ext
-    }
-
     private fun deleteTempFile(file: File) {
         runCatching { file.delete() }
-            .onFailure { e -> Log.w(TAG, "swap: couldn't delete temp file ${file.name}", e) }
+            .onFailure { Log.w(TAG, "Temporary cleanup postponed") }
     }
 }
