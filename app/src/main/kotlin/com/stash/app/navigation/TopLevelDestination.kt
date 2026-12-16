@@ -1,5 +1,7 @@
 package com.stash.app.navigation
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Home
@@ -23,17 +25,19 @@ enum class TopLevelDestination(val selectedIcon: ImageVector, val unselectedIcon
     RADIO(Icons.Filled.Radio, Icons.Outlined.Radio, "Radio", RadioRoute),
     LIBRARY(Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic, "Library", LibraryRoute),
     SEARCH(Icons.Filled.Search, Icons.Outlined.Search, "Search", SearchRoute),
+    LIKED(Icons.Filled.Favorite, Icons.Outlined.FavoriteBorder, "Curtidas", LikesRoute),
     SYNC(Icons.Filled.Sync, Icons.Outlined.Sync, "Sync", SyncRoute),
     SETTINGS(Icons.Filled.Settings, Icons.Outlined.Settings, "Settings", SettingsRoute);
     companion object {
-        /** Five approved navigation destinations. Sync and Settings stay routable from the Library. */
-        val bottomTabs = listOf(HOME, EXPLORE, RADIO, SEARCH, LIBRARY)
+        /** Six navigation destinations. Sync and Settings stay routable from the Library. */
+        val bottomTabs = listOf(HOME, EXPLORE, RADIO, SEARCH, LIBRARY, LIKED)
     }
 }
 
 @Serializable data object HomeRoute
 @Serializable data object ExploreRoute
 @Serializable data object RadioRoute
+@Serializable data object LikesRoute
 @Serializable data object LibraryRoute
 @Serializable data object SearchRoute
 @Serializable data object SyncRoute

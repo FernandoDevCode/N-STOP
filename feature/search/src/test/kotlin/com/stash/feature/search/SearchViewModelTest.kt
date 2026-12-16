@@ -396,6 +396,46 @@ class SearchViewModelTest {
         entry.viewModelStore.clear()
     }
 
+    @Test
+    fun `a failed recent replay uses its original id without searching or advancing history`() = runTest {
+        val entry = Entry()
+        val player = mock<PlayerRepository> { on { playerState } doReturn MutableStateFlow(PlayerState()) }
+        whenever(player.playExactSearchResult(any())).thenReturn(StreamRoutingResult.NoConnectivity)
+        val saved = resultHistoryItem("Song (Live)", "Artist", CatalogIdentity(YOUTUBE_MUSIC, "ABCDEFGHIJK"),
+            SearchResultType.TRACK).copy(durationMs = 123000L, albumTitle = "Live", explicit = true)
+        val history = history(listOf(saved))
+        var queries = 0
+        val factory = factory { scope, navigate, open, play ->
+            UniversalSearchSession(
+                scope, mapOf(YOUTUBE_MUSIC to { queries++; emptyList() }),
+                SearchSourceSelection.Default, {}, history, navigate, open, play = play,
+            )
+        }
+        val model = entry.viewModel(factory, player = player)
+        runCurrent()
+        val session = checkNotNull(model.session.value)
+        session.onRecentSelected(saved.copy(label = "Stale"))
+        session.onRecentSelected(saved)
+        runCurrent()
+        val item = org.mockito.kotlin.argumentCaptor<TrackItem>()
+        verify(player).playExactSearchResult(item.capture())
+        assertEquals("ABCDEFGHIJK", item.firstValue.videoId)
+        assertEquals("Live", item.firstValue.album)
+        assertEquals(true, item.firstValue.explicit)
+        assertEquals(0, queries)
+        verify(history, org.mockito.kotlin.never()).record(any())
+        entry.viewModelStore.clear()
+    }
+
+    @Test
+    fun `only exact music results expose music library actions`() {
+        val song = catalogItem(YTMusicCatalogItem.Kind.TRACK, "ABCDEFGHIJK", "Song")
+        assertEquals("ABCDEFGHIJK", song.musicItem()?.videoId)
+        assertNull(song.copy(audioIdentity = null).musicItem())
+        assertNull(song.copy(type = SearchResultType.VIDEO).musicItem())
+        assertNull(song.copy(identity = CatalogIdentity(YOUTUBE, "ABCDEFGHIJK")).musicItem())
+    }
+
     private fun catalogItem(kind: YTMusicCatalogItem.Kind, id: String, title: String) =
         YTMusicCatalogItem(kind, id, title, "Artist", null, 120_000, false, 0).toUniversalSearchResult()
 

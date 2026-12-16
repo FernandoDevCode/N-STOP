@@ -216,6 +216,9 @@ data class RecentSearchItem(
     val resultType: SearchResultType? = null,
     val artworkUrl: String? = null,
     val browseIdentity: CatalogIdentity? = null,
+    val durationMs: Long? = null,
+    val albumTitle: String? = null,
+    val explicit: Boolean? = null,
 ) {
     init {
         require(id.isNotBlank()) { "id must not be blank" }
