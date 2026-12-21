@@ -243,6 +243,9 @@ dependencies {
     implementation(libs.navigation.compose)
     implementation(libs.hilt.android)
     ksp(libs.hilt.android.compiler)
+    // Hilt 2.61 reads Kotlin metadata through the processor classpath.
+    // Its transitive reader only understands metadata up to Kotlin 2.4.
+    ksp(libs.kotlin.metadata.jvm)
     implementation(libs.hilt.navigation.compose)
     // Hilt WorkManager integration: provides HiltWorkerFactory for @HiltWorker classes.
     implementation(libs.hilt.work)

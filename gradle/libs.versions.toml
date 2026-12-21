@@ -41,6 +41,7 @@ ktor = "3.6.2"
 innerTubeX = "v0.14.0"
 
 [libraries]
+kotlin-metadata-jvm = { module = "org.jetbrains.kotlin:kotlin-metadata-jvm", version.ref = "kotlin" }
 junit = { module = "junit:junit", version = "4.13.2" }
 turbine = { module = "app.cash.turbine:turbine", version = "1.2.1" }
 mockito-core = { module = "org.mockito:mockito-core", version = "5.14.2" }
