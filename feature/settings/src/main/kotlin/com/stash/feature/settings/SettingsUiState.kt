@@ -1,7 +1,6 @@
 package com.stash.feature.settings
 
 import com.stash.core.auth.model.AuthState
-import com.stash.core.data.youtube.YouTubeScrobblerHealth
 import com.stash.core.model.DownloadNetworkMode
 import com.stash.core.model.QualityTier
 import com.stash.core.model.ThemeMode
@@ -37,7 +36,6 @@ data class SettingsUiState(
      * Settings re-schedules both workers with new WorkManager constraints.
      */
     val downloadNetworkMode: DownloadNetworkMode = DownloadNetworkMode.WIFI_AND_CHARGING,
-    val ytHistoryEnabled: Boolean = false,
     /**
      * v0.9.26 — user opt-out for Stash Mixes (Daily Discover / Deep Cuts /
      * First Listen). Default true preserves current behavior; flipping off
@@ -61,8 +59,6 @@ data class SettingsUiState(
     val showLikedOnHome: Boolean = true,
     /** Home's Community section (spec 2026-09-26 §3): its own switch, off by default. */
     val communityOn: Boolean = false,
-    val ytHistoryHealth: YouTubeScrobblerHealth = YouTubeScrobblerHealth.DISABLED,
-    val ytPendingCount: Int = 0,
     /**
      * Master switch for the lossless-source download path
      * (squid.wtf-proxied Qobuz). On by default as of v0.9.8 — every

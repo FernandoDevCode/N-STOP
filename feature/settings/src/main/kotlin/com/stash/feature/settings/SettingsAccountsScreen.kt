@@ -1,6 +1,5 @@
 package com.stash.feature.settings
 
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayCircle
@@ -15,7 +14,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stash.feature.settings.components.AccountConnectionCard
@@ -176,17 +174,6 @@ fun SettingsAccountsScreen(
             expired = authExpiry.youtubeExpired,
             onConnect = viewModel::onConnectYouTube,
             onDisconnect = { confirmYouTubeDisconnect = true },
-            extraContent = {
-                com.stash.feature.settings.components.YouTubeHistorySyncSection(
-                    enabled = uiState.ytHistoryEnabled,
-                    health = uiState.ytHistoryHealth,
-                    pendingCount = uiState.ytPendingCount,
-                    ytConnected = uiState.youTubeAuthState is com.stash.core.auth.model.AuthState.Connected,
-                    onToggle = viewModel::onYouTubeHistoryEnabledChanged,
-                    onRetry = viewModel::onRetryYouTubeHistory,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                )
-            },
         )
 
     }

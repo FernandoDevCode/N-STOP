@@ -19,7 +19,6 @@ import com.stash.core.data.diagnostics.CrashReporter
 import com.stash.core.data.db.dao.PlaylistDao
 import com.stash.core.data.db.dao.StashMixRecipeDao
 import com.stash.core.data.db.dao.TrackDao
-import com.stash.core.data.youtube.YouTubeHistoryScrobbler
 import com.stash.core.data.mix.StashMixDefaults
 import com.stash.core.data.prefs.DownloadNetworkPreference
 import com.stash.core.media.listening.ListeningRecorder
@@ -94,9 +93,6 @@ class StashApplication : Application(), Configuration.Provider {
 
     @Inject
     lateinit var discordRpcCoordinator: com.stash.core.data.discord.DiscordRpcCoordinator
-
-    @Inject
-    lateinit var youTubeHistoryScrobbler: YouTubeHistoryScrobbler
 
     @Inject
     lateinit var autoSaveScrobbler: AutoSaveScrobbler
@@ -620,13 +616,8 @@ class StashApplication : Application(), Configuration.Provider {
         // no longer exists. Streaming-tap availability is determined per-call
         // by KennyySource at the moment the user taps a search result.
 
-        // Start the local listening-history recorder + optional Last.fm
-        // and YouTube Music scrobbler. All are safe to start unconditionally —
-        // they no-op until configuration/authentication is in place, and the
-        // recorder just observes the player regardless of whether scrobbling is on.
+        // Listening history stays local. Platform accounts are for library imports.
         listeningRecorder.start()
-        // Sonora: excluded account/scrobble/lossless background service disabled.
-        youTubeHistoryScrobbler.start()
         // Sonora: Spotify is read-only; never start automatic library writes.
         // Sonora: excluded account/scrobble/lossless background service disabled.
         // Generic listen sinks (ListenBrainz). No-ops until connected.

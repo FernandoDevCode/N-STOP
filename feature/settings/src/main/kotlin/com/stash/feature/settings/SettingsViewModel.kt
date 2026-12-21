@@ -19,10 +19,6 @@ import com.stash.core.data.prefs.QualityPreference
 import com.stash.core.data.prefs.StartTab
 import com.stash.core.data.prefs.StoragePreference
 import com.stash.core.data.prefs.ThemePreference
-import com.stash.core.data.prefs.YouTubeHistoryPreference
-import com.stash.core.data.youtube.YouTubeHistoryScrobbler
-import com.stash.core.data.youtube.YouTubeScrobblerHealth
-import com.stash.core.data.youtube.YouTubeScrobblerState
 import com.stash.core.model.DownloadNetworkMode
 import com.stash.core.model.UiScale
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -100,13 +96,10 @@ class SettingsViewModel @Inject constructor(
     private val reorganizeLibraryCoordinator: ReorganizeLibraryCoordinator,
     private val youTubeCookieHelper: YouTubeCookieHelper,
     private val discordRpcCoordinator: com.stash.core.data.discord.DiscordRpcCoordinator,
-    private val youTubeHistoryPreference: YouTubeHistoryPreference,
     private val stashMixPreference: com.stash.core.data.prefs.StashMixPreference,
     private val homeDiscoveryPreference: com.stash.core.data.prefs.HomeDiscoveryPreference,
     private val nowPlayingPreference: com.stash.core.data.prefs.NowPlayingPreference,
     private val homeSectionsPreference: com.stash.core.data.prefs.HomeSectionsPreference,
-    private val youTubeHistoryScrobbler: YouTubeHistoryScrobbler,
-    private val youTubeScrobblerState: YouTubeScrobblerState,
     private val losslessPrefs: LosslessSourcePreferences,
     private val streamingQualityPrefs: StreamingQualityPreferences,
     private val losslessRateLimiter: AggregatorRateLimiter,
@@ -553,9 +546,6 @@ class SettingsViewModel @Inject constructor(
         moveLibraryCoordinator.state,
         downloadNetworkPreference.mode,
         _localState,
-        youTubeHistoryPreference.enabled,
-        youTubeHistoryScrobbler.health,
-        youTubeHistoryScrobbler.pendingCount(),
         losslessPrefs.enabled,
         losslessPrefs.captchaCookieValue,
         losslessPrefs.qualityTier,
@@ -600,9 +590,6 @@ class SettingsViewModel @Inject constructor(
         val moveState = v.next<MoveLibraryState>()
         val downloadNetworkMode = v.next<DownloadNetworkMode>()
         val local = v.next<LocalState>()
-        val ytHistoryEnabled = v.next<Boolean>()
-        val ytHistoryHealth = v.next<YouTubeScrobblerHealth>()
-        val ytPendingCount = v.next<Int>()
         val losslessEnabled = v.next<Boolean>()
         val squidWtfCaptchaCookie = (v.next<String?>()).orEmpty()
         val losslessQualityTier = v.next<LosslessQualityTier>()
@@ -661,7 +648,6 @@ class SettingsViewModel @Inject constructor(
             moveLibraryState = moveState,
             libraryLayout = libraryLayout,
             reorganizeLibraryState = reorganizeState,
-            ytHistoryEnabled = ytHistoryEnabled,
             stashMixesEnabled = stashMixesEnabled,
             qobuzDiscoveryEnabled = qobuzDiscoveryEnabled,
             ambientAnimationEnabled = ambientAnimationEnabled,
@@ -670,8 +656,6 @@ class SettingsViewModel @Inject constructor(
             homeSectionsHidden = homeSectionsHidden,
             showLikedOnHome = showLikedOnHome,
             communityOn = communityOn,
-            ytHistoryHealth = ytHistoryHealth,
-            ytPendingCount = ytPendingCount,
             losslessEnabled = losslessEnabled,
             squidWtfCaptchaCookie = squidWtfCaptchaCookie,
             squidCaptchaStatus = squidCaptchaStatus(squidWtfCaptchaCookie, lastKnownBadCookie),
@@ -1480,16 +1464,6 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    // -- YouTube History actions ----------------------------------------------
-
-    /** Flip the YT-history opt-in. Settings screen shows the first-enable
-     *  dialog; by the time this is called, the user has already confirmed. */
-    fun onYouTubeHistoryEnabledChanged(enabled: Boolean) {
-        viewModelScope.launch {
-            youTubeHistoryPreference.setEnabled(enabled)
-        }
-    }
-
     /**
      * v0.9.26 — flip the Stash-Mixes opt-out. Persists the pref AND triggers
      * the orchestrator that cancels/re-schedules the five background workers
@@ -1557,15 +1531,6 @@ class SettingsViewModel @Inject constructor(
 
     fun onStartTabChanged(tab: StartTab) {
         viewModelScope.launch { homeSectionsPreference.setStartTab(tab) }
-    }
-
-    /** Clear the kill-switch after PROTOCOL_BROKEN. Exposed to the Settings
-     *  UI's "Retry YouTube sync" button on the red health badge. */
-    fun onRetryYouTubeHistory() {
-        viewModelScope.launch {
-            youTubeScrobblerState.setDisabledReason(null)
-            youTubeScrobblerState.resetConsecutiveFailures()
-        }
     }
 
     // -- Lossless mode toggle ------------------------------------------------
