@@ -142,6 +142,8 @@ class LazyResolvingDataSource(
      * player's error path re-prepares the item from byte 0 in a new period, where
      * a new file is sniffed from scratch.
      */
+    private var sabrSpec: DataSpec? = null
+    private var sabrDelivered = 0L
     private var pinned: StreamUrl? = null
     private var periodUri: Uri? = null
     private var renewed = false
@@ -203,6 +205,8 @@ class LazyResolvingDataSource(
             pinnedTotalLength = total
         }
         if (fresh !== pin) pinStream(fresh)
+        sabrSpec = dataSpec.takeIf { fresh.sabr != null }
+        sabrDelivered = 0L
         return length
     }
 
@@ -262,14 +266,31 @@ class LazyResolvingDataSource(
         throw IOException("stream access unavailable")
     }
 
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-        active?.read(buffer, offset, length) ?: throw IOException("read before open")
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val delegate = active ?: throw IOException("read before open")
+        val spec = sabrSpec ?: return delegate.read(buffer, offset, length)
+        val count = try {
+            delegate.read(buffer, offset, length)
+        } catch (failure: IOException) {
+            // SABR starts I/O lazily. Reuse open's single renewal and file checks,
+            // resuming only bytes delivered to Media3, never prefetched bytes.
+            if (renewed || Thread.currentThread().isInterrupted || !networkAvailable()) throw failure
+            val resume = spec.subrange(sabrDelivered)
+            close()
+            pinnedLifetimeMs = 0L
+            open(resume)
+            requireNotNull(active).read(buffer, offset, length)
+        }
+        if (count > 0) sabrDelivered += count
+        return count
+    }
 
     override fun getUri(): Uri? = active?.uri
 
     override fun close() {
         active?.close()
         active = null
+        sabrSpec = null
     }
 
     companion object {
