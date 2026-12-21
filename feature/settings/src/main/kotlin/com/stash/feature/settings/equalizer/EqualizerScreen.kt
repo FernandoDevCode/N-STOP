@@ -57,7 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stash.core.media.equalizer.NamedPreset
 import com.stash.feature.settings.components.SonoraSettingsCard as GlassCard
@@ -141,7 +141,7 @@ fun EqualizerScreen(
         // Bit-perfect output sends the samples to the DAC untouched, so none of
         // this applies while it is active. Say so instead of letting the
         // sliders look broken.
-        val hiRes: com.stash.feature.settings.HiResOutputViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+        val hiRes: com.stash.feature.settings.HiResOutputViewModel = androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel()
         val bitPerfect by hiRes.bitPerfectEngaged.collectAsStateWithLifecycle()
         if (bitPerfect) {
             Text(

@@ -52,6 +52,9 @@ internal class UniversalSearchHistory @Inject constructor(
                     entry.resultType?.let { put("resultType", JsonPrimitive(it.name)) }
                     entry.artworkUrl?.let { put("artworkUrl", JsonPrimitive(it)) }
                     entry.browseIdentity?.let { put("browseId", JsonPrimitive(it.catalogId)) }
+                    entry.durationMs?.let { put("durationMs", JsonPrimitive(it)) }
+                    entry.albumTitle?.let { put("albumTitle", JsonPrimitive(it)) }
+                    entry.explicit?.let { put("explicit", JsonPrimitive(it)) }
                     entry.resultIdentity?.let {
                         put("source", JsonPrimitive(it.source.name))
                         put("catalogId", JsonPrimitive(it.catalogId))
@@ -77,7 +80,11 @@ private fun decodeHistory(raw: String): List<RecentSearchItem> {
         val browse = field("browseId")?.takeIf { source == CatalogSource.SPOTIFY }
             ?.let { CatalogIdentity(CatalogSource.YOUTUBE_MUSIC, it) }
         resultHistoryItem(label, field("subtitle"), CatalogIdentity(source, id, field("catalogUri")),
-            type, field("artworkUrl"), browse)
+            type, field("artworkUrl"), browse).copy(
+                durationMs = field("durationMs")?.toLongOrNull()?.takeIf { it >= 0 },
+                albumTitle = field("albumTitle"),
+                explicit = field("explicit")?.toBooleanStrictOrNull(),
+            )
     }
 }
 

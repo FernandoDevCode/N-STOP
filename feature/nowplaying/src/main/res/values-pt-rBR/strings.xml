@@ -47,4 +47,8 @@
     <string name="mini_loading">Carregando</string>
     <string name="mini_playing">Reproduzindo</string>
     <string name="mini_paused">Pausado</string>
+    <string name="sonora_find_translation">Buscar tradução na internet</string>
+    <string name="sonora_translation_term">letra tradução</string>
+    <string name="sonora_no_browser">Nenhum navegador disponível</string>
+    <string name="sonora_equalizer_shortcut">Equalizador</string>
 </resources>

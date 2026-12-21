@@ -65,17 +65,17 @@ dependencies {
 
     // DocumentFile — PlayerRepositoryImpl sizes SAF (content://) downloads. Declared
     // directly: it used to arrive transitively through palette-ktx, now removed.
-    implementation("androidx.documentfile:documentfile:1.0.1")
+    implementation(libs.androidx.documentfile)
 
     // Serialization — EqState + future JSON-persisted state.
     implementation(libs.kotlinx.serialization.json)
 
     // Unit tests — TrackActionsDelegateTest.
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
     testImplementation(libs.truth)
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
-    testImplementation("org.mockito:mockito-core:5.14.2")
-    testImplementation("org.mockito.kotlin:mockito-kotlin:5.4.0")
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.mockito.core)
+    testImplementation(libs.mockito.kotlin)
     // Robolectric — Android environment for EqStoreTest (DataStore + ApplicationProvider).
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)

@@ -554,6 +554,22 @@ class NowPlayingViewModelTrackTapTest {
             }
         }
 
+    @Test fun `choosing a guest opens that credit instead of the album artist`() =
+        runTest(dispatcher) {
+            val api = mockk<YTMusicApiClient>()
+            coEvery { api.resolveArtist("Guest") } returns ArtistSummary("UCguest", "Guest", null)
+            playerStateFlow.value = playerStateFlow.value.copy(
+                currentTrack = Track(id = 7L, title = "Song", artist = "Main, Guest", albumArtist = "Main"),
+            )
+            val vm = newViewModel(api)
+            advanceUntilIdle()
+            vm.artistNavEvents.test {
+                vm.onTrackInfoTapped("Guest")
+                assertEquals("UCguest", awaitItem().artistId)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
     @Test fun `onTrackInfoTapped emits toast and no nav on null resolve`() =
         runTest(dispatcher) {
             val api = mockk<YTMusicApiClient>()

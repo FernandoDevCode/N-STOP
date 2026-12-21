@@ -357,6 +357,7 @@ internal fun LyricsMenuButton(
     /** The output playing now and its offset, or null while the output isn't known. */
     outputOffset: LyricsOutputOffset? = null,
     onOutputOffsetChange: (Long) -> Unit = {},
+    onFindTranslation: (() -> Unit)? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     var showOffsetDialog by remember { mutableStateOf(false) }
@@ -412,6 +413,12 @@ internal fun LyricsMenuButton(
                     toggleableState = ToggleableState(liveEnabled)
                 },
             )
+            if (onFindTranslation != null) {
+                DropdownMenuItem(
+                    text = { Text(androidx.compose.ui.res.stringResource(com.stash.feature.nowplaying.R.string.sonora_find_translation)) },
+                    onClick = { open = false; onFindTranslation() },
+                )
+            }
             if (items.saveToFile) {
                 DropdownMenuItem(
                     text = { Text(if (savingToFile) "Saving…" else "Save with song file") },

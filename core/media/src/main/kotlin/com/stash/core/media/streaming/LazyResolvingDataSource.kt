@@ -142,6 +142,8 @@ class LazyResolvingDataSource(
      * player's error path re-prepares the item from byte 0 in a new period, where
      * a new file is sniffed from scratch.
      */
+    private var sabrSpec: DataSpec? = null
+    private var sabrDelivered = 0L
     private var pinned: StreamUrl? = null
     private var periodUri: Uri? = null
     private var renewed = false
@@ -172,6 +174,9 @@ class LazyResolvingDataSource(
         }
         if (pin != null && !fresh.isSameFileAs(pin)) throw IOException("stream file changed")
         fun openStream(stream: StreamUrl): Long {
+            stream.sabr?.let { transport ->
+                return delegateTo(SabrDataSource(transport.contentLength, transport::bytes), dataSpec)
+            }
             val delegate = if (stream.origin == JioSaavnStreamResolver.ORIGIN) jioSaavnDelegate() else httpDelegate()
             return delegateTo(delegate, dataSpec.buildUpon().setUri(Uri.parse(stream.url)).build())
         }
@@ -200,6 +205,8 @@ class LazyResolvingDataSource(
             pinnedTotalLength = total
         }
         if (fresh !== pin) pinStream(fresh)
+        sabrSpec = dataSpec.takeIf { fresh.sabr != null }
+        sabrDelivered = 0L
         return length
     }
 
@@ -236,7 +243,8 @@ class LazyResolvingDataSource(
         return blocking {
             val selected = uri.queueTarget(trackDao) ?: return@blocking null
             if (!selected.accepts(video)) return@blocking null
-            val result = resolver.renew(video, stream.url, stream.saveData) ?: return@blocking null
+            val result = if (selected.music) resolver.musicAccess(video, rejected = stream.url, variant = stream.saveData)
+                else resolver.renew(video, stream.url, stream.saveData) ?: return@blocking null
             if (!result.continues(video, stream.url) || !stream.isSameFileAs(result)) return@blocking null
             val current = uri.queueTarget(trackDao) ?: return@blocking null
             if (!current.accepts(video)) return@blocking null
@@ -258,14 +266,31 @@ class LazyResolvingDataSource(
         throw IOException("stream access unavailable")
     }
 
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-        active?.read(buffer, offset, length) ?: throw IOException("read before open")
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val delegate = active ?: throw IOException("read before open")
+        val spec = sabrSpec ?: return delegate.read(buffer, offset, length)
+        val count = try {
+            delegate.read(buffer, offset, length)
+        } catch (failure: IOException) {
+            // SABR starts I/O lazily. Reuse open's single renewal and file checks,
+            // resuming only bytes delivered to Media3, never prefetched bytes.
+            if (renewed || Thread.currentThread().isInterrupted || !networkAvailable()) throw failure
+            val resume = spec.subrange(sabrDelivered)
+            close()
+            pinnedLifetimeMs = 0L
+            open(resume)
+            requireNotNull(active).read(buffer, offset, length)
+        }
+        if (count > 0) sabrDelivered += count
+        return count
+    }
 
     override fun getUri(): Uri? = active?.uri
 
     override fun close() {
         active?.close()
         active = null
+        sabrSpec = null
     }
 
     companion object {
@@ -278,7 +303,7 @@ class LazyResolvingDataSource(
     }
 }
 
-private data class QueueTarget(val row: TrackEntity, val pinnedVideo: String?, val privateAccess: Boolean) {
+private data class QueueTarget(val row: TrackEntity, val pinnedVideo: String?, val privateAccess: Boolean, val music: Boolean = false) {
     fun accepts(video: String): Boolean = (pinnedVideo ?: row.knownRecordingVideoId()) == video
 }
 
@@ -296,7 +321,7 @@ private suspend fun Uri.queueTarget(dao: TrackDao): QueueTarget? {
     if (hasQueueSelection()) {
         val pick = queueSelection() ?: return null
         val selected = pick.restore(id, row) ?: return null
-        return QueueTarget(selected, pick.video, true)
+        return QueueTarget(selected, pick.video, true, pick.musicSearchSelection)
     }
     if (row != null && !override) {
         if (spotify != null && row.spotifyUri != spotify) return null
@@ -324,13 +349,14 @@ internal suspend fun resolveQueueAccess(
 ): StreamUrl? {
     val selection = uri.queueTarget(dao) ?: return null
     val row = selection.row
-    if (prefetch && !row.isStreamable && row.isStreamableCheckedAt != null && !row.isDownloaded) return null
+    if (prefetch && !selection.music && !row.isStreamable && row.isStreamableCheckedAt != null && !row.isDownloaded) return null
     val expected = selection.pinnedVideo ?: row.knownRecordingVideoId()
     val cached = if (!selection.privateAccess) cache.lookup(row) else null
     val result = cached?.takeIf {
         minimumLifetimeMs == 0L || it.expiresAtMs > System.currentTimeMillis() + minimumLifetimeMs
     } ?: (
-        if (selection.pinnedVideo != null) resolver.accessApproved(selection.pinnedVideo)
+        if (selection.music) resolver.musicAccess(requireNotNull(selection.pinnedVideo), prepare = prefetch)
+        else if (selection.pinnedVideo != null) resolver.accessApproved(selection.pinnedVideo)
         else resolver.resolve(row, allowYouTube = true, allowYtDlp = true)
     ) ?: return null
     currentCoroutineContext().ensureActive()

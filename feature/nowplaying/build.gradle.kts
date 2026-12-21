@@ -42,18 +42,18 @@ dependencies {
     // mockk + coroutines-test + Robolectric harness that :feature:home
     // and :core:media use, so future ViewModel tests in this module
     // have a uniform foundation.
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     // Turbine: ergonomic SharedFlow assertions. NowPlayingViewModel's
     // userMessages is a DROP_OLDEST buffer; without an active collector
     // sitting on the channel between emits, the first message in a
     // back-to-back pair is lost — Turbine's awaitItem() is the canonical
     // fix.
-    testImplementation("app.cash.turbine:turbine:1.1.0")
+    testImplementation(libs.turbine)
     testImplementation(libs.mockk)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.robolectric)
     testImplementation(platform(libs.compose.bom))
-    testImplementation("androidx.compose.ui:ui-test-junit4")
-    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
 }

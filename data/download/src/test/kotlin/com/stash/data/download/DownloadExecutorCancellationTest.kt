@@ -50,7 +50,7 @@ class DownloadExecutorCancellationTest {
         val entered = CountDownLatch(1)
         val interrupted = CountDownLatch(1)
         mockkObject(YoutubeDL)
-        every { YoutubeDL.execute(any(), any(), any()) } answers {
+        every { YoutubeDL.execute(any(), null, any<(Float, Long, String) -> Unit>()) } answers {
             entered.countDown()
             try {
                 // A long download. Only an interrupt ends it early, as

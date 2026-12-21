@@ -44,4 +44,6 @@ data class TrackItem(
     /** Release year of the selected Spotify catalog edition, if known. */
     val spotifyReleaseYear: String? = null,
     val isrc: String? = null,
+    /** Direct WEB_REMIX selection, distinct from WEB videos and Spotify matching. */
+    val musicSearchSelection: Boolean = false,
 )

@@ -14,16 +14,17 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.haze)
+    implementation(libs.glass.blur)
 
     // SelectionState unit tests run on the JVM. The Compose BOM is only on the
     // main classpath (added by stash.compose.library), so re-apply it here to
     // version-align compose-runtime + runtime-saveable on the test classpath.
     testImplementation(platform(libs.compose.bom))
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
     testImplementation(libs.truth)
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
+    testImplementation(libs.kotlinx.coroutines.test)
     // ArtSizeInterceptorTest builds real Coil ImageRequests, which need a (mocked) Context.
     testImplementation(libs.mockk)
     testImplementation(libs.compose.runtime)
-    testImplementation("androidx.compose.runtime:runtime-saveable")
+    testImplementation(libs.compose.runtime.saveable)
 }

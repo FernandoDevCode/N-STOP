@@ -19,7 +19,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,7 @@ internal fun SearchResultSheet(
     preparing: Boolean,
     onDismiss: () -> Unit,
     onAction: (SearchResultAction) -> Unit,
+    extraActions: @Composable () -> Unit = {},
 ) {
     SearchSheet(onDismiss) {
         Row(
@@ -83,6 +85,7 @@ internal fun SearchResultSheet(
         } else {
             Text(stringResource(R.string.universal_search_catalog_only), style = VisualDesign.Body)
         }
+        extraActions()
     }
 }
 
@@ -94,7 +97,10 @@ private fun SearchSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        ),
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         containerColor = searchSurface(.045f),
         contentColor = VisualDesign.Ink,

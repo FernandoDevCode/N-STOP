@@ -142,7 +142,7 @@ import androidx.compose.runtime.key
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
@@ -280,6 +280,7 @@ fun LibraryScreen(
             onTabSelected = viewModel::selectTab,
             onOpenDownloads = viewModel::openDownloads,
             onReturnToCollections = viewModel::returnToCollections,
+            onToggleLike = viewModel::toggleLocalLike,
             onSearchQueryChanged = viewModel::setSearchQuery,
             onSortOrderChanged = viewModel::setSortOrder,
             onSourceFilterChanged = viewModel::setSourceFilter,
@@ -605,6 +606,7 @@ internal fun LibraryContent(
     likedSources: Set<LikedFilter>,
     onSelectLikedSource: (LikedFilter) -> Unit,
     onPlayLikedTrack: (Track) -> Unit,
+    onToggleLike: ((Track) -> Unit)? = null,
     onReturnToCollections: () -> Unit = { onTabSelected(LibraryTab.OVERVIEW) },
     onOpenSync: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
@@ -875,6 +877,7 @@ internal fun LibraryContent(
         } else if (state.activeTab == LibraryTab.TRACKS) {
             val alphabetical = state.sortOrder == SortOrder.ALPHABETICAL
             TracksTab(
+                onToggleLike = onToggleLike,
                 tracks = state.tracks,
                 currentlyPlayingTrackId = state.currentlyPlayingTrackId,
                 onTrackClick = onTrackClick,
@@ -901,6 +904,7 @@ internal fun LibraryContent(
         } else if (state.activeTab == LibraryTab.LIKED) {
             val alphabetical = state.sortOrder == SortOrder.ALPHABETICAL
             LikedTab(
+                onToggleLike = onToggleLike,
                 tracks = likedTracks,
                 currentlyPlayingTrackId = state.currentlyPlayingTrackId,
                 onTrackClick = onPlayLikedTrack,
@@ -1137,6 +1141,7 @@ private fun RecentlyDownloadedRail(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LikedTab(
+    onToggleLike: ((Track) -> Unit)?,
     tracks: List<Track>,
     currentlyPlayingTrackId: Long?,
     onTrackClick: (Track) -> Unit,
@@ -1200,6 +1205,7 @@ private fun LikedTab(
                         selectionActive = selection.isActive,
                         selected = selection.isSelected(track.id),
                         onMoreClick = { selectedTrack = track },
+                        onToggleLike = onToggleLike,
                         libraryAppearance = true,
                     )
                 }
@@ -1847,6 +1853,7 @@ private fun PlaylistsGrid(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TracksTab(
+    onToggleLike: ((Track) -> Unit)?,
     tracks: List<Track>,
     currentlyPlayingTrackId: Long?,
     onTrackClick: (Track) -> Unit,
@@ -1933,6 +1940,7 @@ private fun TracksTab(
                         selectionActive = selection.isActive,
                         selected = selection.isSelected(track.id),
                         onMoreClick = { selectedTrack = track },
+                        onToggleLike = onToggleLike,
                         libraryAppearance = true,
                     )
                 }

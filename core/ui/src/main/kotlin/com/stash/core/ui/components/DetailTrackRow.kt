@@ -86,6 +86,7 @@ fun DetailTrackRow(
     showMoreButton: Boolean = false,
     /** Album tracklists use the numbered, artwork-free variation. */
     showArtwork: Boolean = true,
+    onToggleLike: ((Track) -> Unit)? = null,
 ) {
     val extendedColors = StashTheme.extendedColors
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -230,6 +231,7 @@ fun DetailTrackRow(
         }
 
         // -- Overflow menu (only when not selecting) --
+        if (!selectionActive && onToggleLike != null) LibraryRowHeart(track, onToggleLike)
         if (!selectionActive && showMoreButton && onMoreClick != null) {
             IconButton(onClick = onMoreClick, modifier = Modifier.size(32.dp)) {
                 Icon(

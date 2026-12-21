@@ -67,7 +67,8 @@ fun V8Renderer(album: Album, cover: ImageBitmap?, atmosphere: AtmosphereBitmaps?
     onInfo: () -> Unit = {}, coverContent: (@Composable (Modifier) -> Unit)? = null,
     lyricsContent: (@Composable (Modifier, Float) -> Unit)? = null,
     opticalProgress: (@Composable (Modifier, Float, (Float) -> Unit) -> Unit)? = null,
-    visualContrast: VisualInkContrast? = null) {
+    visualContrast: VisualInkContrast? = null,
+    onAlbum: () -> Unit = onInfo) {
     val r = remember(recipe) { safeRecipe(recipe) }
     val micro=microState ?: remember(r.sourceImageHash) { PlayerMicroState() }
     val profile=remember(r.familyWeights) { MicroProfile.from(r) }
@@ -240,7 +241,7 @@ fun V8Renderer(album: Album, cover: ImageBitmap?, atmosphere: AtmosphereBitmaps?
                 Text(if(total!=null) time((total*state.progress).roundToInt()) else "—:—",color=leftTimeInk,fontSize=(11*u).sp,fontFamily=font)
                 Text(total?.let(::time) ?: "—:—",color=rightTimeInk,fontSize=(11*u).sp,fontFamily=font)
             }
-            Text(title,Modifier.offset(inset.dp,titleY.dp).width((contentWidth-33*u).dp).clickable(onClick=onInfo),color=titleInk,
+            Text(title,Modifier.offset(inset.dp,titleY.dp).width((contentWidth-33*u).dp).clickable(enabled = !production || hasAlbum, onClick = onAlbum),color=titleInk,
                 fontSize=(titleSize*u).sp,fontFamily=titleFamily,fontWeight=FontWeight.SemiBold,
                 maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=(titleSize*1.13f*u).sp,letterSpacing=if(production) (-.35f*u).sp else 0.sp)
             if (production) {
@@ -249,7 +250,7 @@ fun V8Renderer(album: Album, cover: ImageBitmap?, atmosphere: AtmosphereBitmaps?
                     lineHeight=(20*u).sp,fontFamily=font,fontWeight=FontWeight.Medium,
                     maxLines=1,overflow=TextOverflow.Ellipsis,letterSpacing=0.sp)
                 if(hasAlbum) Text(album.album,Modifier.offset(inset.dp,albumY.dp).width((contentWidth-60*u).dp)
-                    .clickable(onClick=onInfo),color=albumInk.copy(alpha=.73f),fontSize=(12.5f*u).sp,
+                    .clickable(enabled = !production || hasAlbum, onClick = onAlbum),color=albumInk.copy(alpha=.73f),fontSize=(12.5f*u).sp,
                     lineHeight=(17*u).sp,fontFamily=font,maxLines=1,
                     overflow=TextOverflow.Ellipsis,letterSpacing=.1.sp)
             } else Text(metadata,Modifier.offset(inset.dp,metadataY.dp).width((contentWidth-20*u).dp).clickable(onClick=onInfo),

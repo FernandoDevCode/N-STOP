@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.hilt)
     alias(libs.plugins.ksp)
@@ -102,13 +101,17 @@ androidComponents {
 
 android {
     namespace = "com.stash.app"
-    compileSdk = 35
+    compileSdk {
+        version = release(libs.versions.compileSdk.get().toInt()) {
+            minorApiLevel = libs.versions.compileSdkMinor.get().toInt()
+        }
+    }
     defaultConfig {
         applicationId = "com.stash.app"
-        minSdk = 26
-        targetSdk = 35
-        versionCode = 249
-        versionName = "0.9.213-sonora-library-home"
+        minSdk = libs.versions.minSdk.get().toInt()
+        targetSdk = libs.versions.targetSdk.get().toInt()
+        versionCode = 251
+        versionName = "0.9.251-sonora-sabr"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // AppAuth redirect scheme removed -- Spotify now uses sp_dc cookie auth
         buildConfigField("String", "FANART_API_KEY", "\"$fanartApiKey\"")
@@ -192,6 +195,8 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     packaging {
         jniLibs {
+            // Both the Sonora module and youtubedl-android 0.18 ship the QuickJS executable.
+            pickFirsts += "**/libqjs.so"
             // Must extract native libs to disk so ffmpeg/ffprobe executables and
             // libc++_shared.so are in the same directory and can be linked at runtime.
             useLegacyPackaging = true
@@ -199,15 +204,10 @@ android {
     }
 }
 
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-    }
-}
 
 dependencies {
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     implementation(project(":core:ui"))
     implementation(project(":core:model"))
     implementation(project(":core:common"))
@@ -245,6 +245,9 @@ dependencies {
     implementation(libs.navigation.compose)
     implementation(libs.hilt.android)
     ksp(libs.hilt.android.compiler)
+    // Hilt 2.61 reads Kotlin metadata through the processor classpath.
+    // Its transitive reader only understands metadata up to Kotlin 2.4.
+    ksp(libs.kotlin.metadata.jvm)
     implementation(libs.hilt.navigation.compose)
     // Hilt WorkManager integration: provides HiltWorkerFactory for @HiltWorker classes.
     implementation(libs.hilt.work)

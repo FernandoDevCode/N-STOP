@@ -29,11 +29,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Java 17
+      - name: Java 21
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -48,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew testDebugUnitTest :app:assembleDebug --no-daemon
+          bash tools/gradle-ci.sh testDebugUnitTest :app:assembleDebug --no-daemon
 
       - name: Verify version, package, signature and SHA
         id: verify
@@ -57,6 +57,7 @@ jobs:
           set -euo pipefail
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
+          python3 tools/check_android_native_alignment.py "$APK"
           AAPT=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name aapt | sort -V | tail -n1)
           SIGNER=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner | sort -V | tail -n1)
           test -n "$AAPT" && test -n "$SIGNER"
@@ -111,13 +112,10 @@ jobs:
           - Commit exato: \`$GITHUB_SHA\`.
           - SHA-256 do APK: \`$SHA256\`.
           - Testes de módulos, build e assinatura verificados nesta execução.
-          - Checkpoint consolidado: player, mini-player e visual da Home Sonora.
-          - Home nova: mixes de acesso rápido, redescoberta pelo histórico e atalhos Explorar/Rádio/Buscar.
-          - Perfis de artistas: fotografia (sem logo substituindo a foto), enquadramento Fit e fade em U.
-          - Audiolivros, capítulos, PT-BR e datas brasileiras, gêneros e demais telas da linha integrada.
-          - Estas alterações estão presentes no código, mas ainda dependem de validação visual no Redmi.
-          - Este APK é Debug (com.stash.app.debug), não uma release pública de produção.
-          - Não confundir aprovação automática com validação de UX/compatibilidade no aparelho.
+          - Reprodução do YouTube Music com suporte a SABR pelo InnerTubeX e manutenção da busca YouTube do Sonora.
+          - O servidor pode exigir login. A reprodução com uma conta real ainda precisa de confirmação.
+          - Correções na inicialização do Android 8 e na compilação de distribuição.
+          - APK de desenvolvimento com o pacote com.stash.app.debug.
           EOF
           gh release create "$TAG" "$APK" \
             --repo "$GITHUB_REPOSITORY" \

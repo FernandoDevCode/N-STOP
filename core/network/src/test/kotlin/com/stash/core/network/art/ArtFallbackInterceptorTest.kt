@@ -22,7 +22,7 @@ class ArtFallbackInterceptorTest {
     private class FakeChain(
         private val start: Request,
         private val codes: (String) -> Int,
-    ) : Interceptor.Chain {
+    ) : Interceptor.Chain by org.mockito.Mockito.mock(Interceptor.Chain::class.java) {
         val tried = mutableListOf<String>()
         val closed = mutableListOf<String>()
 

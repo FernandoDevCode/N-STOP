@@ -224,7 +224,8 @@ class TrackActionsDelegate @Inject constructor(
                 if (_previewLoadingId.value == videoId) return@launch
                 _previewLoadingId.value = videoId
                 try {
-                    val result = playerRepository.playFromStream(track)
+                    val result = if (track.musicSearchSelection) playerRepository.playExactSearchResult(track)
+                        else playerRepository.playFromStream(track)
                     if (!isActivePreviewRequest(generation, videoId)) return@launch
                     when (result) {
                         is com.stash.core.media.StreamRoutingResult.Item -> Unit
@@ -696,7 +697,8 @@ class TrackActionsDelegate @Inject constructor(
      */
     private fun TrackItem.toDomainTrack(): com.stash.core.model.Track =
         com.stash.core.model.Track(
-            id = videoId.hashCode().toLong(),
+            id = if (musicSearchSelection) 0L else videoId.hashCode().toLong(),
+            musicSearchSelection = musicSearchSelection,
             title = title,
             artist = artist,
             album = album.orEmpty(),

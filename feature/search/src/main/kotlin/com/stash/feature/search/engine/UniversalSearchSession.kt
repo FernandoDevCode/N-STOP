@@ -1,6 +1,7 @@
 package com.stash.feature.search.engine
 
 import android.util.Log
+import com.stash.data.ytmusic.MusicSearchFilter
 import com.stash.data.ytmusic.YTMusicApiClient
 import com.stash.core.model.MusicEngineTrace
 import com.stash.core.model.MusicEngineTrace.Outcome
@@ -62,10 +63,22 @@ class UniversalSearchSessionFactory @Inject internal constructor(
     ): UniversalSearchSession {
         val session = UniversalSearchSession(
             scope, mapOf(CatalogSource.YOUTUBE_MUSIC to { query ->
-                music.searchCatalog(query).musicSearchResults()
+                music.searchMusicPage(query, null).items.musicSearchResults()
             }),
             SearchSourceSelection.Default, preferences::save, history,
             onNavigate, onOpenRecent, play = onPlay, webTimeoutMs = 30_000,
+            filtered = { query, type, cursor ->
+                val filter = when (type) {
+                    SearchResultType.TRACK -> MusicSearchFilter.SONG
+                    SearchResultType.ARTIST -> MusicSearchFilter.ARTIST
+                    SearchResultType.ALBUM -> MusicSearchFilter.ALBUM
+                    else -> error("Not a music category")
+                }
+                val page = music.searchMusicPage(query, filter, cursor?.token)
+                val offset = cursor?.nextRank ?: 0
+                val rows = page.items.mapIndexed { index, item -> item.copy(rank = offset + index) }
+                CatalogPage(rows.musicSearchResults(), page.continuation?.let { VideoContinuation(it, offset + rows.size) })
+            },
             videos = { query, cursor ->
                 youtube.search(query, cursor?.token, cursor?.nextRank ?: 0).toCatalogPage()
             },
@@ -108,6 +121,7 @@ class UniversalSearchSession internal constructor(
     private val videos: suspend (String, VideoContinuation?) -> CatalogPage = { query, _ ->
         CatalogPage(providers.getValue(CatalogSource.YOUTUBE)(query))
     },
+    private val filtered: (suspend (String, SearchResultType, VideoContinuation?) -> CatalogPage)? = null,
 ) : UniversalSearchActions {
     private val mutableState = MutableStateFlow(
         UniversalSearchEngine.aggregate("", initialSelection.normalizedVisibleFilters(), emptyMap()),
@@ -125,7 +139,9 @@ class UniversalSearchSession internal constructor(
     private var generation = kotlin.random.Random.nextLong()
     private var trace: MusicEngineTrace.Attempt? = null
     private val displayed = mutableSetOf<CatalogSource>()
-    private val consumedTokens = mutableSetOf<String>()
+    private val consumedTokens = mutableSetOf<Pair<SearchResultType?, String>>()
+    private val musicPages = mutableMapOf<SearchResultType?, SourceSearchState>()
+    private var musicCategory: SearchResultType? = null
     private val attempts = mutableMapOf<CatalogSource, Int>()
     private var pendingQuery: Job? = null
     private val jobs = mutableMapOf<CatalogSource, Job>()
@@ -171,6 +187,8 @@ class UniversalSearchSession internal constructor(
         generation++
         displayed.clear()
         consumedTokens.clear()
+        musicCategory = null
+        musicPages.clear()
         attempts.clear()
         pendingQuery?.cancel()
         pendingQuery = null
@@ -206,6 +224,19 @@ class UniversalSearchSession internal constructor(
         if (state.value.sourceStates[music] == SourceSearchState.Idle) start(music)
     }
 
+    override fun onMusicCategoryRequested(generation: Long, type: SearchResultType?) {
+        if (filtered == null || this.generation != generation || type == SearchResultType.VIDEO ||
+            musicCategory == type || !eligible(state.value.query)) return
+        val source = CatalogSource.YOUTUBE_MUSIC
+        jobs.remove(source)?.cancel()
+        val previous = state.value.sourceStates[source]
+        if (previous is SourceSearchState.Data) musicPages[musicCategory] = previous.copy(loadingPage = false)
+        if (previous is SourceSearchState.Empty) musicPages[musicCategory] = previous
+        musicCategory = type
+        val saved = musicPages[type]
+        if (saved != null) update(source, saved.forQuery(state.value.query)) else start(source)
+    }
+
     override fun onVideosRequested(generation: Long) {
         if (this.generation != generation || !eligible(state.value.query)) return
         if (state.value.sourceStates[CatalogSource.YOUTUBE] == SourceSearchState.Idle) {
@@ -236,10 +267,15 @@ class UniversalSearchSession internal constructor(
     }
 
     override fun onLoadMore(query: String, type: SearchResultType) {
-        if (query != state.value.query || type != SearchResultType.VIDEO) return
-        val previous = state.value.sourceStates[CatalogSource.YOUTUBE] as? SourceSearchState.Data ?: return
+        if (query != state.value.query) return
+        val source = when (type) {
+            SearchResultType.VIDEO -> CatalogSource.YOUTUBE
+            musicCategory -> CatalogSource.YOUTUBE_MUSIC
+            else -> return
+        }
+        val previous = state.value.sourceStates[source] as? SourceSearchState.Data ?: return
         if (previous.nextPage == null || previous.loadingPage || previous.pageError != null) return
-        start(CatalogSource.YOUTUBE, previous = previous)
+        start(source, previous = previous)
     }
 
     override fun onResultAction(
@@ -269,8 +305,25 @@ class UniversalSearchSession internal constructor(
         writeHistory { record(item) }
     }
 
+    internal fun recordPlayedTrack(result: UniversalSearchResult, artworkUrl: String?) {
+        if (result.type != SearchResultType.TRACK || result.identity.source != CatalogSource.YOUTUBE_MUSIC ||
+            result.exactPlaybackVideoId() == null) return
+        val item = resultHistoryItem(
+            result.title, result.subtitle, result.identity.copy(catalogUri = null), result.type, artworkUrl,
+        ).copy(
+            durationMs = result.durationMs,
+            albumTitle = result.release?.title,
+            explicit = result.isExplicit.takeIf { result.explicitKnown },
+        )
+        writeHistory { record(item) }
+    }
+
     override fun onRecentSelected(item: RecentSearchItem) {
         if (item !in state.value.recentSearches) return
+        item.replayTrack()?.let { track ->
+            play(track, track.artworkUrl)
+            return
+        }
         writeHistory { record(item) }
         when (item.kind) {
             RecentSearchKind.QUERY -> onQueryChanged(item.label)
@@ -300,6 +353,7 @@ class UniversalSearchSession internal constructor(
         val query = state.value.query
         val expected = generation
         val cursor = previous?.nextPage
+        val category = if (source == CatalogSource.YOUTUBE) SearchResultType.VIDEO else musicCategory
         val sourceTrace = source.traceSource
         attempts[source] = (attempts[source] ?: 0) + 1
         update(source, previous?.copy(loadingPage = true, pageError = null)
@@ -315,7 +369,11 @@ class UniversalSearchSession internal constructor(
                     trace?.mark(Stage.NETWORK, source = sourceTrace, count = attempts[source])
                     attempt.mark(Stage.NETWORK)
                     val page = withTimeoutOrNull(if (web) webTimeoutMs else timeoutMs) {
-                        if (web) videos(term, cursor) else CatalogPage(providers.getValue(source)(term))
+                        when {
+                            web -> videos(term, cursor)
+                            category != null && filtered != null -> filtered.invoke(term, category, cursor)
+                            else -> CatalogPage(providers.getValue(source)(term))
+                        }
                     }
                     ensureActive()
                     if (expected != generation) return@launch
@@ -330,11 +388,11 @@ class UniversalSearchSession internal constructor(
                             )
                         else -> {
                             // Commit the cursor only on success. A failed page is retried explicitly.
-                            cursor?.let { consumedTokens += it.token }
-                            val next = page.next?.takeUnless { it.token in consumedTokens }
+                            cursor?.let { consumedTokens.add(category to it.token) }
+                            val next = page.next?.takeUnless { (category to it.token) in consumedTokens }
                             val prior = previous?.items.orEmpty()
                             val items = (prior + page.items).distinctBy(UniversalSearchResult::stableKey)
-                            if (items.isEmpty() && next == null) SourceSearchState.Empty(query)
+                            if (items.isEmpty() && (next == null || !web)) SourceSearchState.Empty(query)
                             else SourceSearchState.Data(query, items, next)
                         }
                     }
@@ -458,4 +516,25 @@ private fun SourceSearchState.forQuery(query: String): SourceSearchState = when 
     is SourceSearchState.Error -> copy(query = query)
     is SourceSearchState.Loading -> copy(query = query)
     is SourceSearchState.Unavailable -> copy(query = query)
+}
+
+/** Replay only a validated music ID. A video, term or legacy label cannot become a song. */
+internal fun RecentSearchItem.replayTrack(): UniversalSearchResult? {
+    val identity = resultIdentity ?: return null
+    if (identity.source != CatalogSource.YOUTUBE_MUSIC || resultType != SearchResultType.TRACK) return null
+    return UniversalSearchResult(
+        identity = identity,
+        audioIdentity = identity.exactYouTubeAudio(SearchResultType.TRACK) ?: return null,
+        type = SearchResultType.TRACK,
+        title = label,
+        subtitle = subtitle,
+        artworkUrl = artworkUrl,
+        durationMs = durationMs,
+        isExplicit = explicit == true,
+        explicitKnown = explicit != null,
+        release = albumTitle?.let { com.stash.feature.search.contract.SearchReleaseMetadata(it) },
+        providerRank = 0,
+        rankingScore = 1.0,
+        supportedActions = setOf(SearchResultAction.PLAY),
+    )
 }

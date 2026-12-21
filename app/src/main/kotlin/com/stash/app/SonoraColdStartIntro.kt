@@ -26,7 +26,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.core.graphics.createBitmap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -59,7 +60,7 @@ internal fun SonoraColdStartIntro(
     onSettled: () -> Unit,
     onFinished: () -> Unit,
 ) {
-    val resources = LocalContext.current.resources
+    val resources = LocalResources.current
     val settled = rememberUpdatedState(onSettled)
     val finished = rememberUpdatedState(onFinished)
     val formation = remember { Animatable(0f) }
@@ -173,7 +174,7 @@ private fun loadIntroAtlas(resources: Resources): IntroAtlas? {
     var target: Bitmap? = null
     var published = false
     return try {
-        val bitmap = Bitmap.createBitmap(
+        val bitmap = createBitmap(
             ATLAS_COLUMNS * FRAME_PX,
             ATLAS_ROWS * FRAME_PX,
             Bitmap.Config.ALPHA_8,

@@ -126,6 +126,8 @@ data class Track(
     val remoteMembershipAddedAt: Long? = null,
     /** Position in a collection; does not change persistent track identity. */
     val collectionPosition: Int? = null,
+    /** Queue occurrence only. Do not infer a catalog from an old YouTube ID. */
+    val musicSearchSelection: Boolean = false,
 ) {
     val isLikedInSonora: Boolean get() = stashLikedAt != null || importedLiked
 }

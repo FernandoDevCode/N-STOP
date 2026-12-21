@@ -1,5 +1,6 @@
 package com.stash.app
 
+import androidx.core.content.edit
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -402,7 +403,7 @@ class StashApplication : Application(), Configuration.Provider {
                 val prefs = getSharedPreferences("stash_migrations", MODE_PRIVATE)
                 if (!prefs.getBoolean("sonora_liked_offline_default_v241", false)) {
                     musicRepository.setAllLikedOffline(true)
-                    prefs.edit().putBoolean("sonora_liked_offline_default_v241", true).apply()
+                    prefs.edit { putBoolean("sonora_liked_offline_default_v241", true) }
                 }
             }.onFailure { Log.w("SonoraStartup", "enabling offline liked songs failed", it) }
             // Then pick waiting downloads back up (#474), Stash Mixes on or off: a
@@ -438,7 +439,7 @@ class StashApplication : Application(), Configuration.Provider {
                 val prefs = getSharedPreferences("stash_migrations", MODE_PRIVATE)
                 if (!prefs.getBoolean(LYRICS_MISS_RESET_KEY, false)) {
                     val reset = trackDao.resetMissedLyricsStamps()
-                    prefs.edit().putBoolean(LYRICS_MISS_RESET_KEY, true).apply()
+                    prefs.edit { putBoolean(LYRICS_MISS_RESET_KEY, true) }
                     Log.i("StashStartup", "reset $reset poisoned lyrics miss-stamps -> NULL")
                 }
             }.onFailure { Log.w("StashStartup", "lyrics miss-stamp reset failed", it) }
@@ -651,7 +652,7 @@ class StashApplication : Application(), Configuration.Provider {
         val stored = prefs.getInt("artist_cache_version", 0)
         if (stored < ARTIST_CACHE_VERSION) {
             artistProfileCacheDao.clearAll()
-            prefs.edit().putInt("artist_cache_version", ARTIST_CACHE_VERSION).apply()
+            prefs.edit { putInt("artist_cache_version", ARTIST_CACHE_VERSION) }
         }
     }
 
@@ -681,7 +682,7 @@ class StashApplication : Application(), Configuration.Provider {
             streamingPreference.purgeRetiredKeys()
             qbdlxCredentialStore.purgeRetiredPoolKeys()
             java.io.File(filesDir, "datastore/arcod_credentials.preferences_pb").delete()
-            prefs.edit().putInt("antra_purge_version", ANTRA_PURGE_VERSION).apply()
+            prefs.edit { putInt("antra_purge_version", ANTRA_PURGE_VERSION) }
         }
     }
 
@@ -736,7 +737,7 @@ class StashApplication : Application(), Configuration.Provider {
             .getOrDefault(emptyList())
 
         if (rows.isEmpty()) {
-            prefs.edit().putInt("album_backfill_version", ALBUM_BACKFILL_VERSION).apply()
+            prefs.edit { putInt("album_backfill_version", ALBUM_BACKFILL_VERSION) }
             return
         }
 
@@ -775,7 +776,7 @@ class StashApplication : Application(), Configuration.Provider {
             "maybeBackfillTrackAlbums: scanned ${rows.size} rows, " +
                 "filled $filledAlbum album values, $filledAlbumArtist album_artist values",
         )
-        prefs.edit().putInt("album_backfill_version", ALBUM_BACKFILL_VERSION).apply()
+        prefs.edit { putInt("album_backfill_version", ALBUM_BACKFILL_VERSION) }
     }
 
     /** De-kebab a folder slug back into a readable Title Case string. */
@@ -808,7 +809,7 @@ class StashApplication : Application(), Configuration.Provider {
             "StashMigration",
             "maybeBackfillCodecsFromExtension: scanned ${rows.size}, corrected $updated rows",
         )
-        prefs.edit().putInt("codec_backfill_version", CODEC_BACKFILL_VERSION).apply()
+        prefs.edit { putInt("codec_backfill_version", CODEC_BACKFILL_VERSION) }
     }
 
     /**
@@ -836,9 +837,7 @@ class StashApplication : Application(), Configuration.Provider {
                 "maybeReseedStashMixes: removed $removedRecipes builtin recipes " +
                     "+ ${playlistIds.size} materialized playlists",
             )
-            prefs.edit()
-                .putInt("stash_mix_recipe_version", STASH_MIX_RECIPE_VERSION)
-                .apply()
+            prefs.edit { putInt("stash_mix_recipe_version", STASH_MIX_RECIPE_VERSION) }
         }
     }
 
@@ -869,9 +868,7 @@ class StashApplication : Application(), Configuration.Provider {
                     "Retuned Stash Discover to discovery_ratio=1.0 ($updated row)",
                 )
             }
-            prefs.edit()
-                .putInt("stash_discover_tuning_version", STASH_DISCOVER_TUNING_VERSION)
-                .apply()
+            prefs.edit { putInt("stash_discover_tuning_version", STASH_DISCOVER_TUNING_VERSION) }
         }
     }
 
@@ -912,9 +909,7 @@ class StashApplication : Application(), Configuration.Provider {
             "StashMigration",
             "Retuned $totalUpdated builtin mix recipe(s) to v$STASH_MIX_RECIPE_TUNING_VERSION",
         )
-        prefs.edit()
-            .putInt("stash_mix_recipe_tuning_version", STASH_MIX_RECIPE_TUNING_VERSION)
-            .apply()
+        prefs.edit { putInt("stash_mix_recipe_tuning_version", STASH_MIX_RECIPE_TUNING_VERSION) }
     }
 
     /**
@@ -937,9 +932,7 @@ class StashApplication : Application(), Configuration.Provider {
             "StashMigration",
             "Retired $removed builtin mix(es) + ${recipes.count { it.playlistId != null }} playlist(s)",
         )
-        prefs.edit()
-            .putInt("stash_mix_retired_version", STASH_MIX_RETIRED_VERSION)
-            .apply()
+        prefs.edit { putInt("stash_mix_retired_version", STASH_MIX_RETIRED_VERSION) }
     }
 
     /**
@@ -966,9 +959,7 @@ class StashApplication : Application(), Configuration.Provider {
             "Cleaned up $deleted pre-PR-6 library-hit discovery rows " +
                 "(v$STASH_DISCOVERY_LIBRARY_HIT_CLEANUP_VERSION)",
         )
-        prefs.edit()
-            .putInt("stash_discovery_library_hit_cleanup_version", STASH_DISCOVERY_LIBRARY_HIT_CLEANUP_VERSION)
-            .apply()
+        prefs.edit { putInt("stash_discovery_library_hit_cleanup_version", STASH_DISCOVERY_LIBRARY_HIT_CLEANUP_VERSION) }
     }
 
     /**
@@ -997,7 +988,7 @@ class StashApplication : Application(), Configuration.Provider {
         if (stored < SYNCED_PLAYLISTS_PIN_VERSION) {
             val pinned = playlistDao.pinSyncedPlaylists(System.currentTimeMillis())
             Log.i("StashMigration", "maybePinSyncedPlaylists: pinned $pinned already-synced playlist(s) to Home")
-            prefs.edit().putInt("synced_playlists_pin_version", SYNCED_PLAYLISTS_PIN_VERSION).apply()
+            prefs.edit { putInt("synced_playlists_pin_version", SYNCED_PLAYLISTS_PIN_VERSION) }
         }
     }
 
@@ -1018,9 +1009,7 @@ class StashApplication : Application(), Configuration.Provider {
                 "StashMigration",
                 "maybeHideEmptyYouTubePlaylists: hid $hidden empty playlist(s)",
             )
-            prefs.edit()
-                .putInt("youtube_hide_empty_version", YOUTUBE_HIDE_EMPTY_VERSION)
-                .apply()
+            prefs.edit { putInt("youtube_hide_empty_version", YOUTUBE_HIDE_EMPTY_VERSION) }
         }
     }
 
@@ -1043,7 +1032,7 @@ class StashApplication : Application(), Configuration.Provider {
                 )
                 .build()
         )
-        prefs.edit().putBoolean("quality_backfill_done_v17", true).apply()
+        prefs.edit { putBoolean("quality_backfill_done_v17", true) }
         Log.i("StashMigration", "maybeEnqueueQualityBackfill: enqueued v17 quality-info backfill")
     }
 

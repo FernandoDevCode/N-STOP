@@ -44,7 +44,10 @@ class LikedSongsDetailViewModel @Inject constructor(
     private val playerRepository: PlayerRepository,
     private val playbackPolicy: LibraryPlaybackPolicy,
     private val streamingPreference: com.stash.core.data.prefs.StreamingPreference,
+    private val localLikes: com.stash.core.data.social.LikeCoordinator? = null,
 ) : ViewModel() {
+    private val likeActions = LibraryLikeActions(localLikes)
+    fun toggleLocalLike(track: Track) = likeActions.toggle(viewModelScope, track) { _userMessages.tryEmit(it) }
 
     private val sourceFilter: MusicSource? =
         savedStateHandle.get<String>("source")?.let { MusicSource.valueOf(it) }

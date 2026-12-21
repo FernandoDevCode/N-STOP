@@ -1,6 +1,6 @@
 package com.stash.app.cast
 
-import android.net.Uri
+import androidx.core.net.toUri
 import android.util.Log
 import com.google.android.gms.cast.Cast
 import com.google.android.gms.cast.CastStatusCodes
@@ -210,7 +210,7 @@ internal class GoogleCastRemote(
             media.title?.let { putString(MediaMetadata.KEY_TITLE, it) }
             media.artist?.let { putString(MediaMetadata.KEY_ARTIST, it) }
             media.album?.let { putString(MediaMetadata.KEY_ALBUM_TITLE, it) }
-            media.artworkUrl?.let { addImage(WebImage(Uri.parse(it))) }
+            media.artworkUrl?.let { addImage(WebImage(it.toUri())) }
         }
         return MediaInfo.Builder(media.contentId)
             .setContentUrl(media.url)

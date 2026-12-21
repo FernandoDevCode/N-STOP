@@ -33,7 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import com.stash.core.ui.visual.VisualBackground
 import com.stash.core.ui.visual.VisualDesign
 import com.stash.core.ui.visual.VisualTheme
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stash.feature.settings.components.SettingsGroupCard
 import com.stash.feature.settings.components.SettingsNavRow

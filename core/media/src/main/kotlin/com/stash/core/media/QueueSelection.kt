@@ -34,6 +34,7 @@ data class QueueSelection(
     val year: String? = null,
     val isrc: String? = null,
     val version: Int = 1,
+    val musicSearchSelection: Boolean = false,
 ) {
     internal fun target() = spotifyUri?.let {
         RecordingTarget(title, artist, album, duration, explicit, year, it, isrc)
@@ -41,7 +42,8 @@ data class QueueSelection(
 
     internal fun restore(id: Long, current: TrackEntity?): TrackEntity? {
         if (id != row || version != 1 || !YouTubeVideoId.isValid(video) || title.isBlank() ||
-            artist.isBlank() || (duration ?: 0L) < 0) return null
+            (!musicSearchSelection && artist.isBlank()) || (duration ?: 0L) < 0) return null
+        if (musicSearchSelection && spotifyUri != null) return null
         if (row <= 0) {
             if (spotifyUri != null) return null
             return TrackEntity(id = row, title = title, artist = artist, album = album.orEmpty(),
@@ -68,6 +70,7 @@ data class QueueSelection(
 internal const val EXTRA_SPOTIFY_URI = "sonora_queue_spotify_uri"
 internal const val EXTRA_ISRC = "sonora_queue_isrc"
 internal const val EXTRA_EXPLICIT = "sonora_queue_explicit"
+private const val MUSIC_SELECTION = "sonora_yt_music_selection"
 private const val SELECTION = "pick"
 internal val queueJson = Json { encodeDefaults = true }
 
@@ -87,6 +90,7 @@ internal fun MediaItem.queueSelection(): QueueSelection? {
         if (target != null) target.durationMs else extras.getLong(EXTRA_TRACK_DURATION_MS).takeIf { it > 0 },
         target?.spotifyUri, target?.explicit ?: extras.getBoolean(EXTRA_EXPLICIT).takeIf { extras.containsKey(EXTRA_EXPLICIT) },
         target?.year, target?.isrc ?: extras.getString(EXTRA_ISRC),
+        musicSearchSelection = extras.getBoolean(MUSIC_SELECTION),
     )
 }
 
@@ -99,6 +103,7 @@ internal fun MediaItem.withSelection(selection: QueueSelection?): MediaItem {
     val extras = Bundle(mediaMetadata.extras ?: Bundle()).apply {
         putString(StreamingMediaSourceFactory.EXTRA_EXACT_YOUTUBE_ID, selection.video)
         putString(EXTRA_TRACK_YOUTUBE_ID, selection.video)
+        if (selection.musicSearchSelection) putBoolean(MUSIC_SELECTION, true)
         selection.target()?.let { putSpotifySearchTarget(it) }
     }
     val builder = buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build())

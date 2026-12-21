@@ -34,6 +34,29 @@ class UniversalSearchPersistenceTest {
     private val legacy = RecentSearchesStore(context)
 
     @Test
+    fun `recordings of the same name replay by exact ID after reopening`() = runBlocking {
+        val history = UniversalSearchHistory(context, legacy)
+        history.clear()
+        try {
+            val original = resultHistoryItem("Song", "Artist", CatalogIdentity(YOUTUBE_MUSIC, "ABCDEFGHIJK"),
+                SearchResultType.TRACK).copy(durationMs = 90000L, albumTitle = "Release", explicit = false)
+            val remix = resultHistoryItem("Song", "Artist", CatalogIdentity(YOUTUBE_MUSIC, "12345678901"),
+                SearchResultType.TRACK)
+            history.record(original)
+            history.record(remix)
+            history.record(original)
+            val rows = UniversalSearchHistory(context, legacy).recent.first()
+            assertEquals(listOf(original, remix), rows)
+            assertEquals(listOf("ABCDEFGHIJK", "12345678901"), rows.map { it.replayTrack()?.exactPlaybackVideoId() })
+            assertEquals("Release", rows.first().replayTrack()?.release?.title)
+            assertTrue(original.copy(resultType = SearchResultType.VIDEO).replayTrack() == null)
+            assertTrue(original.copy(resultIdentity = CatalogIdentity(YOUTUBE_MUSIC, "bad")).replayTrack() == null)
+        } finally {
+            history.clear()
+        }
+    }
+
+    @Test
     fun `legacy Spotify and pinned sources normalize to YTM and WEB defaults`() = runBlocking {
         val prefs = SearchSourcePreferences(context)
         try {

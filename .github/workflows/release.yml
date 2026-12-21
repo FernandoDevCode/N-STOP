@@ -24,19 +24,19 @@ jobs:
   # exactly how the PR #305 test break rode into v0.9.78–v0.9.82. Cheap
   # insurance (~a few minutes) against publishing an unverified build.
   verify-tests:
-    name: Compile all unit tests
+    name: Run unit tests and lint
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v6
@@ -44,8 +44,8 @@ jobs:
       - name: Fix gradlew permission
         run: chmod +x gradlew
 
-      - name: Compile every module's unit tests
-        run: ./gradlew compileDebugUnitTestKotlin --no-daemon
+      - name: Run all modules and lint release
+        run: bash tools/gradle-ci.sh testDebugUnitTest :app:lintRelease --no-daemon
 
   build-release:
     name: Build and publish signed release
@@ -58,11 +58,11 @@ jobs:
         with:
           fetch-depth: 0  # needed for changelog generation
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v6
@@ -104,7 +104,7 @@ jobs:
           # disabled, so a build without them is valid — it just ships no relays.
           LOSSLESS_CONFIG_URL: ${{ secrets.LOSSLESS_CONFIG_URL }}
           LOSSLESS_CONFIG_PUBKEY: ${{ secrets.LOSSLESS_CONFIG_PUBKEY }}
-        run: ./gradlew :app:assembleRelease --no-daemon
+        run: bash tools/gradle-ci.sh :app:assembleRelease --no-daemon
 
       - name: Locate release APK
         id: find_apk
@@ -114,6 +114,7 @@ jobs:
             echo "::error::No release APK produced by assembleRelease"
             exit 1
           fi
+          python3 tools/check_android_native_alignment.py "$APK"
           echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
           echo "apk_name=$(basename $APK)" >> "$GITHUB_OUTPUT"
           echo "Built: $APK ($(du -h $APK | cut -f1))"
@@ -121,10 +122,7 @@ jobs:
       - name: Rename APK for release
         id: rename_apk
         run: |
-          # A fixed name, so https://github.com/rawnaldclark/Stash/releases/latest/download/Stash.apk
-          # always downloads the newest release (the website's Download button uses it).
-          # One APK per release: tools like Obtainium ask which file to take when there are two.
-          NEW_NAME="Stash.apk"
+          NEW_NAME="Sonora.apk"
           cp "${{ steps.find_apk.outputs.apk_path }}" "$RUNNER_TEMP/$NEW_NAME"
           echo "release_apk=$RUNNER_TEMP/$NEW_NAME" >> "$GITHUB_OUTPUT"
           echo "release_name=$NEW_NAME" >> "$GITHUB_OUTPUT"
@@ -155,7 +153,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Stash ${{ github.ref_name }}
+          name: Sonora ${{ github.ref_name }}
           tag_name: ${{ github.ref_name }}
           # Auto-append a "What's Changed" commit list under our custom body
           # so the raw commit history is still there if someone wants it.
@@ -168,10 +166,6 @@ jobs:
 
             ---
 
-            ## Install
+            ## Instalação
 
-            Download `Stash.apk` below and open it on your Android device. If you've got a previous Stash release installed, this upgrades in place — your library, sync history, and settings are preserved.
-
-            **Requires:** Android 8.0 (API 26) or newer.
-
-            See the [README](https://github.com/rawnaldclark/Stash#installation) for first-time setup.
+            Baixe o Sonora.apk para Android 8.0 ou superior. A versão de produção usa um pacote distinto das prévias de desenvolvimento.

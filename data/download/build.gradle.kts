@@ -53,6 +53,8 @@ android {
 
     packaging {
         jniLibs {
+            // Both the Sonora module and youtubedl-android 0.18 ship the QuickJS executable.
+            pickFirsts += "**/libqjs.so"
             // Required by the instrumented MetadataEmbeddingIntegrationTest:
             // FFmpeg.init unpacks libffmpeg.zip.so from nativeLibraryDir, which
             // only exists on-disk when extractNativeLibs="true". Mirrors
@@ -88,7 +90,7 @@ dependencies {
     ksp(libs.hilt.work.compiler)
     // SAF support for writing downloads to a user-chosen external-storage tree
     // (SD card / USB-OTG). DocumentFile wraps the raw content-tree Uri.
-    implementation("androidx.documentfile:documentfile:1.0.1")
+    implementation(libs.androidx.documentfile)
     // media3-datasource provides DataSpec, CacheDataSource, SimpleCache,
     // HttpDataSource.Factory, and CacheKeyFactory for SearchDownloadCoordinator.
     // media3-database provides DatabaseProvider (transitive dep of SimpleCache).
@@ -98,17 +100,17 @@ dependencies {
     implementation(libs.media3.datasource)
     implementation(libs.media3.database)
 
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
     testImplementation(libs.truth)
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
-    testImplementation("app.cash.turbine:turbine:1.1.0")
-    testImplementation("org.mockito:mockito-core:5.14.2")
-    testImplementation("org.mockito.kotlin:mockito-kotlin:5.4.0")
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.turbine)
+    testImplementation(libs.mockito.core)
+    testImplementation(libs.mockito.kotlin)
     // MockK for QobuzSource tests — suspend-function mocking is cleaner
     // than Mockito's, and matches the pattern used in :core:media tests.
     testImplementation(libs.mockk)
     // MockWebServer for QobuzApiClient tests — fake server, real OkHttp client.
-    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation(libs.mockwebserver)
     // Robolectric — Android environment for DataStore-backed pref tests
     // (LosslessSourcePreferencesYoutubeFallbackTest), mirroring the
     // EqStoreTest setup in :core:media.
@@ -120,6 +122,6 @@ dependencies {
     // shell-out is the only place where Opus attached_pic + Vorbis-comment
     // casing claims can be verified end-to-end.
     androidTestImplementation(libs.androidx.test.core)
-    androidTestImplementation("androidx.test:runner:1.6.2")
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 }

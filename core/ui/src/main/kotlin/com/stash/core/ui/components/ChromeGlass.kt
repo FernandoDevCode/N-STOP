@@ -18,9 +18,11 @@ import com.stash.core.ui.theme.LocalIsAmoledTheme
 import com.stash.core.ui.theme.LocalIsDarkTheme
 import com.stash.core.ui.theme.StashSurface
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
+import androidx.compose.runtime.remember
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
 
 /*
  * The frosted chrome (the glass mini player and the tab bar), a port of the web player's phone
@@ -101,15 +103,17 @@ fun Modifier.chromeGlass(
     val ground = MaterialTheme.colorScheme.background
     val haze = LocalChromeHazeState.current
     val glass = if (haze != null) {
-        Modifier.hazeEffect(
-            state = haze,
-            style = HazeStyle(
-                backgroundColor = ground,
-                tint = HazeTint(tint),
-                blurRadius = ChromeGlassDefaults.BlurRadius,
-                noiseFactor = 0f,
-                fallbackTint = HazeTint(fallback),
-            ),
+        Modifier.hazeBlur(
+            input = HazeInput.Sources(haze),
+            style = remember(ground, tint, fallback) {
+                HazeBlurStyle {
+                    backgroundColor(ground)
+                    colorEffects(listOf(HazeColorEffect.tint(tint)))
+                    blurRadius(ChromeGlassDefaults.BlurRadius)
+                    noiseFactor(0f)
+                    fallbackColorEffect(HazeColorEffect.tint(fallback))
+                }
+            },
         )
     } else {
         Modifier.background(fallback)

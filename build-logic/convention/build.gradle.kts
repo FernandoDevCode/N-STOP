@@ -1,14 +1,11 @@
 plugins {
-    `kotlin-dsl`
+    `java-gradle-plugin`
+    kotlin("jvm") version embeddedKotlinVersion
 }
 
 dependencies {
-    compileOnly(libs.plugins.android.application.toDep())
+    compileOnly(gradleKotlinDsl())
     compileOnly(libs.plugins.android.library.toDep())
-    compileOnly(libs.plugins.kotlin.android.toDep())
-    compileOnly(libs.plugins.compose.compiler.toDep())
-    compileOnly(libs.plugins.hilt.toDep())
-    compileOnly(libs.plugins.ksp.toDep())
 }
 
 fun Provider<PluginDependency>.toDep() = map {

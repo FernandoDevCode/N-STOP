@@ -51,7 +51,7 @@ import androidx.compose.ui.res.stringResource
 import com.stash.app.R
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stash.core.data.prefs.StartTab
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -98,13 +98,25 @@ fun StashScaffold(
     val currentRoute = navBackStackEntry?.destination?.route
     // Keep the active bottom icon illuminated inside an album, artist or playlist.
     // A detail screen is not itself a bottom destination; its parent tab is the
-    // last five-tab route in the live stack. Sync and Settings remain reachable
+    // last top-level route in the live stack. Sync and Settings remain reachable
     // from Library without introducing a sixth button.
     val bottomTabRoutes = TopLevelDestination.bottomTabs.map { it.route::class.qualifiedName }.toSet()
-    val selectedTabRoute = if (currentRoute in bottomTabRoutes) currentRoute else
-        navController.currentBackStack.value
-            .lastOrNull { it.destination.route in bottomTabRoutes }
-            ?.destination?.route
+    // navigateToTab keeps the start destination and a single active tab.
+    // Observe entry changes (including Back and restoration) through public APIs.
+    val selectedTabRoute = remember(navBackStackEntry) {
+        if (currentRoute in bottomTabRoutes || navBackStackEntry == null) currentRoute
+        else {
+            val start = navController.graph.findStartDestination().route
+            bottomTabRoutes.filterNotNull().firstOrNull { route ->
+                route != start && try {
+                    navController.getBackStackEntry(route)
+                    true
+                } catch (_: IllegalArgumentException) {
+                    false
+                }
+            } ?: start?.takeIf { it in bottomTabRoutes }
+        }
+    }
     val onMusicNowPlaying = currentRoute == NowPlayingRoute::class.qualifiedName
     // The artist hero is edge-to-edge too. Its own controls already apply
     // statusBarsPadding; do not inset the entire screen above the artwork.
@@ -156,11 +168,9 @@ fun StashScaffold(
         // the live back stack (the start tab, Home unless Open Stash
         // on says otherwise, is always at the bottom; the active tab
         // sits above it, with detail screens above that).
-        val topLevelRoutes =
-            TopLevelDestination.entries.map { it.route::class.qualifiedName }.toSet()
-        val currentTabRoute = navController.currentBackStack.value
-            .lastOrNull { it.destination.route in topLevelRoutes }
-            ?.destination?.route
+        val currentTabRoute = currentRoute?.takeIf { route ->
+            TopLevelDestination.entries.any { it.route::class.qualifiedName == route }
+        } ?: selectedTabRoute
 
         if (currentTabRoute == destRoute && currentRoute != destRoute) {
             // Reselecting the tab we're already deep inside. The
@@ -407,7 +417,9 @@ private fun StashBottomBar(currentRoute: String?, onNavigate: (TopLevelDestinati
     val pages = com.stash.core.ui.visual.VisualPage.entries
     val index = destinations.indexOfFirst { currentRoute == it.route::class.qualifiedName }.coerceAtLeast(0)
     com.stash.core.ui.visual.VisualBottomBar(
-        page = pages[index], player = null,
+        page = pages.getOrNull(index) ?: com.stash.core.ui.visual.VisualPage.Library, player = null,
+        likedSelected = destinations[index] == TopLevelDestination.LIKED,
+        onLiked = { onNavigate(TopLevelDestination.LIKED) },
         actions = com.stash.core.ui.visual.VisualActions(onPage = { onNavigate(destinations[pages.indexOf(it)]) }),
         modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
         backgroundVisible = false,

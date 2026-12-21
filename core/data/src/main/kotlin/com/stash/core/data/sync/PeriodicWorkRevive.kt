@@ -13,8 +13,8 @@ private const val TAG = "PeriodicWork"
  * [WorkManager.enqueueUniquePeriodicWork] that brings back a periodic job
  * that has finished.
  *
- * A periodic job never runs again once it is finished, and a periodic worker
- * that throws ends FAILED. UPDATE leaves finished work as it is, so a schedule
+ * Older WorkManager versions could leave a throwing periodic worker in FAILED.
+ * Preserve recovery of these records across upgrades. UPDATE leaves finished work as it is, so a schedule
  * re-registered with UPDATE on every app start stayed dead for good: on a
  * fresh install the daily mix refresh raced the first-launch one-shot, threw
  * once, and never ran again on that install.

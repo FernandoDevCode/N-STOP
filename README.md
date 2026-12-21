@@ -41,9 +41,12 @@ Consulte o [guia da Conta Sonora](docs/sonora/PRIVATE_LIBRARY_SYNC.md) para conf
 
 ## Desenvolvimento
 
-Kotlin, Jetpack Compose, Room, Hilt e AndroidX Media3. A branch canônica é `nonstop`. Para compilar com SDK Android e JDK configurados:
+Kotlin, Jetpack Compose, Room, Hilt e AndroidX Media3. A branch canônica é `nonstop`. Para compilar e rodar os testes, configure o JDK 21 em `JAVA_HOME` e no Gradle do Android Studio. Instale a plataforma Android SDK 37.1 e use o Gradle Wrapper do projeto. Os testes do InnerTubeX carregam classes Java 21. Os módulos Android continuam gerando bytecode JVM 17.
+
+As versões ficam em [gradle/libs.versions.toml](gradle/libs.versions.toml). O Sonora continua exigindo Android 8.0 (API 26) ou superior. O app e os testes das bibliotecas usam a API 35 como alvo.
 
 ```bash
+./gradlew compileDebugUnitTestKotlin
 ./gradlew :app:assembleDebug
 ./gradlew testDebugUnitTest
 python3 tools/check_sonora_identity.py

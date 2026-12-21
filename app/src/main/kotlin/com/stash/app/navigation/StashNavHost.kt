@@ -15,7 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.stash.core.ui.components.LocalBottomChromeInset
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -170,7 +170,8 @@ private fun StashNavGraph(
                         navController.navigate(NowPlayingRoute) { launchSingleTop = true }
                     }
                 },
-                // Liked card: the ViewModel queued the Liked focus; perform the
+                onOpenLikedCollection = { onNavigateToTab(TopLevelDestination.LIKED) },
+                // The ViewModel may have queued a library focus. Perform the
                 // canonical tab switch so Back + bottom-bar state behave exactly
                 // like tapping the Library tab — then pop any RESTORED detail
                 // screens so LibraryScreen actually composes and consumes the
@@ -395,7 +396,7 @@ private fun StashNavGraph(
         composable<SettingsPlaybackRoute> { backStackEntry ->
             val settingsEntry = remember(backStackEntry) { navController.getBackStackEntry(SettingsRoute) }
             val viewModel: com.stash.feature.settings.SettingsViewModel =
-                androidx.hilt.navigation.compose.hiltViewModel(settingsEntry)
+                androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel(settingsEntry)
             com.stash.feature.settings.SettingsPlaybackScreen(
                 onBack = { navController.popBackStack() },
                 viewModel = viewModel,
@@ -404,7 +405,7 @@ private fun StashNavGraph(
         composable<SettingsAudioQualityRoute> { backStackEntry ->
             val settingsEntry = remember(backStackEntry) { navController.getBackStackEntry(SettingsRoute) }
             val viewModel: com.stash.feature.settings.SettingsViewModel =
-                androidx.hilt.navigation.compose.hiltViewModel(settingsEntry)
+                androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel(settingsEntry)
             com.stash.feature.settings.SettingsAudioQualityScreen(
                 onBack = { navController.popBackStack() },
                 onNavigateToEqualizer = { navController.navigate(EqualizerRoute) },
@@ -418,7 +419,7 @@ private fun StashNavGraph(
             AboveChrome {
                 val settingsEntry = remember(backStackEntry) { navController.getBackStackEntry(SettingsRoute) }
                 val viewModel: com.stash.feature.settings.SettingsViewModel =
-                    androidx.hilt.navigation.compose.hiltViewModel(settingsEntry)
+                    androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel(settingsEntry)
                 com.stash.feature.settings.SettingsAccountsScreen(
                     onBack = { navController.popBackStack() },
                     viewModel = viewModel,
@@ -428,7 +429,7 @@ private fun StashNavGraph(
         composable<SettingsLibraryStorageRoute> { backStackEntry ->
             val settingsEntry = remember(backStackEntry) { navController.getBackStackEntry(SettingsRoute) }
             val viewModel: com.stash.feature.settings.SettingsViewModel =
-                androidx.hilt.navigation.compose.hiltViewModel(settingsEntry)
+                androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel(settingsEntry)
             com.stash.feature.settings.SettingsLibraryStorageScreen(
                 onBack = { navController.popBackStack() },
                 onNavigateToLibraryHealth = { navController.navigate(LibraryHealthRoute) },
@@ -449,7 +450,7 @@ private fun StashNavGraph(
         composable<SettingsAppearanceRoute> { backStackEntry ->
             val settingsEntry = remember(backStackEntry) { navController.getBackStackEntry(SettingsRoute) }
             val viewModel: com.stash.feature.settings.SettingsViewModel =
-                androidx.hilt.navigation.compose.hiltViewModel(settingsEntry)
+                androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel(settingsEntry)
             com.stash.feature.settings.SettingsAppearanceScreen(
                 onBack = { navController.popBackStack() },
                 viewModel = viewModel,
@@ -458,7 +459,7 @@ private fun StashNavGraph(
         composable<SettingsAboutRoute> { backStackEntry ->
             val settingsEntry = remember(backStackEntry) { navController.getBackStackEntry(SettingsRoute) }
             val viewModel: com.stash.feature.settings.SettingsViewModel =
-                androidx.hilt.navigation.compose.hiltViewModel(settingsEntry)
+                androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel(settingsEntry)
             com.stash.feature.settings.SettingsAboutScreen(
                 onBack = { navController.popBackStack() },
                 onNavigateToDiagnosticsPreview = { navController.navigate(DiagnosticsPreviewRoute) },
@@ -477,7 +478,7 @@ private fun StashNavGraph(
                     navController.getBackStackEntry(SettingsRoute)
                 }
                 val viewModel: com.stash.feature.settings.SettingsViewModel =
-                    androidx.hilt.navigation.compose.hiltViewModel(settingsEntry)
+                    androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel(settingsEntry)
                 com.stash.feature.settings.components.SquidWtfCaptchaScreen(
                     onCookieCaptured = viewModel::onSquidWtfCaptchaCookieChanged,
                     onClose = { navController.popBackStack() },
@@ -598,6 +599,12 @@ private fun StashNavGraph(
             )
         }
 
+        composable<LikesRoute> {
+            LikedSongsDetailScreen(
+                onBack = { navController.popBackStack() },
+                onSelectionModeChanged = onSelectionModeChanged,
+            )
+        }
         composable<LikedSongsDetailRoute> {
             LikedSongsDetailScreen(
                 onBack = { navController.popBackStack() },
@@ -724,6 +731,7 @@ private fun StashNavGraph(
             },
         ) {
             NowPlayingScreen(
+                onEqualizer = { navController.navigate(EqualizerRoute) { launchSingleTop = true } },
                 onDismiss = { navController.popBackStack() },
                 onNavigateToArtist = { id, name, avatar, focusAlbum ->
                     navController.navigate(SearchArtistRoute(id, name, avatar, focusAlbum))

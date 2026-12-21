@@ -62,7 +62,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stash.core.media.BulkPlayAction
 import com.stash.core.model.Track
@@ -209,6 +209,7 @@ fun LikedSongsDetailScreen(
                         key = { _, track -> track.id },
                     ) { index, track ->
                         DetailTrackRow(
+                            onToggleLike = viewModel::toggleLocalLike,
                             track = track,
                             trackNumber = index + 1,
                             isPlaying = track.id == state.currentlyPlayingTrackId,
