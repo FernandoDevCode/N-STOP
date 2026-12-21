@@ -452,6 +452,31 @@ class PlayerRepositorySearchPlayIdentityTest {
         coVerify(exactly = 0) { streamResolver.resolveVerifiedSpotifySearch(any(), any()) }
     }
 
+    @Test
+    fun `music search keeps the native route on first open and after queue serialization`() = runTest {
+        val id = "ABCDEFGHIJK"
+        val selected = item(id).copy(musicSearchSelection = true)
+        allowExact(selected, 321L)
+        val queued = slot<MediaItem>()
+        every { controller.setMediaItem(capture(queued)) } just Runs
+        val audio = stream(id).copy(videoId = id)
+        coEvery { streamResolver.musicAccess(id, prepare = true) } returns audio
+        coEvery { streamResolver.musicAccess(id) } returns audio
+        assertThat(repo.playExactSearchResult(selected)).isInstanceOf(StreamRoutingResult.Item::class.java)
+        val pick = requireNotNull(queued.captured.queueSelection())
+        assertThat(pick.musicSearchSelection).isTrue()
+        val uri = requireNotNull(queued.captured.localConfiguration).uri
+        assertThat(uri.queueSelection()).isEqualTo(pick)
+        assertThat(uri.toString()).doesNotContain("cdn.example")
+        assertThat(com.stash.core.media.streaming.resolveQueueAccess(
+            uri, trackDao, streamResolver, streamUrlCache,
+        )).isEqualTo(audio)
+        coVerify(exactly = 1) { streamResolver.musicAccess(id, prepare = true) }
+        coVerify(exactly = 1) { streamResolver.musicAccess(id) }
+        coVerify(exactly = 0) { streamResolver.resolveYouTubeRefresh(any()) }
+        coVerify(exactly = 0) { streamResolver.accessApproved(any()) }
+    }
+
     private fun allowExact(item: TrackItem, id: Long) {
         every { connectivity.isConnected() } returns true
         every { connectivity.isCellular() } returns false

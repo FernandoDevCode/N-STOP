@@ -313,26 +313,32 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
 
 @Composable fun VisualBottomBar(page: VisualPage, player: VisualPlayer?, actions: VisualActions,
     modifier: Modifier = Modifier, artwork: VisualArtwork = { url, size -> VisualCover(url, size) },
-    backgroundVisible: Boolean = true) {
+    backgroundVisible: Boolean = true,
+    onLiked: (() -> Unit)? = null,
+    likedSelected: Boolean = false) {
     Column(modifier.fillMaxWidth().then(if (backgroundVisible) Modifier.background(Brush.verticalGradient(listOf(if (LocalVisualDark.current) Color(0xE91A1A24) else VisualDesign.Surface, VisualDesign.Background))) else Modifier)) {
         player?.let { VisualMiniPlayer(it, actions, artwork) }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val density = LocalDensity.current
             val measurer = rememberTextMeasurer()
-            val availableLabelWidth = with(density) { ((maxWidth - 16.dp) / 5).roundToPx() }
+            val tabs = buildList<VisualPage?> {
+                addAll(VisualPage.entries)
+                if (onLiked != null) add(null)
+            }
+            val availableLabelWidth = with(density) { ((maxWidth - 16.dp) / tabs.size).roundToPx() }
             Row(Modifier.fillMaxWidth().height(VisualDesign.Size.Chrome).clipToBounds()
                 .then(if (backgroundVisible) Modifier.background(VisualDesign.navigationSurface()) else Modifier).padding(horizontal = VisualDesign.Space.Small)) {
-                listOf(VisualPage.Home, VisualPage.Explore, VisualPage.Radio, VisualPage.Search, VisualPage.Library).forEachIndexed { index, destination ->
-                    val selected = page == destination
-                    val label = listOf("Início", "Explorar", "Rádio", "Buscar", "Biblioteca")[index]
+                tabs.forEachIndexed { index, destination ->
+                    val selected = if (destination == null) likedSelected else !likedSelected && page == destination
+                    val label = listOf("Início", "Explorar", "Rádio", "Buscar", "Biblioteca", "Curtidas")[index]
                     val labelStyle = VisualDesign.NavigationLabel.copy(
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
                     val naturalWidth = measurer.measure(label, labelStyle, softWrap = false, maxLines = 1).size.width
                     val fit = if (naturalWidth <= availableLabelWidth) 1f
                         else ((availableLabelWidth - 1f) / naturalWidth).coerceIn(.1f, 1f)
-                    Column(Modifier.weight(1f).fillMaxHeight().testTag("visual-tab-${destination.name}").selectable(selected, role = Role.Tab,
+                    Column(Modifier.weight(1f).fillMaxHeight().testTag("visual-tab-${destination?.name ?: "Liked"}").selectable(selected, role = Role.Tab,
                         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                        indication = null) { actions.onPage(destination) }
+                        indication = null) { if (destination == null) onLiked?.invoke() else actions.onPage(destination) }
                         .padding(top = 7.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         // In dark themes the glyph itself emits light; do not clip the halo
                         // into a capsule. Keep the existing geometry and light-theme indicator.
@@ -341,7 +347,11 @@ typealias VisualArtwork = @Composable (String?, Modifier) -> Unit
                                 Modifier.background(VisualDesign.Ink.copy(alpha = .10f), RoundedCornerShape(12.dp))
                             else Modifier),
                             contentAlignment = Alignment.Center) {
-                            VisualNavigationIcon(destination, selected, Modifier.size(VisualDesign.Size.NavigationIcon))
+                            if (destination == null) {
+                                Icon(if (selected) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    null, Modifier.size(VisualDesign.Size.NavigationIcon),
+                                    tint = if (selected) VisualDesign.Ink else VisualDesign.Muted)
+                            } else VisualNavigationIcon(destination, selected, Modifier.size(VisualDesign.Size.NavigationIcon))
                         }
                         Text(label, maxLines = 1, softWrap = false,
                             style = labelStyle.copy(fontSize = 10.sp * fit),

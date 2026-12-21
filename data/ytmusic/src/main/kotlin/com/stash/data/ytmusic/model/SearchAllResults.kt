@@ -133,4 +133,24 @@ data class ArtistProfile(
     val monthlyAudienceText: String? = null,
     /** Optional YT Music playlist browse identity for the artist's full songs list. */
     val popularBrowseId: String? = null,
+    val extraShelves: List<ArtistShelf> = emptyList(),
 )
+
+@Serializable
+data class ArtistShelf(
+    val title: String,
+    val entries: List<ArtistShelfEntry>,
+    val browseId: String? = null,
+    val params: String? = null,
+)
+
+@Serializable
+data class ArtistShelfEntry(
+    val id: String,
+    val title: String,
+    val kind: Kind,
+    val subtitle: String? = null,
+    val thumbnail: String? = null,
+) {
+    enum class Kind { PLAYLIST, ALBUM, VIDEO }
+}

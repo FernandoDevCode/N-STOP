@@ -19,6 +19,14 @@ android {
 }
 
 dependencies {
+    // JVM 17 artifacts keep the Android host on compileSdk 35. Only common APIs are used.
+    implementation("com.github.MetrolistGroup.innertubex:innertubex-desktop:v0.13.1") {
+        exclude(group = "com.github.MetrolistGroup.quackjs")
+    }
+    implementation("io.ktor:ktor-client-cio:3.6.0")
+    implementation("io.ktor:ktor-client-content-negotiation:3.6.0")
+    implementation("io.ktor:ktor-serialization-kotlinx-json:3.6.0")
+    testImplementation("io.ktor:ktor-client-mock:3.6.0")
     implementation(project(":core:model"))
     implementation(project(":core:common"))
     implementation(project(":core:network"))

@@ -514,6 +514,18 @@ class YTMusicApiClient @Inject constructor(
     suspend fun searchCanonicalMatch(artist: String, title: String): CanonicalMatch? =
         innerTubeClient.searchCanonicalMatch(artist, title)
 
+    /** Interactive search only. Recording matching and imports keep their independent evidence. */
+    suspend fun searchMusicPage(
+        query: String,
+        filter: MusicSearchFilter?,
+        continuation: String? = null,
+    ): MusicSearchPage = withContext(Dispatchers.Default) {
+        innerTubeClient.music.search(query, filter, continuation)
+    }
+
+    suspend fun musicAudio(videoId: String, saveData: Boolean, prepare: Boolean, renew: Boolean): MusicAudio =
+        innerTubeClient.music.audio(videoId, saveData, prepare, renew)
+
     suspend fun searchCatalog(query: String): List<YTMusicCatalogItem> = withContext(Dispatchers.Default) {
         val outcome = innerTubeClient.searchCatalogWithStatus(query)
         val response = outcome.body ?: throw SearchUnavailableException(outcome.statusCode)
@@ -732,6 +744,7 @@ class YTMusicApiClient @Inject constructor(
         var albums = emptyList<AlbumSummary>()
         var singles = emptyList<AlbumSummary>()
         var related = emptyList<ArtistSummary>()
+        val extraShelves = mutableListOf<com.stash.data.ytmusic.model.ArtistShelf>()
 
         // YT Music caps the artist-page carousels at ~10 items. When the
         // artist has more, the carousel header carries a "More" button
@@ -765,7 +778,7 @@ class YTMusicApiClient @Inject constructor(
                 )?.firstArray()?.firstOrNull()?.asObject()
                     ?.get("text")?.asString().orEmpty()
                 when {
-                    title.equals("Albums", ignoreCase = true) -> {
+                    title.equals("Albums", true) || title.equals("Álbuns", true) -> {
                         albums = parseAlbumsCarousel(carousel)
                         albumsMore = parseCarouselMore(carousel)
                     }
@@ -782,12 +795,14 @@ class YTMusicApiClient @Inject constructor(
                             singlesMore = parseCarouselMore(carousel)
                         }
                     }
-                    title.contains("Fans also like", ignoreCase = true) ->
-                        related = parseArtistsCarousel(carousel)
-                    // Surface locale regressions (e.g. a translated "Albumes"
-                    // or a new shelf we don't dispatch yet) in logs instead of
-                    // silently producing an empty shelf.
-                    else -> Log.d(TAG, "getArtist: unknown carousel '$title' — skipped")
+                    else -> {
+                        // Related artist cards expose channel IDs regardless of the response language.
+                        val channels = parseArtistsCarousel(carousel).filter {
+                            it.id.startsWith("UC") && it.id != normalized
+                        }
+                        if (channels.isNotEmpty()) related = (related + channels).distinctBy { it.id }
+                        parseArtistShelf(title, carousel)?.let { extraShelves.add(it) }
+                    }
                 }
             }
         }
@@ -836,6 +851,7 @@ class YTMusicApiClient @Inject constructor(
             albums = albums,
             singles = singles,
             related = related,
+            extraShelves = extraShelves,
             monthlyAudienceText = monthlyAudienceText,
             popularBrowseId = popularBrowseId,
         )

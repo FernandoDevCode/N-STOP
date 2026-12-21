@@ -2,6 +2,8 @@ package com.stash.data.ytmusic
 
 import com.stash.data.ytmusic.model.AlbumSummary
 import com.stash.data.ytmusic.model.ArtistSummary
+import com.stash.data.ytmusic.model.ArtistShelf
+import com.stash.data.ytmusic.model.ArtistShelfEntry
 import com.stash.data.ytmusic.model.TrackSummary
 import kotlinx.serialization.json.JsonObject
 
@@ -233,4 +235,40 @@ internal fun parseArtistsCarousel(carousel: JsonObject): List<ArtistSummary> {
 
         ArtistSummary(id = id, name = name, avatarUrl = avatarUrl)
     }
+}
+
+private val artistPlaylistId = Regex("VL[A-Za-z0-9_-]{2,250}")
+
+/** Preserve server order and keep equal headings separate. Only expose known destinations. */
+internal fun parseArtistShelf(title: String, shelf: JsonObject): ArtistShelf? {
+    if (title.isBlank()) return null
+    val rows = shelf["contents"]?.asArray() ?: return null
+    val entries = rows.mapNotNull { row ->
+        val card = row.asObject()?.get("musicTwoRowItemRenderer")?.asObject() ?: return@mapNotNull null
+        fun label(field: String) = card.navigatePath(field, "runs")?.asArray()
+            ?.joinToString("") { it.asObject()?.get("text")?.asString().orEmpty() }
+            ?.trim()?.takeIf { it.isNotEmpty() }
+        val name = label("title") ?: return@mapNotNull null
+        val target = card["navigationEndpoint"]?.asObject() ?: return@mapNotNull null
+        val browse = target.navigatePath("browseEndpoint", "browseId")?.asString()
+        val watch = target["watchEndpoint"]?.asObject()
+        val video = watch?.get("videoId")?.asString()
+        val type = watch?.navigatePath("watchEndpointMusicSupportedConfigs", "watchEndpointMusicConfig",
+            "musicVideoType")?.asString()
+        val (id, kind) = when {
+            browse != null && artistPlaylistId.matches(browse) &&
+                !browse.startsWith("VLRD") -> browse to ArtistShelfEntry.Kind.PLAYLIST
+            browse != null && browse.startsWith("MPRE") -> browse to ArtistShelfEntry.Kind.ALBUM
+            video != null && com.stash.core.model.YouTubeVideoId.isValid(video) &&
+                (type == "MUSIC_VIDEO_TYPE_OMV" || type == "MUSIC_VIDEO_TYPE_UGC") ->
+                    video to ArtistShelfEntry.Kind.VIDEO
+            else -> return@mapNotNull null
+        }
+        val image = card.navigatePath("thumbnailRenderer", "musicThumbnailRenderer", "thumbnail", "thumbnails")
+            ?.asArray()?.lastOrNull()?.asObject()?.get("url")?.asString()
+        ArtistShelfEntry(id, name, kind, label("subtitle"), image)
+    }.distinctBy { it.kind to it.id }
+    if (entries.isEmpty()) return null
+    val more = parseCarouselMore(shelf)
+    return ArtistShelf(title, entries, more?.browseId, more?.params)
 }

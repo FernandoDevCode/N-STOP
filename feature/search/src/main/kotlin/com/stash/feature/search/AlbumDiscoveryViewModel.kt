@@ -423,6 +423,7 @@ class AlbumDiscoveryViewModel @Inject constructor(
                 durationMs = (t.durationSeconds * 1000L).toLong(),
                 albumArtUrl = t.thumbnailUrl ?: albumArt,
                 youtubeId = if (qobuz) null else t.videoId,
+                musicSearchSelection = !qobuz,
                 source = com.stash.core.model.MusicSource.YOUTUBE,
                 isStreamable = true,
             )

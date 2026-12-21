@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.MoreVert
@@ -99,8 +101,9 @@ fun TrackListItem(
     showMoreButton: Boolean = false,
     /** Library-only visual treatment; other callers keep their existing layout. */
     libraryAppearance: Boolean = false,
+    onToggleLike: ((Track) -> Unit)? = null,
 ) {
-    val hasMoreButton = !selectionActive && showMoreButton && onMoreClick != null
+    val hasMoreButton = !selectionActive && ((showMoreButton && onMoreClick != null) || onToggleLike != null)
     // Inside a TrackRowFitScope the list shares one width reading and one text measurer; on its own
     // the row reads its width with BoxWithConstraints. Either way the optional decoration (source
     // labels, Hi-Res qualifier) steps aside before it squeezes the title to "…". See [decideTrackRowFit].
@@ -110,7 +113,7 @@ fun TrackListItem(
             track, environment.rowWidth, environment.measurer, isPlaying, isResolving, selectionActive, hasMoreButton, libraryAppearance,
         )
         TrackListItemRow(
-            track, onClick, modifier, isPlaying, onMoreClick, onLongPress, isResolving, selectionActive, selected, showMoreButton, fit, libraryAppearance,
+            track, onClick, modifier, isPlaying, onMoreClick, onLongPress, isResolving, selectionActive, selected, showMoreButton, fit, libraryAppearance, onToggleLike,
         )
     } else {
         BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
@@ -118,7 +121,7 @@ fun TrackListItem(
                 track, maxWidth, rememberTextMeasurer(), isPlaying, isResolving, selectionActive, hasMoreButton, libraryAppearance,
             )
             TrackListItemRow(
-                track, onClick, Modifier, isPlaying, onMoreClick, onLongPress, isResolving, selectionActive, selected, showMoreButton, fit, libraryAppearance,
+                track, onClick, Modifier, isPlaying, onMoreClick, onLongPress, isResolving, selectionActive, selected, showMoreButton, fit, libraryAppearance, onToggleLike,
             )
         }
     }
@@ -140,6 +143,7 @@ private fun TrackListItemRow(
     showMoreButton: Boolean,
     fit: TrackRowFit,
     libraryAppearance: Boolean,
+    onToggleLike: ((Track) -> Unit)?,
 ) {
     val haptic = LocalHapticFeedback.current
     val optionsLabel = stringResource(R.string.sonora_track_options)
@@ -325,6 +329,7 @@ private fun TrackListItemRow(
         if (!libraryAppearance) SourceIndicator(source = track.source, showLabel = fit.showSourceLabels)
 
         // -- Overflow menu (only when not selecting) --
+        if (!selectionActive && onToggleLike != null) LibraryRowHeart(track, onToggleLike)
         if (!selectionActive && showMoreButton && onMoreClick != null) {
             IconButton(onClick = onMoreClick, modifier = Modifier.size(MoreButtonSize)) {
                 Icon(
@@ -392,5 +397,21 @@ fun formatDuration(ms: Long): String {
         "%d:%02d:%02d".format(hours, minutes, seconds)
     } else {
         "%d:%02d".format(minutes, seconds)
+    }
+}
+
+@Composable
+internal fun LibraryRowHeart(track: Track, toggle: (Track) -> Unit) {
+    val liked = track.isLikedInSonora
+    IconButton(onClick = { toggle(track) }) {
+        Icon(
+            if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+            contentDescription = when {
+                track.importedLiked && track.stashLikedAt == null -> "Curtida importada"
+                liked -> "Remover das curtidas do Sonora"
+                else -> "Curtir no Sonora"
+            },
+            modifier = Modifier.size(20.dp),
+        )
     }
 }

@@ -236,7 +236,8 @@ class LazyResolvingDataSource(
         return blocking {
             val selected = uri.queueTarget(trackDao) ?: return@blocking null
             if (!selected.accepts(video)) return@blocking null
-            val result = resolver.renew(video, stream.url, stream.saveData) ?: return@blocking null
+            val result = if (selected.music) resolver.musicAccess(video, rejected = stream.url, variant = stream.saveData)
+                else resolver.renew(video, stream.url, stream.saveData) ?: return@blocking null
             if (!result.continues(video, stream.url) || !stream.isSameFileAs(result)) return@blocking null
             val current = uri.queueTarget(trackDao) ?: return@blocking null
             if (!current.accepts(video)) return@blocking null
@@ -278,7 +279,7 @@ class LazyResolvingDataSource(
     }
 }
 
-private data class QueueTarget(val row: TrackEntity, val pinnedVideo: String?, val privateAccess: Boolean) {
+private data class QueueTarget(val row: TrackEntity, val pinnedVideo: String?, val privateAccess: Boolean, val music: Boolean = false) {
     fun accepts(video: String): Boolean = (pinnedVideo ?: row.knownRecordingVideoId()) == video
 }
 
@@ -296,7 +297,7 @@ private suspend fun Uri.queueTarget(dao: TrackDao): QueueTarget? {
     if (hasQueueSelection()) {
         val pick = queueSelection() ?: return null
         val selected = pick.restore(id, row) ?: return null
-        return QueueTarget(selected, pick.video, true)
+        return QueueTarget(selected, pick.video, true, pick.musicSearchSelection)
     }
     if (row != null && !override) {
         if (spotify != null && row.spotifyUri != spotify) return null
@@ -324,13 +325,14 @@ internal suspend fun resolveQueueAccess(
 ): StreamUrl? {
     val selection = uri.queueTarget(dao) ?: return null
     val row = selection.row
-    if (prefetch && !row.isStreamable && row.isStreamableCheckedAt != null && !row.isDownloaded) return null
+    if (prefetch && !selection.music && !row.isStreamable && row.isStreamableCheckedAt != null && !row.isDownloaded) return null
     val expected = selection.pinnedVideo ?: row.knownRecordingVideoId()
     val cached = if (!selection.privateAccess) cache.lookup(row) else null
     val result = cached?.takeIf {
         minimumLifetimeMs == 0L || it.expiresAtMs > System.currentTimeMillis() + minimumLifetimeMs
     } ?: (
-        if (selection.pinnedVideo != null) resolver.accessApproved(selection.pinnedVideo)
+        if (selection.music) resolver.musicAccess(requireNotNull(selection.pinnedVideo), prepare = prefetch)
+        else if (selection.pinnedVideo != null) resolver.accessApproved(selection.pinnedVideo)
         else resolver.resolve(row, allowYouTube = true, allowYtDlp = true)
     ) ?: return null
     currentCoroutineContext().ensureActive()

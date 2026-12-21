@@ -61,6 +61,7 @@ internal fun PlayerV7Menu(
     onAction: (NowPlayingAction) -> Unit,
     onTimer: () -> Unit,
     onAudio: () -> Unit,
+    onEqualizer: () -> Unit,
     showTrigger: Boolean = true,
     onClassicPlayer: (() -> Unit)? = null,
 ) {
@@ -86,6 +87,7 @@ internal fun PlayerV7Menu(
             if (NowPlayingAction.QUEUE in actions) item(stringResource(R.string.v7_queue), actionVisual(NowPlayingAction.QUEUE, visualState).icon) { onAction(NowPlayingAction.QUEUE) }
             item(stringResource(R.string.v7_timer), Icons.Default.Timer, click = onTimer)
             item(stringResource(R.string.v7_audio), Icons.Outlined.GraphicEq, click = onAudio)
+            item(stringResource(R.string.sonora_equalizer_shortcut), Icons.Default.Settings, click = onEqualizer)
             val primary = listOf(NowPlayingAction.LISTEN_TOGETHER, NowPlayingAction.SHARE)
             primary.filter { it in actions }.forEach { action ->
                 val visual = actionVisual(action, visualState)
