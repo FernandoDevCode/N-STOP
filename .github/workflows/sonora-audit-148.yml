@@ -6,57 +6,103 @@ permissions:
   contents: read
   actions: read
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 38
+  upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - label: release
-            ref: 2ac49f7872555ee520aebceec4df1d8abee8d488
-            jdk: 21
-          - label: lint
-            ref: 2ac49f7872555ee520aebceec4df1d8abee8d488
-            jdk: 21
-    name: Inspect ${{ matrix.label }}
+        api: [26, 35]
+    name: Upgrade API ${{ matrix.api }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
         with:
-          ref: ${{ matrix.ref }}
-          persist-credentials: false
-      - uses: actions/setup-java@v5
+          name: stash-debug-apk
+          path: before
+          github-token: ${{ github.token }}
+          run-id: 50797771075
+      - uses: actions/download-artifact@v7
         with:
-          distribution: temurin
-          java-version: ${{ matrix.jdk }}
-      - uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-read-only: true
-      - run: chmod +x gradlew && mkdir -p audit
-      - name: Assemble release without credentials
-        if: matrix.label == 'release'
+          name: stash-debug-apk
+          path: after
+          github-token: ${{ github.token }}
+          run-id: 50821122467
+      - name: Start emulator
         run: |
-          ./gradlew :app:assembleRelease --max-workers=2 --no-daemon '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8'
-      - name: Check release manifest
-        if: matrix.label == 'release'
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          ls -l /dev/kvm
+          if test -e /dev/kvm && ! test -w /dev/kvm; then sudo chown "$(id -un)" /dev/kvm; fi
+          image="system-images;android-${{ matrix.api }};google_apis;x86_64"
+          sdkmanager "platform-tools" "emulator" "$image" > sdk.log || (tail -c 700 sdk.log && exit 1)
+          echo no | avdmanager create avd -n sonora -k "$image" --device pixel
+          df -h .
+          avdmanager list avd
+          dir=$(avdmanager list avd | awk '/Path:/{print $2;exit}')
+          test -n "$dir"
+          export ANDROID_AVD_HOME=$(dirname "$dir")
+          ls -lh "$ANDROID_AVD_HOME"
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+          sed -i -e '/^disk.dataPartition.size/d' -e '/^hw.ramSize/d' "$dir/config.ini"
+          echo disk.dataPartition.size=2560M >> "$dir/config.ini"
+          sed -i '/^hw.lcd/d' "$dir/config.ini"
+          echo hw.lcd.width=720 >> "$dir/config.ini"
+          echo hw.lcd.height=1280 >> "$dir/config.ini"
+          echo hw.lcd.density=300 >> "$dir/config.ini"
+          echo hw.ramSize=2048 >> "$dir/config.ini"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          "$ANDROID_HOME/emulator/emulator" -avd sonora -no-window -noaudio -no-boot-anim -no-snapshot -gpu software -feature -Vulkan -no-metrics -cores 2 -camera-back none -camera-front none -partition-size 2560 > emulator.log 2>&1 &
+          pid=$!
+          sleep 12
+          kill -0 "$pid" || (tail -80 emulator.log && exit 1)
+          adb devices
+          timeout 240 adb wait-for-device || (tail -60 emulator.log && exit 1)
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
+          sleep 15
+          adb shell wm size 720x1280
+          adb shell wm density 300
+          adb shell input keyevent 82
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+      - name: Verify upgrade and launch
         run: |
-          ls -lh app/build/outputs/apk/release
-          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
-          "$aapt" dump badging app/build/outputs/apk/release/*.apk > audit/release.txt
-          grep -E '^(package:|sdkVersion:|targetSdkVersion:|native-code:)' audit/release.txt
-      - name: Inspect lint
-        if: matrix.label == 'lint'
-        run: ./gradlew :app:lintRelease --continue --max-workers=2 --no-daemon '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8'
-      - name: Collect findings
-        if: always()
+          pkg=com.stash.app.debug
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard || true
+          adb shell settings put system screen_off_timeout 600000
+          for stage in before after; do
+            echo "$stage"
+            timeout 5 adb logcat -c || true
+            timeout 100 adb install -r "$stage/app-debug.apk"
+            if [ "${{ matrix.api }}" -eq 26 ] && [ "$stage" = before ]; then continue; fi
+            if [ "${{ matrix.api }}" -ge 33 ]; then
+              adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+            fi
+            component="$pkg/com.stash.app.MainActivity"
+            echo "$component"
+            timeout 35 adb shell am start -S -n "$component"
+            sleep 24
+            adb shell dumpsys activity activities | grep -iE 'mResumedActivity|topResumedActivity' | head -3 || true
+            timeout 10 adb exec-out screencap -p > "$stage.png"
+            timeout 5 adb logcat -b crash -d | head -80 || true
+            adb shell pidof "$pkg"
+            adb shell dumpsys activity activities | grep -iE "(mResumedActivity|topResumedActivity).*$pkg/" | head -1 | grep -F "$pkg/"
+            adb shell am force-stop "$pkg"
+          done
+          timeout 35 adb shell am start -S -n "$component"
+          sleep 15
+          adb shell pidof "$pkg"
+      - if: failure()
         run: |
-          mkdir -p audit
-          cp app/build/reports/lint-results-release.* audit/ || true
-          git status --short core/data/schemas
-          git diff --stat core/data/schemas
+          df -h .
+          free -h
+          tail -35 emulator.log || true
+          timeout 6 adb logcat -b crash -d | tail -75 || true
       - if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: audit-${{ matrix.label }}
-          path: audit/
+          name: launch-${{ matrix.api }}
+          path: '*.png'
           retention-days: 3
