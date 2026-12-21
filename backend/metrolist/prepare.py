@@ -46,3 +46,17 @@ model = ROOT / "core/model/src/main/kotlin/com/stash/core/model"
 for ui_type in ("PlayerState", "Track", "MusicSource", "PlaybackSource"):
     shutil.copyfile(model / (ui_type + ".kt"), src / "main/kotlin/com/sonora/music" / (ui_type + ".kt"))
 shutil.copyfile(ROOT / "backend/metrolist/VisibleQueue.kt", src / "main/kotlin/com/sonora/music/VisibleQueue.kt")
+
+# Debug only. Report the native failure category without session, URL or song data.
+reporter = src / "debug/kotlin/com/metrolist/android/playback/PlaybackErrorReporter.kt"
+debug = reporter.read_text()
+stub = "context: PlaybackErrorContext,\n    ) = Unit"
+if debug.count(stub) != 1:
+    raise SystemExit("Unexpected debug playback reporter")
+reporter.write_text(debug.replace(stub, """context: PlaybackErrorContext,
+    ) {
+        val failure = generateSequence(error) { it.cause }.take(12)
+            .filterIsInstance<com.metrolist.innertubex.extraction.StreamResolveException>()
+            .firstOrNull()
+        android.util.Log.i("GuestAudio", "NATIVE_REASON_" + (failure?.reason?.name ?: "OTHER"))
+    }"""))

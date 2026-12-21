@@ -118,4 +118,5 @@ jobs:
       - if: failure()
         run: |
           adb logcat -b crash -d | grep -E 'FATAL EXCEPTION|Caused by:|at com.sonora.music' | cut -d: -f1-4 | tail -20 || true
+          adb logcat -d -s GuestAudio:I | grep -Eo 'NATIVE_REASON_[A-Z_]+' | sort | uniq -c || true
           adb logcat -d | grep -Eo 'LOGIN_REQUIRED|AGE_CHECK_REQUIRED|UNPLAYABLE|NETWORK_ERROR|[[:alnum:].]+Exception' | sort | uniq -c | tail -25 || true
