@@ -109,7 +109,7 @@ android {
     defaultConfig {
         applicationId = "com.stash.app"
         minSdk = libs.versions.minSdk.get().toInt()
-        targetSdk = 35
+        targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 250
         versionName = "0.9.214-sonora-recentes-artistas"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -204,7 +204,7 @@ android {
 
 
 dependencies {
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     implementation(project(":core:ui"))
     implementation(project(":core:model"))

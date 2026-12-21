@@ -47,19 +47,19 @@ dependencies {
     implementation(libs.media3.database)
     implementation(libs.kotlinx.coroutines.guava)
 
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
     // Stage-3 integration captures exercise the actual Home and compact transport together.
     testImplementation(project(":feature:nowplaying"))
     testImplementation(project(":feature:library"))
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.truth)
     // Matches the test harness in :feature:library — see MixOfflineTapGuardTest.
-    testImplementation("org.mockito:mockito-core:5.14.2")
-    testImplementation("org.mockito.kotlin:mockito-kotlin:5.4.0")
+    testImplementation(libs.mockito.core)
+    testImplementation(libs.mockito.kotlin)
     testImplementation(platform(libs.compose.bom))
-    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.robolectric)
-    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    debugImplementation(libs.compose.ui.test.manifest)
 }
 
 // Native Robolectric/Compose screenshot tests run in a separate JVM. Keep the

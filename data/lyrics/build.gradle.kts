@@ -44,9 +44,9 @@ dependencies {
     ksp(libs.hilt.work.compiler)
     // SAF support for the upcoming sidecar writer (Task 7) — writing .lrc /
     // .txt files alongside downloads in a user-chosen tree.
-    implementation("androidx.documentfile:documentfile:1.0.1")
+    implementation(libs.androidx.documentfile)
 
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
     testImplementation(libs.truth)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.mockk)

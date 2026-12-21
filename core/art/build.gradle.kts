@@ -37,5 +37,5 @@ androidComponents.onVariants { variant ->
 dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
 }

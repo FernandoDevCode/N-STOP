@@ -19,11 +19,11 @@ dependencies {
     // main classpath (added by stash.compose.library), so re-apply it here to
     // version-align compose-runtime + runtime-saveable on the test classpath.
     testImplementation(platform(libs.compose.bom))
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
     testImplementation(libs.truth)
     testImplementation(libs.kotlinx.coroutines.test)
     // ArtSizeInterceptorTest builds real Coil ImageRequests, which need a (mocked) Context.
     testImplementation(libs.mockk)
     testImplementation(libs.compose.runtime)
-    testImplementation("androidx.compose.runtime:runtime-saveable")
+    testImplementation(libs.compose.runtime.saveable)
 }

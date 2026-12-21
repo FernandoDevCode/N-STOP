@@ -37,7 +37,7 @@ dependencies {
     implementation(project(":data:download"))
     implementation(project(":data:spotify"))
     implementation(libs.activity.compose)
-    implementation("androidx.webkit:webkit:1.12.1")
+    implementation(libs.androidx.webkit)
     implementation(project(":data:ytmusic"))
     implementation(libs.compose.material.icons.extended)
     implementation(libs.coil.compose)
@@ -50,18 +50,18 @@ dependencies {
     // Recent-searches persistence (RecentSearchesStore).
     implementation(libs.datastore.preferences)
 
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
-    testImplementation("app.cash.turbine:turbine:1.1.0")
-    testImplementation("org.mockito:mockito-core:5.14.2")
-    testImplementation("org.mockito.kotlin:mockito-kotlin:5.4.0")
+    testImplementation(libs.turbine)
+    testImplementation(libs.mockito.core)
+    testImplementation(libs.mockito.kotlin)
     testImplementation(libs.truth)
     // Robolectric — Android env for the DataStore-backed RecentSearchesStoreTest.
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(platform(libs.compose.bom))
-    testImplementation("androidx.compose.ui:ui-test-junit4")
-    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
     // AlbumRegionFallbackWiringTest hands the real YTMusicApiClient InnerTube JSON.
     testImplementation(libs.kotlinx.serialization.json)
 }

@@ -17,6 +17,8 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
                     }
                 }
 
+                // Use the app's runtime target for library tests, independently of compileSdk.
+                testOptions.targetSdk = versions.findVersion("targetSdk").get().requiredVersion.toInt()
                 defaultConfig {
                     minSdk = versions.findVersion("minSdk").get().requiredVersion.toInt()
                     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

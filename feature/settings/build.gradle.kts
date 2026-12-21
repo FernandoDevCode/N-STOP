@@ -35,7 +35,7 @@ dependencies {
     implementation(libs.camera.view)
     implementation(libs.zxing.core)
 
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.truth)
     testImplementation(libs.mockk)
