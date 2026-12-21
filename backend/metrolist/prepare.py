@@ -41,11 +41,11 @@ for variant, name in [("main", "SonoraMusic.kt"), ("test", "SonoraMusicTest.kt")
 # Reuse the Sonora presentation contract, never the old search or player implementation.
 ui = ROOT / "feature/search/src/main/kotlin/com/stash/feature/search/contract/SearchContractModels.kt"
 shutil.copyfile(ui, src / "main/kotlin/com/sonora/music/SearchContractModels.kt")
-shutil.copyfile(ROOT / "backend/metrolist/MusicSearchRows.kt", src / "main/kotlin/com/sonora/music/MusicSearchRows.kt")
+shutil.copyfile(ROOT / "feature/search/src/main/kotlin/com/stash/feature/search/MusicSearchRows.kt", src / "main/kotlin/com/sonora/music/MusicSearchRows.kt")
 model = ROOT / "core/model/src/main/kotlin/com/stash/core/model"
 for ui_type in ("PlayerState", "Track", "MusicSource", "PlaybackSource"):
     shutil.copyfile(model / (ui_type + ".kt"), src / "main/kotlin/com/sonora/music" / (ui_type + ".kt"))
-shutil.copyfile(ROOT / "backend/metrolist/VisibleQueue.kt", src / "main/kotlin/com/sonora/music/VisibleQueue.kt")
+shutil.copyfile(ROOT / "core/media/src/main/kotlin/com/stash/core/media/VisibleQueue.kt", src / "main/kotlin/com/sonora/music/VisibleQueue.kt")
 
 # Debug only. Report the native failure category without session, URL or song data.
 reporter = src / "debug/kotlin/com/metrolist/android/playback/PlaybackErrorReporter.kt"

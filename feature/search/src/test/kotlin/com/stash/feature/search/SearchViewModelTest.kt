@@ -1,5 +1,8 @@
 package com.stash.feature.search
 
+import com.sonora.music.MusicPage
+import com.sonora.music.MusicTab
+
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -278,27 +281,23 @@ class SearchViewModelTest {
 
     @Test
     fun nativeFactoryUsesOneMusicQueryAndKeepsWebIdle() = runTest {
-        val music = mock<com.stash.data.ytmusic.YTMusicApiClient>()
+        val music = mock<com.stash.core.media.NativeCatalog>()
         val dao = mock<com.stash.core.data.db.dao.TrackDao>()
         whenever(dao.getLikedSearchMetadata()).thenReturn(emptyList())
-        val song = YTMusicCatalogItem(YTMusicCatalogItem.Kind.TRACK, "ABCDEFGHIJK", "Track (Live)",
-            "Artist & Guest", null, 123456, true, 0)
-        val clip = song.copy(id = "ABCDEFGHIJL", kind = YTMusicCatalogItem.Kind.VIDEO)
-        val conflict = song.copy(id = "ABCDEFGHIJM",
-            audioProvenance = com.stash.data.ytmusic.AudioProvenance.CONFLICTING_CONTENT)
-        whenever(music.searchMusicPage("track live", null, null)).thenReturn(
-            MusicSearchPage(listOf(clip, song.copy(id = clip.id), conflict, song), null)
-        )
-        whenever(music.searchMusicPage("track live", MusicSearchFilter.SONG, null)).thenReturn(
-            MusicSearchPage(listOf(song), null)
-        )
-        whenever(music.searchMusicPage("only clips", null, null)).thenReturn(MusicSearchPage(listOf(clip), null))
+        val song = com.metrolist.shared.model.SongItem("ABCDEFGHIJK", "Track (Live)", null,
+            emptyList(), null, musicVideoType = "MUSIC_VIDEO_TYPE_ATV")
+        val clip = song.copy(id = "ABCDEFGHIJL", musicVideoType = "MUSIC_VIDEO_TYPE_OMV")
+        val conflict = song.copy(id = "ABCDEFGHIJM")
+        whenever(music.search("track live", MusicTab.ALL, null)).thenReturn(
+            MusicPage(listOf(clip, song.copy(id = clip.id), conflict, song), null))
+        whenever(music.search("track live", MusicTab.SONGS, null)).thenReturn(MusicPage(listOf(song), null))
+        whenever(music.search("only clips", MusicTab.ALL, null)).thenReturn(MusicPage(listOf(clip), null))
         val factory = UniversalSearchSessionFactory(okhttp3.OkHttpClient(), mock(), history(), music, dao)
         val session = factory.open(backgroundScope, {}, {}, { _, _ -> })
         session.onQueryChanged("track  live")
         advanceTimeBy(300)
         runCurrent()
-        verify(music).searchMusicPage("track live", null, null)
+        verify(music).search("track live", MusicTab.ALL, null)
         val state = session.state.value
         assertEquals(YOUTUBE_MUSIC, state.selection.musicCatalog)
         assertEquals(setOf(song.id, clip.id, conflict.id), state.orderedResults.map { it.identity.catalogId }.toSet())
@@ -307,8 +306,8 @@ class SearchViewModelTest {
         assertEquals(com.stash.feature.search.contract.SourceSearchState.Idle, state.sourceStates[CatalogSource.SPOTIFY])
         session.onMusicCategoryRequested(state.generation, SearchResultType.TRACK)
         runCurrent()
-        verify(music).searchMusicPage("track live", MusicSearchFilter.SONG, null)
-        assertEquals(song.toUniversalSearchResult(), session.state.value.orderedResults.single())
+        verify(music).search("track live", MusicTab.SONGS, null)
+        assertEquals(song.id, session.state.value.orderedResults.single().identity.catalogId)
         assertEquals(com.stash.feature.search.contract.SourceSearchState.Idle, session.state.value.sourceStates[YOUTUBE])
         session.onQueryChanged("only clips")
         advanceTimeBy(300)

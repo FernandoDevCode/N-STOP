@@ -8,8 +8,8 @@ import com.stash.core.data.artistphotos.SelectedArtistPhotoRepository
 import com.stash.core.media.PlayerRepository
 import com.stash.core.model.TrackItem
 import com.stash.data.ytmusic.model.AlbumSummary
-import com.stash.data.ytmusic.YTMusicApiClient
-import com.stash.feature.search.engine.spotifySearchTarget
+import com.stash.core.media.NativeCatalog
+import com.sonora.music.MusicTab
 import com.stash.feature.search.contract.CatalogIdentity
 import com.stash.feature.search.contract.CatalogSource
 import com.stash.feature.search.contract.RecentSearchItem
@@ -39,7 +39,7 @@ class SearchViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     artistPhotos: SelectedArtistPhotoRepository,
     private val player: PlayerRepository,
-    private val music: YTMusicApiClient? = null,
+    private val music: NativeCatalog? = null,
 ) : ViewModel() {
     internal val selectedArtistPhotos = artistPhotos.photos
     private val openedSession = MutableStateFlow<UniversalSearchSession?>(null)
@@ -75,7 +75,10 @@ class SearchViewModel @Inject constructor(
         if (result.identity.source == CatalogSource.SPOTIFY) {
             runResultAction(result, R.string.universal_search_details_failed) { generation ->
                 val query = listOfNotNull(result.title, result.subtitle).joinToString(" ")
-                val candidate = music?.searchCatalog(query)?.let { spotifySearchTarget(result, it) }
+                val tab = if (result.type == SearchResultType.ARTIST) MusicTab.ARTISTS else MusicTab.ALBUMS
+                val candidate = music?.search(query, tab, null)?.items?.singleOrNull {
+                    it.title.equals(result.title, ignoreCase = true)
+                }
                 val identity = candidate?.let { CatalogIdentity(CatalogSource.YOUTUBE_MUSIC, it.id) }
                 val destination = identity?.let {
                     searchDestination(it, result.type, result.title, result.subtitle, result.artworkUrl)

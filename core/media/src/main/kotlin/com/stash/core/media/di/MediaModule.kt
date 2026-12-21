@@ -6,7 +6,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStore
 import com.stash.core.data.diagnostics.DiagnosticsContributor
 import com.stash.core.media.PlayerRepository
-import com.stash.core.media.PlayerRepositoryImpl
+import com.stash.core.media.MusicPlayer
 import com.stash.core.media.diagnostics.PlaybackDiagnosticsContributor
 import com.stash.core.media.equalizer.EqStore
 import com.stash.core.media.equalizer.LegacyEqualizerStore
@@ -45,7 +45,7 @@ abstract class MediaModule {
 
     @Binds
     @Singleton
-    abstract fun bindPlayerRepository(impl: PlayerRepositoryImpl): PlayerRepository
+    abstract fun bindPlayerRepository(impl: MusicPlayer): PlayerRepository
 
     // ------------------------------------------------------------------
     // EQ rebuild — Task 11 (additive only; legacy EqualizerManager untouched)

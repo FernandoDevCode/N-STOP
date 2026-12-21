@@ -1,8 +1,9 @@
 package com.stash.feature.search.engine
 
 import android.util.Log
-import com.stash.data.ytmusic.MusicSearchFilter
-import com.stash.data.ytmusic.YTMusicApiClient
+import com.sonora.music.MusicTab
+import com.sonora.music.MusicSearchRows
+import com.stash.core.media.NativeCatalog
 import com.stash.core.model.MusicEngineTrace
 import com.stash.core.model.MusicEngineTrace.Outcome
 import com.stash.core.model.MusicEngineTrace.Source
@@ -48,7 +49,7 @@ class UniversalSearchSessionFactory @Inject internal constructor(
     http: OkHttpClient,
     private val preferences: SearchSourcePreferences,
     private val history: UniversalSearchHistory,
-    private val music: YTMusicApiClient,
+    private val music: NativeCatalog,
     private val trackDao: TrackDao,
 ) {
     private val youtube = YouTubeWebSearchClient(http)
@@ -63,21 +64,24 @@ class UniversalSearchSessionFactory @Inject internal constructor(
     ): UniversalSearchSession {
         val session = UniversalSearchSession(
             scope, mapOf(CatalogSource.YOUTUBE_MUSIC to { query ->
-                music.searchMusicPage(query, null).items.musicSearchResults()
+                MusicSearchRows.from(query, 0, music.search(query, MusicTab.ALL, null)).state.orderedResults
             }),
             SearchSourceSelection.Default, preferences::save, history,
             onNavigate, onOpenRecent, play = onPlay, webTimeoutMs = 30_000,
             filtered = { query, type, cursor ->
                 val filter = when (type) {
-                    SearchResultType.TRACK -> MusicSearchFilter.SONG
-                    SearchResultType.ARTIST -> MusicSearchFilter.ARTIST
-                    SearchResultType.ALBUM -> MusicSearchFilter.ALBUM
+                    SearchResultType.TRACK -> MusicTab.SONGS
+                    SearchResultType.ARTIST -> MusicTab.ARTISTS
+                    SearchResultType.ALBUM -> MusicTab.ALBUMS
                     else -> error("Not a music category")
                 }
-                val page = music.searchMusicPage(query, filter, cursor?.token)
+                val page = music.search(query, filter, cursor?.token)
                 val offset = cursor?.nextRank ?: 0
-                val rows = page.items.mapIndexed { index, item -> item.copy(rank = offset + index) }
-                CatalogPage(rows.musicSearchResults(), page.continuation?.let { VideoContinuation(it, offset + rows.size) })
+                val rows = MusicSearchRows.from(query, 0, page, filter).state.orderedResults.mapIndexed { index, row ->
+                    row.copy(providerRank = offset + index, rankingScore = 1.0 / (offset + index + 1))
+                }
+                CatalogPage(rows, page.continuation?.takeIf { it.isNotBlank() && it != cursor?.token }
+                    ?.let { VideoContinuation(it, offset + rows.size) })
             },
             videos = { query, cursor ->
                 youtube.search(query, cursor?.token, cursor?.nextRank ?: 0).toCatalogPage()

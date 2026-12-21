@@ -27,3 +27,14 @@ jobs:
           env -u CI bash gradlew -PmetrolistDir="$RUNNER_TEMP/native" :app:assembleDebug \
             --no-daemon --max-workers=2 --no-scan --console=plain -Dorg.gradle.parallel=false \
             -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1250m -Dfile.encoding=UTF-8'
+      - name: Run search screen contract tests
+        run: |
+          env -u CI bash gradlew -PmetrolistDir="$RUNNER_TEMP/native" :feature:search:testDebugUnitTest --tests '*SearchViewModelTest' \
+            --no-daemon --max-workers=2 --no-scan --console=plain -Dorg.gradle.parallel=false \
+            -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1250m -Dfile.encoding=UTF-8'
+      - uses: actions/upload-artifact@v6
+        with:
+          name: internal-sonora-debug
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 1
+          if-no-files-found: error
