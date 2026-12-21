@@ -124,7 +124,7 @@ class StreamSourceRegistry internal constructor(
         if (audio.url == rejected) throw StreamAccessException(StreamAccessReason.UNCHANGED)
         return StreamUrl(audio.url, System.currentTimeMillis() + audio.lifetimeSeconds * 1000L,
             codec = audio.codec, sampleRateHz = audio.sampleRate, bitrateKbps = audio.bitrate,
-            origin = YouTubeStreamResolver.ORIGIN, videoId = videoId, saveData = save)
+            origin = YouTubeStreamResolver.ORIGIN, videoId = videoId, saveData = save, sabr = audio.sabr)
     }
 
     internal suspend fun accessApproved(videoId: String): StreamUrl? =

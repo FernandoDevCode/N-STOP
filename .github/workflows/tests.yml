@@ -49,7 +49,7 @@ jobs:
       # `--continue` for the same reason as the unit-tests job: a compile error
       # in one module otherwise hides every other module's.
       - name: Compile every module's unit tests
-        run: ./gradlew compileDebugUnitTestKotlin --continue --no-daemon
+        run: bash tools/gradle-ci.sh compileDebugUnitTestKotlin --continue --no-daemon
 
       # Room exports the authoritative schema during compilation.
       - name: Upload generated Room schema v56
@@ -148,7 +148,7 @@ jobs:
       - name: Run shard unit tests
         env:
           GRADLE_TEST_TASKS: ${{ matrix.tasks }}
-        run: ./gradlew $GRADLE_TEST_TASKS --continue --no-daemon
+        run: bash tools/gradle-ci.sh $GRADLE_TEST_TASKS --continue --no-daemon
 
       - name: Upload test reports
         if: always()
@@ -190,7 +190,7 @@ jobs:
         run: python3 tools/verify_sonora_launcher.py
 
       - name: Assemble debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: bash tools/gradle-ci.sh :app:assembleDebug --no-daemon
 
       - name: Locate debug APK
         id: find_apk
@@ -223,7 +223,7 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
       - name: Verify release without signing secrets
-        run: ./gradlew :app:assembleRelease :app:lintRelease compileDebugAndroidTestKotlin --continue --max-workers=2 --no-daemon '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8'
+        run: bash tools/gradle-ci.sh :app:assembleRelease :app:lintRelease compileDebugAndroidTestKotlin --continue --max-workers=2 --no-daemon '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8'
       - if: always()
         uses: actions/upload-artifact@v6
         with:

@@ -172,6 +172,9 @@ class LazyResolvingDataSource(
         }
         if (pin != null && !fresh.isSameFileAs(pin)) throw IOException("stream file changed")
         fun openStream(stream: StreamUrl): Long {
+            stream.sabr?.let { transport ->
+                return delegateTo(SabrDataSource(transport.contentLength, transport::bytes), dataSpec)
+            }
             val delegate = if (stream.origin == JioSaavnStreamResolver.ORIGIN) jioSaavnDelegate() else httpDelegate()
             return delegateTo(delegate, dataSpec.buildUpon().setUri(Uri.parse(stream.url)).build())
         }

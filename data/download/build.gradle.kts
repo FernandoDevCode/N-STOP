@@ -53,6 +53,8 @@ android {
 
     packaging {
         jniLibs {
+            // Both the Sonora module and youtubedl-android 0.18 ship the QuickJS executable.
+            pickFirsts += "**/libqjs.so"
             // Required by the instrumented MetadataEmbeddingIntegrationTest:
             // FFmpeg.init unpacks libffmpeg.zip.so from nativeLibraryDir, which
             // only exists on-disk when extractNativeLibs="true". Mirrors

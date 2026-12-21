@@ -195,6 +195,8 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     packaging {
         jniLibs {
+            // Both the Sonora module and youtubedl-android 0.18 ship the QuickJS executable.
+            pickFirsts += "**/libqjs.so"
             // Must extract native libs to disk so ffmpeg/ffprobe executables and
             // libc++_shared.so are in the same directory and can be linked at runtime.
             useLegacyPackaging = true

@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.Call
@@ -223,6 +224,58 @@ class YTMusicCatalogSearchTest {
             val failure = runCatching { api.audio("ATVtrackAB1", false, false, false) }.exceptionOrNull()
             assertEquals(MusicFailure.RESTRICTED, (failure as MusicRequestException).kind)
             assertEquals(1, calls)
+        }
+    }
+
+    @Test
+    fun `SABR only response streams the same song twice through the real UMP reader`() = runBlocking {
+        val id = "ATVtrackAB1"
+        val body = """{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"$id","lengthSeconds":"1"},
+          "playerConfig":{"mediaCommonConfig":{"mediaUstreamerRequestConfig":{"videoPlaybackUstreamerConfig":"AQID"}}},
+          "streamingData":{"serverAbrStreamingUrl":"https://example.googlevideo.com/videoplayback?sabr=1",
+            "adaptiveFormats":[
+              {"itag":140,"lastModified":"100","xtags":"x","mimeType":"audio/mp4; codecs=mp4a.40.2","bitrate":128000,"contentLength":"7","approxDurationMs":"1000"},
+              {"itag":160,"lastModified":"200","mimeType":"video/mp4; codecs=avc1","height":144,"width":256,"bitrate":90000}]}}"""
+        // UMP parts with protobuf headers, followed by audio payloads and end-of-track.
+        fun part(type: Int, vararg payload: Int) =
+            byteArrayOf(type.toByte(), payload.size.toByte()) + payload.map { it.toByte() }.toByteArray()
+        val ump = part(42, 18,8,8,140,1,16,100,26,1,120,24,232,7,32,1) +
+            part(20, 8,1,24,140,1,32,100,42,1,120,64,1,72,0,112,4) +
+            part(21, 1,1,2,3,4) + part(22, 1) +
+            part(20, 8,2,24,140,1,32,100,42,1,120,72,0,96,232,7,112,3) +
+            part(21, 2,5,6,7) + part(22, 2) + part(62)
+        var players = 0
+        var posts = 0
+        val engine = MockEngine { request ->
+            if (request.url.encodedPath.endsWith("/player")) {
+                players++
+                assertTrue(request.body.toByteArray().decodeToString().contains(id))
+                respond(body, headers = headersOf(HttpHeaders.ContentType, "application/json"))
+            } else {
+                posts++
+                assertEquals("POST", request.method.value)
+                assertEquals("example.googlevideo.com", request.url.host)
+                assertTrue(request.body.toByteArray().isNotEmpty())
+                respond(ump, headers = headersOf(HttpHeaders.ContentType, "application/vnd.yt-ump"))
+            }
+        }
+        HttpClient(engine) {
+            install(ContentNegotiation) { json(Json { encodeDefaults = true; explicitNulls = false }) }
+        }.use { http ->
+            val api = MetrolistMusic(mock(), http)
+            repeat(2) {
+                val audio = api.audio(id, false, false, false)
+                val stream = requireNotNull(audio.sabr)
+                assertTrue(!audio.url.contains("googlevideo"))
+                assertEquals(7L, stream.contentLength)
+                val bytes = withTimeout(5000) { stream.bytes().toList().flatMap { it.toList() } }
+                assertEquals((1..7).map { it.toByte() }, bytes)
+            }
+            assertEquals(2, players)
+            assertEquals(2, posts)
+            val invalid = body.replace("example.googlevideo.com", "example.invalid")
+            assertTrue(runCatching { selectMusicAudio(id, invalid, false, http) }.isFailure)
+            assertTrue(runCatching { selectMusicAudio("OTHERid1234", body, false, http) }.isFailure)
         }
     }
 
