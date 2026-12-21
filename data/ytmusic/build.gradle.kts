@@ -19,6 +19,8 @@ android {
 }
 
 dependencies {
+    implementation("com.github.MetrolistGroup.innertubex:innertubex:v0.13.1")
+    implementation("io.ktor:ktor-client-okhttp:3.6.0")
     implementation(project(":core:model"))
     implementation(project(":core:common"))
     implementation(project(":core:network"))
