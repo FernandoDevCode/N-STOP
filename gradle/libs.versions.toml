@@ -6,8 +6,7 @@ composeBom = "2026.12.00"
 hilt = "2.61"
 navigationCompose = "2.10.2"
 coil = "3.7.0"
-# Keep the existing blur API and visual treatment until device comparison.
-haze = "1.6.10"
+haze = "2.3.0"
 media3 = "1.11.2"
 playServicesCast = "23.0.0"
 mediarouter = "1.9.1"
@@ -41,6 +40,7 @@ ktor = "3.6.3"
 innerTubeX = "v0.14.0"
 
 [libraries]
+glass-blur = { module = "dev.chrisbanes.haze:haze-blur", version.ref = "haze" }
 kotlin-metadata-jvm = { module = "org.jetbrains.kotlin:kotlin-metadata-jvm", version.ref = "kotlin" }
 junit = { module = "junit:junit", version = "4.13.2" }
 turbine = { module = "app.cash.turbine:turbine", version = "1.2.1" }

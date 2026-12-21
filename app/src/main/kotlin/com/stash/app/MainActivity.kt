@@ -1,5 +1,6 @@
 package com.stash.app
 
+import androidx.core.content.edit
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -261,10 +262,10 @@ class MainActivity : ComponentActivity() {
             val themeMode by themeModeFlow.collectAsState(initial = initialThemeMode)
             val amoledDark by themePreference.amoledDark.collectAsState(initial = initialAmoledDark)
             LaunchedEffect(themeMode, amoledDark) {
-                themeSnapshot.edit()
-                    .putString(KEY_THEME_MODE, themeMode.name)
-                    .putBoolean(KEY_AMOLED_DARK, amoledDark)
-                    .apply()
+                themeSnapshot.edit {
+                    putString(KEY_THEME_MODE, themeMode.name)
+                    putBoolean(KEY_AMOLED_DARK, amoledDark)
+                }
             }
             val systemDark = isSystemInDarkTheme()
             val darkTheme = when (themeMode) {

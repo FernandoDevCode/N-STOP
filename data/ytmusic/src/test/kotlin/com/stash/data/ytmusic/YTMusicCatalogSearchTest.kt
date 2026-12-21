@@ -239,7 +239,7 @@ class YTMusicCatalogSearchTest {
         // UMP parts with protobuf headers, followed by audio payloads and end-of-track.
         fun part(type: Int, vararg payload: Int) =
             byteArrayOf(type.toByte(), payload.size.toByte()) + payload.map { it.toByte() }.toByteArray()
-        val ump = part(42, 18,8,8,140,1,16,100,26,1,120,24,232,7,32,1) +
+        val ump = part(42, 18,8,8,140,1,16,100,26,1,120,24,232,7,32,0) +
             part(20, 8,1,24,140,1,32,100,42,1,120,64,1,72,0,112,4) +
             part(21, 1,1,2,3,4) + part(22, 1) +
             part(20, 8,2,24,140,1,32,100,42,1,120,72,0,96,232,7,112,3) +
@@ -249,6 +249,7 @@ class YTMusicCatalogSearchTest {
         val engine = MockEngine { request ->
             if (request.url.encodedPath.endsWith("/player")) {
                 players++
+                assertEquals("music.youtube.com", request.url.host)
                 assertTrue(request.body.toByteArray().decodeToString().contains(id))
                 respond(body, headers = headersOf(HttpHeaders.ContentType, "application/json"))
             } else {

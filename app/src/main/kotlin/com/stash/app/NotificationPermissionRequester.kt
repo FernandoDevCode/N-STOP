@@ -1,5 +1,6 @@
 package com.stash.app
 
+import androidx.core.content.edit
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -65,5 +66,5 @@ private fun Context.wasPromptedForNotifications(): Boolean =
 
 private fun Context.markPromptedForNotifications() {
     getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        .edit().putBoolean(PREF_KEY_PROMPTED, true).apply()
+        .edit { putBoolean(PREF_KEY_PROMPTED, true) }
 }

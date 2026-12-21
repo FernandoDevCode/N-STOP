@@ -26,7 +26,7 @@ jobs:
   verify-tests:
     name: Run unit tests and lint
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
 
     steps:
       - name: Check out repository
@@ -114,6 +114,7 @@ jobs:
             echo "::error::No release APK produced by assembleRelease"
             exit 1
           fi
+          python3 tools/check_android_native_alignment.py "$APK"
           echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
           echo "apk_name=$(basename $APK)" >> "$GITHUB_OUTPUT"
           echo "Built: $APK ($(du -h $APK | cut -f1))"

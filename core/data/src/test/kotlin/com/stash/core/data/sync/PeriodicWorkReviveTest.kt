@@ -76,11 +76,20 @@ class PeriodicWorkReviveTest {
         assertEquals(live.id, info.id)
     }
 
-    /** Runs a throwing periodic job once, which leaves it FAILED for good. */
-    private fun failJob() {
+    @Test fun `a throwing periodic worker is rescheduled by WorkManager 2_12`() {
         val failing = PeriodicWorkRequestBuilder<ThrowingWorker>(1, TimeUnit.DAYS).build()
         workManager.enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.UPDATE, failing).result.get()
         WorkManagerTestInitHelper.getTestDriver(context)!!.setPeriodDelayMet(failing.id)
+        assertEquals(WorkInfo.State.ENQUEUED, job().state)
+        assertEquals(failing.id, job().id)
+    }
+
+    /** Recreate a terminal row left by older WorkManager versions in the test database. */
+    private fun failJob() {
+        val failing = request()
+        workManager.enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.UPDATE, failing).result.get()
+        val database = (workManager as androidx.work.impl.WorkManagerImpl).workDatabase
+        database.workSpecDao().setState(WorkInfo.State.FAILED, failing.id.toString())
         assertEquals(WorkInfo.State.FAILED, job().state)
 
         // The bug: re-registering with UPDATE (what every app start did) doesn't bring it back.

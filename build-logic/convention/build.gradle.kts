@@ -1,8 +1,10 @@
 plugins {
-    `kotlin-dsl`
+    `java-gradle-plugin`
+    kotlin("jvm") version embeddedKotlinVersion
 }
 
 dependencies {
+    compileOnly(gradleKotlinDsl())
     compileOnly(libs.plugins.android.library.toDep())
 }
 

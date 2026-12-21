@@ -16,9 +16,11 @@ import androidx.compose.ui.unit.dp
 import com.stash.core.ui.visual.LocalVisualDark
 import com.stash.core.ui.visual.LocalVisualAmoled
 import com.stash.core.ui.visual.VisualDesign
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
+import androidx.compose.runtime.remember
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
 
 /** Backdrop-only Haze effect. Children and the outer friction drawing stay sharp.
  * No screenshot capture, timer, noise animation or new source layer is created here.
@@ -31,15 +33,17 @@ fun Modifier.sonoraMiniGlass(shape: Shape): Modifier {
     val ground = VisualDesign.Background
     val tint = if (dark) Color(0xFF232831) else VisualDesign.Surface
     val fallback = tint.copy(alpha = .97f)
-    val glass = if (source == null) Modifier.background(fallback) else Modifier.hazeEffect(
-        state = source,
-        style = HazeStyle(
-            backgroundColor = ground,
-            tint = HazeTint(tint.copy(alpha = .60f)),
-            blurRadius = 20.dp,
-            noiseFactor = 0f,
-            fallbackTint = HazeTint(fallback),
-        ),
+    val glass = if (source == null) Modifier.background(fallback) else Modifier.hazeBlur(
+        input = HazeInput.Sources(source),
+        style = remember(ground, tint, fallback) {
+            HazeBlurStyle {
+                backgroundColor(ground)
+                colorEffects(listOf(HazeColorEffect.tint(tint.copy(alpha = .60f))))
+                blurRadius(20.dp)
+                noiseFactor(0f)
+                fallbackColorEffect(HazeColorEffect.tint(fallback))
+            }
+        },
     )
     val reflection = if (dark) Color(0xFFF4F5F7) else VisualDesign.Ink
     val edge = VisualDesign.Border.copy(alpha = .65f)

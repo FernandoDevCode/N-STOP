@@ -101,11 +101,8 @@ internal class MetrolistMusic(
             generation
         }
         val binding = playbackSession(id)
-        val profile = when {
-            binding != null -> YouTubeClient.WEB_REMIX_SABR
-            client.hasSapCookieAuth() -> YouTubeClient.WEB_REMIX
-            else -> YouTubeClient.ANDROID_MUSIC
-        }
+        // Keep search and playback on the Music endpoint, even without a cookie.
+        val profile = if (binding != null) YouTubeClient.WEB_REMIX_SABR else YouTubeClient.WEB_REMIX
         val response = try {
             client.player(profile, id, poToken = binding?.second?.playerToken, requestVisitorData = binding?.first)
         } catch (error: InnerTubeHttpException) {
@@ -133,7 +130,7 @@ internal class MetrolistMusic(
 @OptIn(ExperimentalSabrApi::class)
 internal fun selectMusicAudio(
     id: String, payload: String, saveData: Boolean, http: HttpClient? = null,
-    profile: YouTubeClient = YouTubeClient.ANDROID_MUSIC, sessionToken: String? = null,
+    profile: YouTubeClient = YouTubeClient.WEB_REMIX, sessionToken: String? = null,
 ): MusicAudio {
     val player = wire.decodeFromString(PlayerResponse.serializer(), payload)
     when (player.playabilityStatus.status) {
