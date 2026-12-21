@@ -54,7 +54,23 @@ class TrackActionsDelegateStreamSpinnerTest {
         blocklistGuard = mockk(relaxed = true),
     )
 
-    private fun track(id: String): TrackItem = mockk { every { videoId } returns id }
+    private fun track(id: String) = TrackItem(id, "Song", "Artist", 120.0, null)
+
+    @Test
+    fun `music tap uses its own player route and keeps the same spinner lifecycle`() = runTest {
+        val gate = CompletableDeferred<StreamRoutingResult>()
+        val item = track("ATVtrackAB1").copy(musicSearchSelection = true)
+        coEvery { playerRepository.playExactSearchResult(item) } coAnswers { gate.await() }
+        val d = delegate()
+        d.bindToScope(backgroundScope)
+        d.previewTrack(item)
+        runCurrent()
+        assertThat(d.previewLoadingId.value).isEqualTo(item.videoId)
+        gate.complete(StreamRoutingResult.NotAvailable)
+        runCurrent()
+        assertThat(d.previewLoadingId.value).isNull()
+        io.mockk.coVerify(exactly = 0) { playerRepository.playFromStream(any()) }
+    }
 
     @Test
     fun `streaming tap drives the row spinner during resolve then clears it`() = runTest {

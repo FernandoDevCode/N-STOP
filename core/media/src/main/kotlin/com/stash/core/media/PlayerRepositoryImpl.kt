@@ -2292,9 +2292,9 @@ class PlayerRepositoryImpl @Inject constructor(
         } else if (target == null && item.musicSearchSelection) {
             checkStreamingAccess()?.let { return it }
             request.trace.mark(Stage.ACCESS)
-            retryMusicAccess(canRetry = { checkStreamingAccess() == null }) {
-                streamResolver.musicAccess(videoId, prepare = true)
-            }
+            // InnerTubeX owns transient retry and backoff. Do not multiply its attempts.
+            streamResolver.musicAccess(videoId, prepare = true)
+            checkStreamingAccess()?.let { return it }
             val queued = selected.toSearchTrack().copy(id = trackId, musicSearchSelection = true)
             StreamRoutingResult.Item(queued.toStreamPlaceholderMediaItem())
         } else {
@@ -3712,15 +3712,3 @@ internal fun trackIdentity(title: String, artist: String): String {
     fun norm(s: String) = s.trim().lowercase().replace(Regex("\\s+"), " ")
     return norm(title) + "|" + norm(artist)
 }
-
-/** One fresh attempt within the same selection. Never rematch, downgrade or retry policy failures. */
-internal suspend fun <T> retryMusicAccess(canRetry: suspend () -> Boolean, resolve: suspend () -> T): T =
-    try {
-        resolve()
-    } catch (failure: StreamAccessException) {
-        if (failure.reason.terminal) throw failure
-        delay(350)
-        if (!canRetry()) throw failure
-        currentCoroutineContext().ensureActive()
-        resolve()
-    }

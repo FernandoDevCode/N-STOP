@@ -1,6 +1,7 @@
 package com.stash.data.ytmusic
 
 import com.metrolist.innertubex.InnerTube
+import com.metrolist.innertubex.InnerTubeHttpException
 import com.metrolist.innertubex.extraction.AudioQuality
 import com.metrolist.innertubex.extraction.selectBestAudioFormat
 import com.metrolist.innertubex.models.YouTubeClient
@@ -59,11 +60,14 @@ internal class MetrolistMusic(private val tokens: TokenManager, http: HttpClient
     }
 
     suspend fun search(query: String, filter: MusicSearchFilter?, cursor: String?): MusicSearchPage {
-        val response = session().search(
-            YouTubeClient.WEB_REMIX, query = query.takeIf { cursor == null },
-            params = filter?.params.takeIf { cursor == null }, continuation = cursor, setLogin = false,
-        )
-        if (response.status.value !in 200..299) throw SearchUnavailableException(response.status.value)
+        val response = try {
+            session().search(
+                YouTubeClient.WEB_REMIX, query = query.takeIf { cursor == null },
+                params = filter?.params.takeIf { cursor == null }, continuation = cursor, setLogin = false,
+            )
+        } catch (error: InnerTubeHttpException) {
+            throw SearchUnavailableException(error.status.value)
+        }
         return parseMusicPage(wire.parseToJsonElement(response.bodyAsText()).jsonObject, filter)
     }
 
@@ -76,13 +80,18 @@ internal class MetrolistMusic(private val tokens: TokenManager, http: HttpClient
             if (!renew && !prepare && prepared != null && System.nanoTime() < prepared.until) return prepared.audio
             generation
         }
-        val response = client.player(YouTubeClient.ANDROID_MUSIC, id)
-        when (response.status.value) {
-            401 -> throw MusicRequestException(MusicFailure.LOGIN)
-            403 -> throw MusicRequestException(MusicFailure.RESTRICTED)
-            429 -> throw MusicRequestException(MusicFailure.BUSY)
-            in 500..599 -> throw MusicRequestException(MusicFailure.NETWORK)
-            !in 200..299 -> throw MusicRequestException(MusicFailure.UNAVAILABLE)
+        val response = try {
+            // Use the account-capable music endpoint for signed-in sessions.
+            val profile = if (client.hasSapCookieAuth()) YouTubeClient.WEB_REMIX else YouTubeClient.ANDROID_MUSIC
+            client.player(profile, id)
+        } catch (error: InnerTubeHttpException) {
+            throw MusicRequestException(when (error.status.value) {
+                401 -> MusicFailure.LOGIN
+                403 -> MusicFailure.RESTRICTED
+                429 -> MusicFailure.BUSY
+                in 500..599 -> MusicFailure.NETWORK
+                else -> MusicFailure.UNAVAILABLE
+            })
         }
         val audio = selectMusicAudio(id, response.bodyAsText(), saveData)
         lock.withLock {

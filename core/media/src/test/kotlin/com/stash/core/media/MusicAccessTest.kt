@@ -1,35 +1,32 @@
 package com.stash.core.media
 
-import com.stash.data.download.preview.StreamAccessException
-import com.stash.data.download.preview.StreamAccessReason
-import kotlinx.coroutines.runBlocking
+import com.stash.core.data.db.entity.TrackEntity
+import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MusicAccessTest {
+    private val id = "ABCDEFGHIJK"
+    private val song = QueueSelection(9L, id, "Live", "", null, null, musicSearchSelection = true)
+
     @Test
-    fun transientFailureRecoversOnce() = runBlocking {
-        var attempts = 0
-        val result = retryMusicAccess({ true }) {
-            if (++attempts == 1) throw StreamAccessException(StreamAccessReason.TECHNICAL)
-            "same-id"
-        }
-        assertEquals("same-id", result)
-        assertEquals(2, attempts)
+    fun routeSurvivesRestartWithoutInferringMusicFromLegacyVideoIds() {
+        val saved = queueJson.encodeToString(song)
+        val restored = queueJson.decodeFromString<QueueSelection>(saved)
+        assertTrue(restored.musicSearchSelection)
+        val row = TrackEntity(id = 9L, title = "Studio", artist = "Artist", youtubeId = id)
+        assertEquals(id, restored.restore(9L, row)?.youtubeId)
+        val legacy = """{"row":9,"video":"ABCDEFGHIJK","title":"Live","artist":"Artist","album":null,"duration":null}"""
+        assertFalse(queueJson.decodeFromString<QueueSelection>(legacy).musicSearchSelection)
     }
 
     @Test
-    fun policyFailureIsFinalAndTimeoutIsBounded() = runBlocking {
-        for (reason in StreamAccessReason.values()) {
-            var calls = 0
-            val error = runCatching {
-                retryMusicAccess<Unit>({ true }) {
-                    calls++
-                    throw StreamAccessException(reason)
-                }
-            }.exceptionOrNull()
-            assertEquals(reason, (error as StreamAccessException).reason)
-            assertEquals(if (reason.terminal) 1 else 2, calls)
-        }
+    fun musicCannotReplaceAnotherRowOrUseASpotifyBinding() {
+        val other = TrackEntity(id = 9L, title = "Live", artist = "Artist", youtubeId = "ABCDEFGHIJL")
+        assertNull(song.restore(9L, other))
+        assertNull(song.copy(spotifyUri = "spotify:track:1234567890123456789012").restore(9L, other.copy(youtubeId = id)))
     }
 }

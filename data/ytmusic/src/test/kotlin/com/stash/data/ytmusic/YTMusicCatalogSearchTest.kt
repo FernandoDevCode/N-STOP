@@ -183,6 +183,49 @@ class YTMusicCatalogSearchTest {
         }
     }
 
+    @Test
+    fun `player consumes prepared audio once and renews the same id without a catalog lookup`() = runBlocking {
+        val id = "ATVtrackAB1"
+        var calls = 0
+        val engine = MockEngine { request ->
+            assertTrue(request.url.encodedPath.endsWith("/player"))
+            assertTrue(request.body.toByteArray().decodeToString().contains(id))
+            calls++
+            val body = """{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"$id"},
+                "streamingData":{"adaptiveFormats":[{"itag":251,"url":"https://r1.googlevideo.com/a?request=$calls",
+                "bitrate":130000,"mimeType":"audio/webm; codecs=opus"}]}}"""
+            respond(body, headers = headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        HttpClient(engine) {
+            install(ContentNegotiation) { json(Json { encodeDefaults = true; explicitNulls = false }) }
+        }.use { http ->
+            val api = MetrolistMusic(mock(), http)
+            val prepared = api.audio(id, false, prepare = true, renew = false)
+            assertEquals(prepared, api.audio(id, false, prepare = false, renew = false))
+            assertEquals(1, calls)
+            val renewed = api.audio(id, false, prepare = false, renew = true)
+            assertTrue(prepared.url != renewed.url)
+            assertEquals(2, calls)
+        }
+    }
+
+    @Test
+    fun `a rejected session never tries a different provider`() = runBlocking {
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respond("", status = io.ktor.http.HttpStatusCode.Forbidden)
+        }
+        HttpClient(engine) {
+            install(ContentNegotiation) { json(Json { encodeDefaults = true; explicitNulls = false }) }
+        }.use { http ->
+            val api = MetrolistMusic(mock(), http)
+            val failure = runCatching { api.audio("ATVtrackAB1", false, false, false) }.exceptionOrNull()
+            assertEquals(MusicFailure.RESTRICTED, (failure as MusicRequestException).kind)
+            assertEquals(1, calls)
+        }
+    }
+
     private fun client(server: MockWebServer, listener: EventListener = EventListener.NONE): YTMusicApiClient {
         val http = OkHttpClient.Builder().eventListener(listener).addInterceptor { chain ->
             val request = chain.request()
