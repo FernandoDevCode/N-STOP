@@ -17,13 +17,18 @@ import org.junit.Test
 
 /** Clean emulator only. Do not feed this test credentials, saved data or media URLs. */
 class GuestPlaybackTest {
-    @Test fun firstInstallMusicPlayback() {
+    @Test fun instrumental() = checkRecording("Kevin MacLeod Monkeys Spinning Monkeys")
+    @Test fun brazilian() = checkRecording("Gilberto Gil Aquele Abraço")
+    @Test fun pop() = checkRecording("Rick Astley Never Gonna Give You Up")
+
+    private fun checkRecording(query: String) {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as App
         runBlocking {
             val music = withTimeout(60_000) { SonoraMusic.open(app) }
             withContext(Dispatchers.Main) { music.player.awaitConnected() }
             check(GlobalYouTube.innerTube.cookie.isNullOrBlank())
-            val query = "Kevin MacLeod Monkeys Spinning Monkeys"
+            withContext(Dispatchers.Main) { music.player.stop() }
+            withTimeout(10_000) { music.player.isPlaying.first { !it } }
             val snapshot = withTimeout(40_000) { music.results(query, 1, MusicTab.SONGS) }
             val row = snapshot.state.orderedResults.first { it.supports(SearchResultAction.PLAY) }
             val native = snapshot.original(row) as SongItem

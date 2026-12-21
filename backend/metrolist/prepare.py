@@ -58,5 +58,23 @@ reporter.write_text(debug.replace(stub, """context: PlaybackErrorContext,
         val failure = generateSequence(error) { it.cause }.take(12)
             .filterIsInstance<com.metrolist.innertubex.extraction.StreamResolveException>()
             .firstOrNull()
+        failure?.diagnostics?.attempts?.forEach { attempt ->
+            val outcome = attempt.outcome
+            val category = when {
+                outcome.startsWith("playability:") -> when (outcome.substringAfter(':').substringBefore(':').uppercase()) {
+                    "LOGIN_REQUIRED" -> "LOGIN_REQUIRED"
+                    "UNPLAYABLE" -> "UNPLAYABLE"
+                    "AGE_CHECK_REQUIRED" -> "AGE_CHECK_REQUIRED"
+                    "ERROR" -> "ERROR"
+                    else -> "PLAYABILITY"
+                }
+                outcome == "playable_response" -> "PLAYABLE"
+                outcome == "po_token_unavailable" -> "TOKEN_UNAVAILABLE"
+                outcome.startsWith("request:") -> "REQUEST"
+                outcome.startsWith("transport:") -> "TRANSPORT"
+                else -> "OTHER"
+            }
+            android.util.Log.i("GuestAudio", "ATTEMPT_" + category)
+        }
         android.util.Log.i("GuestAudio", "NATIVE_REASON_" + (failure?.reason?.name ?: "OTHER"))
     }"""))
