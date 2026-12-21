@@ -521,6 +521,29 @@ class ArtistProfileViewModel @Inject constructor(
             }
     }
 
+    internal suspend fun playlistSongs(id: String) = ytMusic.getPlaylistTracks(id, maxPages = 4)
+
+    private var shelfPlayback: Job? = null
+
+    internal fun playShelfItem(item: TrackItem) {
+        shelfPlayback?.cancel()
+        shelfPlayback = viewModelScope.launch {
+            try {
+                when (playerRepository.playExactSearchResult(item)) {
+                    is com.stash.core.media.StreamRoutingResult.Item,
+                    com.stash.core.media.StreamRoutingResult.Deduped -> Unit
+                    com.stash.core.media.StreamRoutingResult.NoConnectivity ->
+                        _userMessages.tryEmit("Sem conexão para reproduzir.")
+                    else -> _userMessages.tryEmit("Não foi possível reproduzir este item.")
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                _userMessages.tryEmit("Não foi possível reproduzir este item.")
+            }
+        }
+    }
+
     /**
      * Re-runs the cache subscription after a cold-miss failure. The screen
      * calls this from its error-card "Retry" button. Flips status back to
@@ -740,6 +763,7 @@ class ArtistProfileViewModel @Inject constructor(
             albums = AppleMusicAlbumMetadataLookup.enrich(profile.albums, appleMetadata),
             singles = AppleMusicAlbumMetadataLookup.enrich(profile.singles, appleMetadata),
             related = profile.related,
+            extraShelves = profile.extraShelves,
             status = status,
             about = profile.about,
         )

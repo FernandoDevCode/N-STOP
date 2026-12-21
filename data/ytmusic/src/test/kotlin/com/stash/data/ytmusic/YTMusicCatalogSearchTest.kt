@@ -21,6 +21,42 @@ import org.mockito.kotlin.mock
 
 class YTMusicCatalogSearchTest {
     @Test
+    fun `filtered music uses native params and follows only its own cursor`() = runBlocking {
+        MockWebServer().use { server ->
+            val song = row("ATVtrackAB1", "Faixa", "MUSIC_VIDEO_TYPE_UNKNOWN", """{"text":"Autor"}""")
+            val clip = row("UGCdemoAB12", "Clipe", "MUSIC_VIDEO_TYPE_UGC", """{"text":"Autor"}""")
+            val shelf = """{"contents":[$song,$clip],"continuations":[{"nextContinuationData":{"continuation":"a+b/c="}}]}"""
+            server.enqueue(MockResponse().setBody(
+                """{"contents":{"sectionListRenderer":{"contents":[{"musicShelfRenderer":$shelf}]}}}"""
+            ))
+            server.enqueue(MockResponse().setBody(
+                """{"continuationContents":{"musicShelfContinuation":{"contents":[$song]}}}"""
+            ))
+            val api = client(server)
+            val first = api.searchMusicPage("Autor", MusicSearchFilter.SONG)
+            assertEquals(listOf("ATVtrackAB1"), first.items.map { it.id })
+            assertEquals("a+b/c=", first.continuation)
+            assertTrue(server.takeRequest().body.readUtf8().contains(MusicSearchFilter.SONG.params))
+            val second = api.searchMusicPage("Autor", MusicSearchFilter.SONG, first.continuation)
+            assertNull(second.continuation)
+            assertEquals(first.items, second.items)
+            assertEquals("a+b/c=", server.takeRequest().requestUrl!!.queryParameter("continuation"))
+        }
+    }
+
+    @Test
+    fun `native artist and album filters only return the requested catalog type`() = runBlocking {
+        MockWebServer().use { server ->
+            val api = client(server)
+            for ((filter, id) in listOf(MusicSearchFilter.ARTIST to "UCArtist", MusicSearchFilter.ALBUM to "MPREb_release")) {
+                server.enqueue(MockResponse().setBody(response))
+                assertEquals(listOf(id), api.searchMusicPage("Megadeth", filter).items.map { it.id })
+                assertTrue(server.takeRequest().body.readUtf8().contains(filter.params))
+            }
+        }
+    }
+
+    @Test
     fun `search returns native types and IDs in response order without a player call`() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody(response))

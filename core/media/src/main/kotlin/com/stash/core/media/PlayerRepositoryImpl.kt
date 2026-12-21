@@ -2293,6 +2293,9 @@ class PlayerRepositoryImpl @Inject constructor(
             request.trace.mark(Stage.ACCESS)
             val stream = when {
                 search -> streamResolver.accessApproved(videoId)
+                target == null && item.musicSearchSelection -> retryMusicAccess(
+                    canRetry = { checkStreamingAccess() == null },
+                ) { streamResolver.accessApproved(videoId) }
                 target != null -> streamResolver.resolveVerifiedSpotifySearch(track.copy(youtubeId = videoId), target)
                 // A YouTube selection can share a row with Spotify. Its own video is authoritative.
                 else -> streamResolver.resolveYouTubeRefresh(track.copy(spotifyUri = null, matchPickedAt = null,
@@ -3700,3 +3703,15 @@ internal fun trackIdentity(title: String, artist: String): String {
     fun norm(s: String) = s.trim().lowercase().replace(Regex("\\s+"), " ")
     return norm(title) + "|" + norm(artist)
 }
+
+/** One fresh attempt within the same selection. Never rematch, downgrade or retry policy failures. */
+internal suspend fun <T> retryMusicAccess(canRetry: suspend () -> Boolean, resolve: suspend () -> T): T =
+    try {
+        resolve()
+    } catch (failure: StreamAccessException) {
+        if (failure.reason.terminal) throw failure
+        delay(350)
+        if (!canRetry()) throw failure
+        currentCoroutineContext().ensureActive()
+        resolve()
+    }

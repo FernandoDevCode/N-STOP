@@ -8,6 +8,7 @@ interface UniversalSearchActions {
     fun onPinToggled()
     fun onRestoreDefaultSources()
     fun onRetrySource(source: CatalogSource)
+    fun onMusicCategoryRequested(generation: Long, type: SearchResultType?) {}
     fun onVideosRequested(generation: Long)
     fun onLoadMore(query: String, type: SearchResultType)
     fun onResultsDisplayed(generation: Long, source: CatalogSource)

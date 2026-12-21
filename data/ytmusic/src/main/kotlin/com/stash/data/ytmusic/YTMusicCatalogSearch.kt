@@ -33,13 +33,35 @@ data class YTMusicCatalogItem(
     enum class Kind { TRACK, VIDEO, ARTIST, ALBUM }
 }
 
-internal fun parseYTMusicCatalog(response: JsonObject): List<YTMusicCatalogItem> {
-    val shelves = response.navigatePath("contents", "tabbedSearchResultsRenderer", "tabs")
-        ?.asArray()?.firstOrNull()?.asObject()
-        ?.navigatePath("tabRenderer", "content", "sectionListRenderer", "contents")?.asArray()
-        ?: throw IOException("Unrecognized YouTube Music search response")
+// WEB_REMIX summary and filtered shelves, following Metrolist's YouTubeSearchOperations
+// and SearchFilter (MetrolistGroup/Metrolist @ 1f125f4d5). Keep Sonora's catalog DTOs.
+enum class MusicSearchFilter(internal val params: String, internal val shelf: String, internal val kind: YTMusicCatalogItem.Kind) {
+    SONG("EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D", "Songs", YTMusicCatalogItem.Kind.TRACK),
+    ARTIST("EgWKAQIgAWoKEAkQChAFEAMQBA%3D%3D", "Artists", YTMusicCatalogItem.Kind.ARTIST),
+    ALBUM("EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D", "Albums", YTMusicCatalogItem.Kind.ALBUM),
+}
+
+data class MusicSearchPage(val items: List<YTMusicCatalogItem>, val continuation: String?)
+
+internal fun parseYTMusicCatalog(response: JsonObject): List<YTMusicCatalogItem> =
+    parseMusicPage(response, null).items
+
+internal fun parseMusicPage(response: JsonObject, filter: MusicSearchFilter?): MusicSearchPage {
+    val continuation = response.navigatePath("continuationContents", "musicShelfContinuation")?.asObject()
+    val appended = response["onResponseReceivedCommands"]?.asArray().orEmpty()
+        .firstNotNullOfOrNull { it.asObject()?.navigatePath("appendContinuationItemsAction", "continuationItems")?.asArray() }
+    val shelves = when {
+        continuation != null -> JsonArray(listOf(JsonObject(mapOf("musicShelfRenderer" to continuation))))
+        appended != null -> JsonArray(listOf(JsonObject(mapOf("musicShelfRenderer" to JsonObject(mapOf("contents" to appended))))))
+        else -> response.navigatePath("contents", "tabbedSearchResultsRenderer", "tabs")
+            ?.asArray()?.firstOrNull()?.asObject()
+            ?.navigatePath("tabRenderer", "content", "sectionListRenderer", "contents")?.asArray()
+            ?: response.navigatePath("contents", "sectionListRenderer", "contents")?.asArray()
+            ?: throw IOException("Unrecognized YouTube Music search response")
+    }
     var rank = 0
-    return buildList {
+    var next: String? = null
+    val items = buildList<YTMusicCatalogItem> {
         for (section in shelves) {
             val wrapper = section.asObject() ?: continue
             wrapper["musicCardShelfRenderer"]?.asObject()?.let { card ->
@@ -50,15 +72,32 @@ internal fun parseYTMusicCatalog(response: JsonObject): List<YTMusicCatalogItem>
                 }
             }
 
-            val shelf = (wrapper["musicShelfRenderer"] ?: wrapper["itemSectionRenderer"])
-                ?.asObject() ?: continue
-            val category = shelf.navigatePath("title", "runs")?.asArray()
+            val shelf = (wrapper["musicShelfRenderer"] ?: wrapper["itemSectionRenderer"]
+                ?: wrapper["musicCarouselShelfRenderer"])?.asObject() ?: continue
+            val category = filter?.shelf ?: shelf.navigatePath("title", "runs")?.asArray()
                 ?.firstOrNull()?.asObject()?.get("text")?.asString()
-            for (entry in shelf["contents"]?.asArray().orEmpty()) {
-                entry.asObject()?.let { parseRow(it, category, rank++) }?.let { add(it) }
+            val rows = shelf["contents"]?.asArray().orEmpty()
+            if (filter != null && next == null) {
+                next = shelf["continuations"]?.asArray()?.firstOrNull()?.asObject()
+                    ?.navigatePath("nextContinuationData", "continuation")?.asString()
+                    ?: rows.lastOrNull()?.asObject()?.navigatePath(
+                        "continuationItemRenderer", "continuationEndpoint", "continuationCommand", "token",
+                    )?.asString()
+            }
+            for (entry in rows) {
+                val row = entry.asObject() ?: continue
+                val nested = row.navigatePath("musicShelfRenderer", "contents")?.asArray()
+                if (nested == null) parseRow(row, category, rank++)?.let { add(it) }
+                else nested.forEach { child ->
+                    child.asObject()?.let { parseRow(it, category, rank++) }?.let { add(it) }
+                }
             }
         }
     }
+    if (filter == null) return MusicSearchPage(items, null)
+    val excluded = items.filter { it.kind == YTMusicCatalogItem.Kind.VIDEO ||
+        it.audioProvenance == AudioProvenance.CONFLICTING_CONTENT }.mapTo(hashSetOf()) { it.id }
+    return MusicSearchPage(items.filter { it.kind == filter.kind && it.id !in excluded }, next?.takeIf { it.isNotBlank() })
 }
 
 private fun parseTop(card: JsonObject, rank: Int): YTMusicCatalogItem? {
