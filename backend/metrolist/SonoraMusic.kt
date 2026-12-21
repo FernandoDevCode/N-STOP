@@ -1,6 +1,12 @@
 package com.sonora.music
 
 import com.metrolist.android.App
+import com.metrolist.android.locale.AppLocale
+import com.metrolist.shared.auth.AuthManager
+import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.state.applyContentRegion
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.metrolist.android.playback.PlayerConnection
 import com.metrolist.shared.api.YouTubeRepository
 import com.metrolist.shared.model.AlbumItem
@@ -37,13 +43,30 @@ class SonoraMusic private constructor(
     val player: PlayerConnection,
 ) {
     companion object {
-        suspend fun open(app: App): SonoraMusic {
+        private val initialization = Mutex()
+        private var opened: SonoraMusic? = null
+
+        // MetrolistApp normally initializes the visitor before a user selects a song.
+        // This host has its own screens, so run the same native initialization once.
+        suspend fun open(app: App): SonoraMusic = initialization.withLock {
             app.startup.await()
-            return withContext(Dispatchers.Main.immediate) {
+            withContext(Dispatchers.Main.immediate) {
+                val settings = Settings.shared
+                check(settings.innerTubeCookie.isBlank() && settings.dataSyncId.isBlank() &&
+                    !settings.credentialsPending && GlobalYouTube.innerTube.cookie.isNullOrBlank()) {
+                    "Music process must have guest-only storage"
+                }
+                opened?.let { return@withContext it }
+                GlobalYouTube.applyContentRegion(
+                    contentCountry = settings.contentCountry,
+                    contentLanguage = settings.contentLanguage,
+                    systemLocale = AppLocale.systemLocale(app),
+                )
+                AuthManager().restoreSession()
                 check(GlobalYouTube.innerTube.cookie.isNullOrBlank()) { "Expected guest music session" }
                 val connection = app.get<PlayerConnection>()
                 connection.ensureConnected()
-                SonoraMusic(GlobalYouTube.repository, connection)
+                SonoraMusic(GlobalYouTube.repository, connection).also { opened = it }
             }
         }
     }
