@@ -1,0 +1,27 @@
+name: Sonora embedded music
+on:
+  push:
+    branches: [migration/metrolist-backend]
+    paths: ['backend/host/**', '.github/workflows/sonora-host.yml', 'app/**', 'core/**', 'feature/**', 'settings.gradle.kts', 'backend/metrolist/SonoraMusic.kt']
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Stage library
+        run: python3 backend/host/stage.py "$RUNNER_TEMP/native"
+      - name: Compile embedded music
+        run: |
+          cd "$RUNNER_TEMP/native"
+          env -u CI bash gradlew :androidApp:assembleDebug --no-daemon --max-workers=2 --no-scan --console=plain
