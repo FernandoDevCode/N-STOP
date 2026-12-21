@@ -6,103 +6,68 @@ permissions:
   contents: read
   actions: read
 jobs:
-  upgrade:
-    runs-on: ubuntu-24.04
+  live:
+    name: Public music playback smoke
+    runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        api: [26, 35]
-    name: Upgrade API ${{ matrix.api }}
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/checkout@v6
         with:
-          name: stash-debug-apk
-          path: before
-          github-token: ${{ github.token }}
-          run-id: 50797771075
-      - uses: actions/download-artifact@v7
+          persist-credentials: false
+          ref: 4abe6a7a8ce86cc8cc1d9aa683e6659df3862d02
+      - uses: actions/setup-java@v5
         with:
-          name: stash-debug-apk
-          path: after
-          github-token: ${{ github.token }}
-          run-id: 50821122467
-      - name: Start emulator
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      - name: Check public music search and first bytes twice without a user session
         run: |
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          ls -l /dev/kvm
-          if test -e /dev/kvm && ! test -w /dev/kvm; then sudo chown "$(id -un)" /dev/kvm; fi
-          image="system-images;android-${{ matrix.api }};google_apis;x86_64"
-          sdkmanager "platform-tools" "emulator" "$image" > sdk.log || (tail -c 700 sdk.log && exit 1)
-          echo no | avdmanager create avd -n sonora -k "$image" --device pixel
-          df -h .
-          avdmanager list avd
-          dir=$(avdmanager list avd | awk '/Path:/{print $2;exit}')
-          test -n "$dir"
-          export ANDROID_AVD_HOME=$(dirname "$dir")
-          ls -lh "$ANDROID_AVD_HOME"
-          "$ANDROID_HOME/emulator/emulator" -list-avds
-          sed -i -e '/^disk.dataPartition.size/d' -e '/^hw.ramSize/d' "$dir/config.ini"
-          echo disk.dataPartition.size=2560M >> "$dir/config.ini"
-          sed -i '/^hw.lcd/d' "$dir/config.ini"
-          echo hw.lcd.width=720 >> "$dir/config.ini"
-          echo hw.lcd.height=1280 >> "$dir/config.ini"
-          echo hw.lcd.density=300 >> "$dir/config.ini"
-          echo hw.ramSize=2048 >> "$dir/config.ini"
-          adb start-server
-          "$ANDROID_HOME/emulator/emulator" -accel-check
-          "$ANDROID_HOME/emulator/emulator" -avd sonora -no-window -noaudio -no-boot-anim -no-snapshot -gpu software -feature -Vulkan -no-metrics -cores 2 -camera-back none -camera-front none -partition-size 2560 > emulator.log 2>&1 &
-          pid=$!
-          sleep 12
-          kill -0 "$pid" || (tail -80 emulator.log && exit 1)
-          adb devices
-          timeout 240 adb wait-for-device || (tail -60 emulator.log && exit 1)
-          timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
-          sleep 15
-          adb shell wm size 720x1280
-          adb shell wm density 300
-          adb shell input keyevent 82
-          adb shell settings put global window_animation_scale 0
-          adb shell settings put global transition_animation_scale 0
-          adb shell settings put global animator_duration_scale 0
-      - name: Verify upgrade and launch
-        run: |
-          pkg=com.stash.app.debug
-          adb shell input keyevent KEYCODE_WAKEUP
-          adb shell wm dismiss-keyguard || true
-          adb shell settings put system screen_off_timeout 600000
-          for stage in before after; do
-            echo "$stage"
-            timeout 5 adb logcat -c || true
-            timeout 100 adb install -r "$stage/app-debug.apk"
-            if [ "${{ matrix.api }}" -eq 26 ] && [ "$stage" = before ]; then continue; fi
-            if [ "${{ matrix.api }}" -ge 33 ]; then
-              adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
-            fi
-            component="$pkg/com.stash.app.MainActivity"
-            echo "$component"
-            timeout 35 adb shell am start -S -n "$component"
-            sleep 24
-            adb shell dumpsys activity activities | grep -iE 'mResumedActivity|topResumedActivity' | head -3 || true
-            timeout 10 adb exec-out screencap -p > "$stage.png"
-            timeout 5 adb logcat -b crash -d | head -80 || true
-            adb shell pidof "$pkg"
-            adb shell dumpsys activity activities | grep -iE "(mResumedActivity|topResumedActivity).*$pkg/" | head -1 | grep -F "$pkg/"
-            adb shell am force-stop "$pkg"
-          done
-          timeout 35 adb shell am start -S -n "$component"
-          sleep 15
-          adb shell pidof "$pkg"
-      - if: failure()
-        run: |
-          df -h .
-          free -h
-          tail -35 emulator.log || true
-          timeout 6 adb logcat -b crash -d | tail -75 || true
+          cat > data/ytmusic/src/test/kotlin/com/stash/data/ytmusic/PublicPlaybackTest.kt <<'END'
+          package com.stash.data.ytmusic
+          import kotlinx.coroutines.runBlocking
+          import kotlinx.coroutines.flow.first
+          import org.mockito.kotlin.mock
+          import okhttp3.OkHttpClient
+          import okhttp3.Request
+          import org.junit.Test
+
+          class PublicPlaybackTest {
+              @Test fun probe() = runBlocking {
+                  musicHttpClient().use { http ->
+                      val api = MetrolistMusic(mock(), http)
+                      val id = api.search("Kevin MacLeod Monkeys Spinning Monkeys", MusicSearchFilter.SONG, null)
+                          .items.first().id
+                      println("Song selected")
+                      repeat(2) {
+                          val a = api.audio(id, false, false, it > 0)
+                          val stream = a.sabr
+                          if (stream != null) {
+                              check(stream.bytes().first().isNotEmpty())
+                              println("SABR audio received")
+                          } else {
+                              val req = Request.Builder().url(a.url).header("Range","bytes=0-1023").build()
+                              OkHttpClient().newCall(req).execute().use { response ->
+                                  check(response.isSuccessful && response.body.byteStream().read() >= 0)
+                              }
+                              println("Direct audio received")
+                          }
+                      }
+                  }
+              }
+          }
+          END
+          bash tools/gradle-ci.sh :data:ytmusic:testDebugUnitTest --tests '*.PublicPlaybackTest' --no-daemon
       - if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: launch-${{ matrix.api }}
-          path: '*.png'
-          retention-days: 3
+        run: |
+          python3 - <<'PY'
+          import glob,xml.etree.ElementTree as et
+          for file in glob.glob('data/ytmusic/build/test-results/**/*.xml',recursive=True):
+            root=et.parse(file)
+            for e in root.iter('failure'):
+              print(e.get('type'))
+              print([l.strip() for l in e.text.splitlines() if 'PublicPlaybackTest.kt:' in l or 'MetrolistMusic.kt:' in l][:6])
+            for e in root.iter('system-out'):
+              print([l for l in (e.text or '').splitlines() if l in ['Song selected','Direct audio received','SABR audio received']])
+          PY
