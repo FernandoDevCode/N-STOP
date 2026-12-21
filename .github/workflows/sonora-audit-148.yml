@@ -8,7 +8,7 @@ permissions:
 jobs:
   pages:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 38
     strategy:
       fail-fast: false
       matrix:
@@ -20,12 +20,36 @@ jobs:
       RAM: ${{ matrix.ram }}
       PAGES: ${{ matrix.pages }}
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/checkout@v6
         with:
-          name: stash-debug-apk
-          path: after
-          github-token: ${{ github.token }}
-          run-id: 50880156278
+          ref: bb10a033add5a51c3a8db2c965217e338cc473d1
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build diagnostic APK in disposable checkout
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          def patch(path, old, new):
+              f=Path(path)
+              s=f.read_text()
+              assert s.count(old)==1, old
+              f.write_text(s.replace(old,new))
+          music='data/ytmusic/src/main/kotlin/com/stash/data/ytmusic/MetrolistMusic.kt'
+          registry='core/media/src/main/kotlin/com/stash/core/media/streaming/StreamSourceRegistry.kt'
+          patch(music,'val binding = playbackSession(id)', 'val binding = playbackSession(id)\n        android.util.Log.i("SonoraCheck", "sessionReady=" + (binding != null))')
+          patch(music,'throw MusicRequestException(when (error.status.value)', 'android.util.Log.i("SonoraCheck", "http=" + error.status.value)\n            throw MusicRequestException(when (error.status.value)')
+          patch(music,'when (player.playabilityStatus.status)', 'android.util.Log.i("SonoraCheck", "playability=" + player.playabilityStatus.status.takeIf { it.matches(Regex("[A-Z_]{1,40}")) })\n    when (player.playabilityStatus.status)')
+          patch(registry,'throw StreamAccessException(when (e.kind)', 'android.util.Log.i("SonoraCheck", "musicFailure=" + e.kind.name)\n            throw StreamAccessException(when (e.kind)')
+          patch(registry,'} catch (_: Exception) {\n            throw StreamAccessException(StreamAccessReason.TECHNICAL)', '} catch (failure: Exception) {\n            android.util.Log.i("SonoraCheck", "type=" + failure.javaClass.simpleName + " cause=" + failure.cause?.javaClass?.simpleName + " at=" + failure.stackTrace.take(4).joinToString { it.className + "." + it.methodName })\n            throw StreamAccessException(StreamAccessReason.TECHNICAL)')
+          PY
+          chmod +x gradlew
+          bash tools/gradle-ci.sh :app:assembleDebug --no-daemon
+          mkdir -p after
+          cp app/build/outputs/apk/debug/app-debug.apk after/
       - name: Start emulator
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
@@ -170,7 +194,7 @@ jobs:
                   nodes=snapshot(f'{label}-{n}')
                   for node in nodes:
                       value=node.get('text','')
-                      if re.search('sign.in|unavailable|could not|try again|cannot play',value,re.I):
+                      if re.search('sign.in|unavailable|could not|finish checking|try again|cannot play',value,re.I):
                           feedback.add(value[:120])
               print(label,feedback,flush=True)
               if feedback: return False
@@ -179,6 +203,7 @@ jobs:
                   return playing()>start+3000
               except AssertionError:
                   return False
+          first=check(tracks,r'^Monkeys Spinning Monkeys','first-song')
           music=check(tracks,r'^Monkeys Spinning Monkeys [(]','second-song')
           if music:
               music=check(snapshot('again'),r'^Monkeys Spinning Monkeys [(]','repeated')
@@ -191,14 +216,9 @@ jobs:
           assert music, 'No confirmed repeat playback for the second song'
           PY
           python3 probe.py
-      - if: failure()
-        run: |
-          df -h .
-          free -h
-          adb shell dumpsys activity exit-info com.stash.app.debug | head -50
-          adb logcat -b all -d | grep -E 'am_kill|am_crash|am_anr|lowmemorykiller|lmkd|com.stash.app.debug|AndroidRuntime|Fatal signal' |tail -90
-          tail -35 emulator.log || true
-          timeout 6 adb logcat -b crash -d | tail -75 || true
+      - if: always()
+        name: Report only status codes and exception types
+        run: adb logcat -d -s SonoraCheck:I
       - if: always()
         uses: actions/upload-artifact@v6
         with:
