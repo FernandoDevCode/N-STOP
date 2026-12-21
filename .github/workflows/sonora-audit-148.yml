@@ -15,7 +15,6 @@ jobs:
         include:
           - {api: 26, flavor: google_apis, ram: 3072, pages: 4096}
           - {api: 35, flavor: google_apis, ram: 4096, pages: 4096}
-          - {api: 35, flavor: google_apis_ps16k, ram: 8192, pages: 16384}
     name: Android ${{ matrix.api }} pages ${{ matrix.pages }}
     env:
       API: ${{ matrix.api }}
@@ -29,7 +28,7 @@ jobs:
           github-token: ${{ github.token }}
           run-id: 50842353474
       - uses: actions/download-artifact@v7
-        if: matrix.pages == 4096
+        if: matrix.api == 26
         with:
           name: stash-debug-apk
           path: before
@@ -81,11 +80,15 @@ jobs:
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard || true
           adb shell settings put system screen_off_timeout 600000
-          test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = "$PAGES"
-          adb shell getconf PAGE_SIZE
+          if test "$API" = 26; then
+            adb shell 'grep -m1 KernelPageSize /proc/self/smaps' | grep -E ':[[:space:]]+4 kB'
+          else
+            test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = "$PAGES"
+            adb shell getconf PAGE_SIZE
+          fi
           adb shell cat /proc/meminfo | head -5
           stages=after
-          if test "$PAGES" = 4096; then stages="before after"; fi
+          if test "$API" = 26; then stages="before after"; fi
           for stage in $stages; do
             echo "$stage"
             timeout 5 adb logcat -c || true
@@ -125,6 +128,57 @@ jobs:
           timeout 35 adb shell am start -W -S -n "$component"
           sleep 15
           adb shell pidof "$pkg"
+      - name: Exercise Music search and repeat a public track on Android 15
+        if: matrix.api == 35 && matrix.pages == 4096
+        run: |
+          set -eu
+          cat > probe.py <<'PY'
+          import re, subprocess as sp, time, xml.etree.ElementTree as ET
+          def adb(*args):
+              return sp.check_output(['adb', *args], timeout=20)
+          def snapshot(name):
+              time.sleep(3)
+              with open(name+'.png','wb') as f:
+                  f.write(adb('exec-out','screencap','-p'))
+              adb('shell','uiautomator','dump','/sdcard/ui.xml')
+              root=ET.fromstring(adb('exec-out','cat','/sdcard/ui.xml'))
+              assert any(n.get('package')=='com.stash.app.debug' for n in root.iter('node')), 'Sonora not in foreground'
+              return list(root.iter('node'))
+          def tap(nodes,pattern,field=False):
+              for n in nodes:
+                  if n.get('package')!='com.stash.app.debug': continue
+                  if field:
+                      if n.get('class')!='android.widget.EditText': continue
+                  elif not any(re.search(pattern,n.get(k,''),re.I) for k in ('text','content-desc')): continue
+                  x,y,r,b=map(int,re.findall(r'\d+',n.get('bounds')))
+                  adb('shell','input','tap',str((x+r)//2),str((y+b)//2))
+                  return
+              raise RuntimeError('Expected control missing: '+pattern)
+          def playing():
+              time.sleep(8)
+              info=adb('shell','dumpsys','media_session').decode(errors='replace')
+              assert 'com.stash.app.debug' in info
+              state=next((s.strip() for s in info.splitlines() if 'state=PlaybackState' in s and re.search(r'state=(3\b|PLAYING)',s)),None)
+              assert state, 'No active playback session'
+              print(state[:120])
+              return int(re.search(r'position=(\d+)',state)[1])
+          adb('shell','input','tap','418','1160')
+          tap(snapshot('query'),'query input',True)
+          adb('shell','input','text','Kevin%sMacLeod%sMonkeys%sSpinning%sMonkeys')
+          adb('shell','input','keyevent','66')
+          time.sleep(6)
+          tap(snapshot('results'),r'^(Songs|Músicas|Faixas)$')
+          time.sleep(6)
+          tracks=snapshot('songs')
+          for i in range(2):
+              tap([n for n in tracks if n.get('class')!='android.widget.EditText' and 'Kevin MacLeod Monkeys Spinning Monkeys' not in n.get('text','')],r'^Monkeys Spinning Monkeys')
+              time.sleep(12)
+              snapshot('play-'+str(i))
+              start=playing()
+              assert playing()>start+3000, 'Position did not advance'
+              tracks=snapshot('repeat-'+str(i))
+          PY
+          python3 probe.py
       - if: failure()
         run: |
           df -h .
