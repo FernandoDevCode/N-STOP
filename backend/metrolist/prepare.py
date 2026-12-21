@@ -1,0 +1,34 @@
+"""Build the Android backend in a disposable checkout, never inside the pinned submodule."""
+import pathlib
+import shutil
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SOURCE = ROOT / "vendor/Metrolist"
+TARGET = pathlib.Path(sys.argv[1]).resolve()
+PIN = "1f125f4d587dfa741ea2186731fa5d288b4c4baf"
+if TARGET.exists():
+    raise SystemExit("Choose a new staging directory")
+if subprocess.check_output(["git", "-C", SOURCE, "rev-parse", "HEAD"], text=True).strip() != PIN:
+    raise SystemExit("Initialize the pinned Metrolist submodule before building")
+subprocess.run(["git", "clone", "--local", "--no-checkout", SOURCE, TARGET], check=True)
+subprocess.run(["git", "-C", TARGET, "checkout", "--detach", PIN], check=True)
+src = TARGET / "androidApp/src"
+app = src / "main/kotlin/com/metrolist/android/App.kt"
+code = app.read_text()
+# The library importer belongs to the host. Never restore a playback account,
+# mark consent as given, or depend on a Metrolist onboarding screen.
+for old, new in [
+    ("import com.metrolist.shared.auth.AuthManager\n", ""),
+    ("AuthManager().restorePersistedSession()", 'GlobalYouTube.updateSession(null, null, null, "0", false)'),
+    ("setPlaybackServicesEnabled(onboardingManager.isComplete)", "setPlaybackServicesEnabled(true)"),
+]:
+    if code.count(old) != 1:
+        raise SystemExit("Unexpected upstream startup implementation")
+    code = code.replace(old, new)
+app.write_text(code)
+for variant, name in [("main", "SonoraMusic.kt"), ("test", "SonoraMusicTest.kt")]:
+    directory = src / variant / "kotlin/com/sonora/music"
+    directory.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / "backend/metrolist" / name, directory / name)

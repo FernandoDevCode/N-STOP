@@ -18,8 +18,10 @@ jobs:
           distribution: temurin
           java-version: '25'
       - uses: gradle/actions/setup-gradle@v6
-      - name: Compile upstream Android code without signing or publishing
-        working-directory: vendor/Metrolist
+      - name: Stage Android sources
+        run: python3 backend/metrolist/prepare.py "$RUNNER_TEMP/music"
+      - name: Check native catalog and player integration
         run: |
-          test "$(git rev-parse HEAD)" = "1f125f4d587dfa741ea2186731fa5d288b4c4baf"
-          env -u CI bash gradlew :shared:compileAndroidMain --no-daemon --max-workers=2 --no-scan
+          cd "$RUNNER_TEMP/music"
+          env -u CI bash gradlew :androidApp:testStandardDebugUnitTest --tests 'com.sonora.music.*' \
+            --no-daemon --max-workers=2 --no-scan --console=plain
