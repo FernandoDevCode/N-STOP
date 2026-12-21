@@ -42,3 +42,7 @@ for variant, name in [("main", "SonoraMusic.kt"), ("test", "SonoraMusicTest.kt")
 ui = ROOT / "feature/search/src/main/kotlin/com/stash/feature/search/contract/SearchContractModels.kt"
 shutil.copyfile(ui, src / "main/kotlin/com/sonora/music/SearchContractModels.kt")
 shutil.copyfile(ROOT / "backend/metrolist/MusicSearchRows.kt", src / "main/kotlin/com/sonora/music/MusicSearchRows.kt")
+model = ROOT / "core/model/src/main/kotlin/com/stash/core/model"
+for ui_type in ("PlayerState", "Track", "MusicSource", "PlaybackSource"):
+    shutil.copyfile(model / (ui_type + ".kt"), src / "main/kotlin/com/sonora/music" / (ui_type + ".kt"))
+shutil.copyfile(ROOT / "backend/metrolist/VisibleQueue.kt", src / "main/kotlin/com/sonora/music/VisibleQueue.kt")

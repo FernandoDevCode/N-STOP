@@ -45,4 +45,24 @@ class SonoraMusicTest {
         ))
         assertNull(rows.original(video))
     }
+
+    @Test fun removingAndUndoingAnotherOccurrenceNeverSelectsIt() {
+        val native = com.metrolist.shared.playback.MusicQueue()
+        val other = track.copy(id = "ATVtrackAB2")
+        native.setQueue(listOf(track, other, track, track.copy(id = "ATVtrackAB3")))
+        val initial = native.state.value.visible()
+        assertNotEquals(initial.keys[0], initial.keys[2])
+        assertNotEquals(initial.state.queue[0].id, initial.state.queue[2].id)
+        native.move(2, 3)
+        val removal = requireNotNull(native.removeAt(setOf(3)))
+        assertEquals(initial.state.currentTrack, native.state.value.visible().state.currentTrack)
+        native.restore(removal)
+        val restored = native.state.value.visible()
+        assertEquals(4, restored.state.queue.size)
+        assertEquals(initial.keys[0], restored.keys[restored.state.currentIndex])
+        // Metrolist assigns a fresh occurrence key on undo, invalidating stale actions.
+        assertNotEquals(initial.keys[2], restored.keys[3])
+        assertEquals(listOf("ATVtrackAB1", "ATVtrackAB2", "ATVtrackAB3", "ATVtrackAB1"),
+            restored.state.queue.map { it.youtubeId })
+    }
 }

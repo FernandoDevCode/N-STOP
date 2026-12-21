@@ -30,7 +30,7 @@ jobs:
           results = list(pathlib.Path('androidApp/build/test-results').rglob('TEST-com.sonora.music.SonoraMusicTest.xml'))
           assert len(results) == 1, results
           tests = ET.parse(results[0]).getroot()
-          assert int(tests.get('tests')) >= 4
+          assert int(tests.get('tests')) >= 5
           assert all(int(tests.get(k)) == 0 for k in ('failures', 'errors', 'skipped'))
           print('Passed:', [t.get('name') for t in tests.findall('testcase')])
           PY
