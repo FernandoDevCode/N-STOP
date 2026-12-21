@@ -67,6 +67,7 @@ import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.automirrored.filled.Logout
 import com.stash.core.media.listen.ListenTogetherState
 import com.stash.core.common.primaryArtist
+import com.stash.core.common.splitArtistCredits
 import com.stash.core.media.SleepTimerController
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -146,6 +147,7 @@ fun NowPlayingScreen(
     onNavigateToArtist: (id: String, name: String, avatarUrl: String?, focusAlbum: String?) -> Unit,
     onNavigateToAlbum: (albumId: String, name: String, artUrl: String?, artistName: String) -> Unit,
     viewModel: NowPlayingViewModel = hiltViewModel(),
+    onEqualizer: () -> Unit = {},
 ) {
     val view = androidx.compose.ui.platform.LocalView.current
     val window = (view.context as? android.app.Activity)?.window
@@ -163,7 +165,7 @@ fun NowPlayingScreen(
         bars?.isAppearanceLightNavigationBars = false
     }
     MaterialTheme(colorScheme = com.stash.core.ui.theme.StashDarkColorScheme) {
-        PlayerV7Content(onDismiss, onNavigateToArtist, onNavigateToAlbum, viewModel)
+        PlayerV7Content(onDismiss, onNavigateToArtist, onNavigateToAlbum, viewModel, onEqualizer)
     }
 }
 
@@ -174,6 +176,7 @@ private fun PlayerV7Content(
     onNavigateToArtist: (id: String, name: String, avatarUrl: String?, focusAlbum: String?) -> Unit,
     onNavigateToAlbum: (albumId: String, name: String, artUrl: String?, artistName: String) -> Unit,
     viewModel: NowPlayingViewModel,
+    onEqualizer: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val track = uiState.currentTrack
@@ -796,7 +799,31 @@ private fun PlayerV7Content(
         }
         if (useV8) {
             Box(Modifier.fillMaxSize().padding(bottom = navBarInset).statusBarsPadding()) {
+                val credits = remember(track?.artist, track?.albumArtist) {
+                    track?.let { it.artist.ifBlank { it.albumArtist }.splitArtistCredits() }.orEmpty()
+                }
+                var choosing by remember(track?.id, track?.youtubeId) { mutableStateOf(false) }
+                if (choosing) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { choosing = false },
+                        text = {
+                            Column {
+                                credits.forEach { name ->
+                                    TextButton(onClick = { choosing = false; viewModel.onTrackInfoTapped(name) }) {
+                                        Text(name)
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.nostop_np_cancel)) }
+                        },
+                    )
+                }
                 V8PlayerSurface(uiState, playerPosition, viewModel, onDismiss,
+                    onArtist = {
+                        if (credits.size > 1) choosing = true else viewModel.onTrackInfoTapped(credits.firstOrNull())
+                    },
                     onMenu = { showOptionsSheet = true }, onFailure = { useClassicPlayer = true },
                     cover = { coverModifier, image ->
                         SwipeableArt(trackKey = track?.let { it.id to uiState.currentIndex },
@@ -812,7 +839,7 @@ private fun PlayerV7Content(
                     PlayerV7Menu(expanded = showOptionsSheet, onExpanded = { showOptionsSheet = it },
                         actions = menuActions(emptySet(), actionCtx), visualState = visualState,
                         accent = dynamicProgress, onAction = onAction,
-                        onTimer = { showSleepTimerSheet = true }, onAudio = { showSignalPath = true },
+                        onEqualizer = onEqualizer, onTimer = { showSleepTimerSheet = true }, onAudio = { showSignalPath = true },
                         showTrigger = false, onClassicPlayer = { useClassicPlayer = true })
                 }
             }
@@ -822,7 +849,7 @@ private fun PlayerV7Content(
                 PlayerV7Menu(expanded = showOptionsSheet, onExpanded = { showOptionsSheet = it },
                     actions = menuActions(emptySet(), actionCtx), visualState = visualState,
                     accent = dynamicProgress, onAction = onAction,
-                    onTimer = { showSleepTimerSheet = true }, onAudio = { showSignalPath = true })
+                    onEqualizer = onEqualizer, onTimer = { showSleepTimerSheet = true }, onAudio = { showSignalPath = true })
             }
             if (room != null) com.stash.feature.nowplaying.listen.SessionBar(
                 room = room, onClick = { showSession = true }, modifier = Modifier.padding(horizontal = 24.dp))
@@ -858,7 +885,8 @@ private fun PlayerV7Content(
                         },
                         progress = progress,
                         info = {
-                            TrackInfoBlock(track, resolvingArtist, viewModel::onTrackInfoTapped,
+                            TrackInfoBlock(track, resolvingArtist, { viewModel.onTrackInfoTapped(it) },
+                                viewModel::onViewAlbumTapped,
                                 track?.isLikedInSonora == true,
                                 resolvedDirection.accents.firstOrNull { it.red > it.green * 1.3f && it.red > it.blue * 1.2f }
                                     ?.let { androidx.compose.ui.graphics.lerp(it, Color.White, .18f) } ?: dynamicProgress,
@@ -887,6 +915,20 @@ private fun PlayerV7Content(
                                 offsetMs = lyricsSyncOffsetMs, onOffsetChange = { viewModel.setLyricsSyncOffsetMs(it) },
                                 outputOffset = lyricsOutputOffset,
                                 onOutputOffsetChange = { viewModel.setLyricsOutputOffsetMs(it) },
+                                onFindTranslation = track?.let { song ->
+                                    {
+                                        val query = listOf(song.title, song.artist,
+                                            toastContext.getString(R.string.sonora_translation_term)).joinToString(" ")
+                                        val uri = android.net.Uri.parse("https://www.google.com/search")
+                                            .buildUpon().appendQueryParameter("q", query).build()
+                                        try {
+                                            toastContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
+                                        } catch (_: android.content.ActivityNotFoundException) {
+                                            android.widget.Toast.makeText(toastContext, R.string.sonora_no_browser,
+                                                android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
                                 savingToFile = exportingLyricsTrackId != null,
                                 onSaveToFile = { viewModel.exportLyricsForCurrentTrack() }, ink = Color.White)
                         }
@@ -1057,7 +1099,7 @@ private fun riseIn(risePx: Int, delayMs: Int): EnterTransition =
 
 /**
  * Title, artist · album, the sleep timer (leading edge) and the like heart (trailing edge),
- * under the big art. Tap the title/artist to open the artist profile; the trailing chevron
+ * under the big art. Tap the title to open the album or choose an artist credit. The progress indicator
  * signals it's actionable, and swaps to a spinner while the artist name is being resolved.
  * Symmetric horizontal padding keeps the title/artist block optically centred under the art.
  */
@@ -1065,30 +1107,20 @@ private fun riseIn(risePx: Int, delayMs: Int): EnterTransition =
 private fun TrackInfoBlock(
     track: com.stash.core.model.Track?,
     resolvingArtist: Boolean,
-    onTrackInfoTapped: () -> Unit,
+    onTrackInfoTapped: (String) -> Unit,
+    onAlbum: () -> Unit,
     isLiked: Boolean,
     heartTint: Color,
     onLikeTap: () -> Unit,
 ) {
     val ink = npInk()
-    // Plexamp-inspired editorial composition: the track reads from the left,
-    // without squeezing the title between two floating actions. The entire
-    // information block still opens the artist, while the heart and sleep
-    // timer remain independent, accessible controls.
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .then(
-                    if (track != null) {
-                        Modifier.clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                            indication = null, enabled = !resolvingArtist, onClick = onTrackInfoTapped)
-                    } else Modifier,
-                ),
+            modifier = Modifier.weight(1f),
             horizontalAlignment = Alignment.Start,
         ) {
             Text(
@@ -1100,28 +1132,44 @@ private fun TrackInfoBlock(
                 color = ink,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().clickable(
+                    enabled = !track?.album.isNullOrBlank(), onClick = onAlbum,
+                ),
             )
             Spacer(Modifier.height(StackRhythm.TitleToArtist))
+            val credits = remember(track?.artist, track?.albumArtist) {
+                track?.let { it.artist.ifBlank { it.albumArtist }.splitArtistCredits() }.orEmpty()
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                val displayArtist = remember(track?.artist) { track?.artist?.primaryArtist().orEmpty() }
-                Text(
-                    text = buildString {
-                        append(displayArtist)
-                        if (track != null && track.album.isNotBlank()) {
-                            append(" · ")
-                            append(track.album)
+                var choosing by remember(track?.id, track?.youtubeId) { mutableStateOf(false) }
+                Box(Modifier.weight(1f, fill = false)) {
+                    Text(
+                        text = credits.joinToString(", "),
+                        fontSize = 14.sp,
+                        color = ink.copy(alpha = 0.73f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable(enabled = credits.isNotEmpty() && !resolvingArtist) {
+                            if (credits.size == 1) onTrackInfoTapped(credits.first()) else choosing = true
+                        },
+                    )
+                    androidx.compose.material3.DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                        credits.forEach { name ->
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(name) },
+                                onClick = { choosing = false; onTrackInfoTapped(name) },
+                            )
                         }
-                    },
-                    fontSize = 14.sp,
-                    color = ink.copy(alpha = 0.73f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
+                    }
+                }
+                if (!track?.album.isNullOrBlank()) {
+                    Text("· " + track?.album.orEmpty(), fontSize = 14.sp, color = ink.copy(alpha = 0.73f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false).clickable(onClick = onAlbum))
+                }
                 if (resolvingArtist) CircularProgressIndicator(
                     modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = ink.copy(alpha = .65f))
             }

@@ -98,7 +98,7 @@ fun StashScaffold(
     val currentRoute = navBackStackEntry?.destination?.route
     // Keep the active bottom icon illuminated inside an album, artist or playlist.
     // A detail screen is not itself a bottom destination; its parent tab is the
-    // last five-tab route in the live stack. Sync and Settings remain reachable
+    // last top-level route in the live stack. Sync and Settings remain reachable
     // from Library without introducing a sixth button.
     val bottomTabRoutes = TopLevelDestination.bottomTabs.map { it.route::class.qualifiedName }.toSet()
     val selectedTabRoute = if (currentRoute in bottomTabRoutes) currentRoute else
@@ -407,7 +407,9 @@ private fun StashBottomBar(currentRoute: String?, onNavigate: (TopLevelDestinati
     val pages = com.stash.core.ui.visual.VisualPage.entries
     val index = destinations.indexOfFirst { currentRoute == it.route::class.qualifiedName }.coerceAtLeast(0)
     com.stash.core.ui.visual.VisualBottomBar(
-        page = pages[index], player = null,
+        page = pages.getOrNull(index) ?: com.stash.core.ui.visual.VisualPage.Library, player = null,
+        likedSelected = destinations[index] == TopLevelDestination.LIKED,
+        onLiked = { onNavigate(TopLevelDestination.LIKED) },
         actions = com.stash.core.ui.visual.VisualActions(onPage = { onNavigate(destinations[pages.indexOf(it)]) }),
         modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
         backgroundVisible = false,

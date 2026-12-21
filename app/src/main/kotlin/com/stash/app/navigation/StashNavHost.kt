@@ -170,7 +170,8 @@ private fun StashNavGraph(
                         navController.navigate(NowPlayingRoute) { launchSingleTop = true }
                     }
                 },
-                // Liked card: the ViewModel queued the Liked focus; perform the
+                onOpenLikedCollection = { onNavigateToTab(TopLevelDestination.LIKED) },
+                // The ViewModel may have queued a library focus. Perform the
                 // canonical tab switch so Back + bottom-bar state behave exactly
                 // like tapping the Library tab — then pop any RESTORED detail
                 // screens so LibraryScreen actually composes and consumes the
@@ -598,6 +599,12 @@ private fun StashNavGraph(
             )
         }
 
+        composable<LikesRoute> {
+            LikedSongsDetailScreen(
+                onBack = { navController.popBackStack() },
+                onSelectionModeChanged = onSelectionModeChanged,
+            )
+        }
         composable<LikedSongsDetailRoute> {
             LikedSongsDetailScreen(
                 onBack = { navController.popBackStack() },
@@ -724,6 +731,7 @@ private fun StashNavGraph(
             },
         ) {
             NowPlayingScreen(
+                onEqualizer = { navController.navigate(EqualizerRoute) { launchSingleTop = true } },
                 onDismiss = { navController.popBackStack() },
                 onNavigateToArtist = { id, name, avatar, focusAlbum ->
                     navController.navigate(SearchArtistRoute(id, name, avatar, focusAlbum))

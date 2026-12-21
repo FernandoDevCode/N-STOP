@@ -209,6 +209,7 @@ fun LikedSongsDetailScreen(
                         key = { _, track -> track.id },
                     ) { index, track ->
                         DetailTrackRow(
+                            onToggleLike = viewModel::toggleLocalLike,
                             track = track,
                             trackNumber = index + 1,
                             isPlaying = track.id == state.currentlyPlayingTrackId,

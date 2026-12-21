@@ -202,7 +202,8 @@ class ArtistProfileViewModel @Inject constructor(
             try {
                 val item = snapshot.resolved[index] ?: run {
                     val artist = _uiState.value.hero.name.ifBlank { initialName }
-                    val options = ytMusic.searchCatalog("$artist ${track.title}")
+                    val options = ytMusic.searchMusicPage("$artist ${track.title}",
+                        com.stash.data.ytmusic.MusicSearchFilter.SONG).items
                     val found = findMusicBrainzTrackAudio(artist, track, options)
                     if (found == null) {
                         _discography.update { it.copy(unavailable = it.unavailable + index) }
@@ -210,7 +211,7 @@ class ArtistProfileViewModel @Inject constructor(
                         return@launch
                     }
                     TrackItem(
-                        videoId = found.id, title = track.title,
+                        videoId = found.id, title = track.title, musicSearchSelection = true,
                         artist = artist, durationSeconds = (found.durationMs ?: track.durationMs ?: 0L) / 1000.0,
                         thumbnailUrl = found.artworkUrl,
                         album = edition.title, albumArtist = artist,
@@ -521,6 +522,29 @@ class ArtistProfileViewModel @Inject constructor(
             }
     }
 
+    internal suspend fun playlistSongs(id: String) = ytMusic.getPlaylistTracks(id, maxPages = 4)
+
+    private var shelfPlayback: Job? = null
+
+    internal fun playShelfItem(item: TrackItem) {
+        shelfPlayback?.cancel()
+        shelfPlayback = viewModelScope.launch {
+            try {
+                when (playerRepository.playExactSearchResult(item)) {
+                    is com.stash.core.media.StreamRoutingResult.Item,
+                    com.stash.core.media.StreamRoutingResult.Deduped -> Unit
+                    com.stash.core.media.StreamRoutingResult.NoConnectivity ->
+                        _userMessages.tryEmit("Sem conexão para reproduzir.")
+                    else -> _userMessages.tryEmit("Não foi possível reproduzir este item.")
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                _userMessages.tryEmit("Não foi possível reproduzir este item.")
+            }
+        }
+    }
+
     /**
      * Re-runs the cache subscription after a cold-miss failure. The screen
      * calls this from its error-card "Retry" button. Flips status back to
@@ -711,6 +735,7 @@ class ArtistProfileViewModel @Inject constructor(
         durationMs = (durationSeconds * 1000.0).toLong(),
         albumArtUrl = thumbnailUrl,
         youtubeId = videoId,
+        musicSearchSelection = true,
         source = MusicSource.YOUTUBE,
         isStreamable = true,
     )
@@ -740,6 +765,7 @@ class ArtistProfileViewModel @Inject constructor(
             albums = AppleMusicAlbumMetadataLookup.enrich(profile.albums, appleMetadata),
             singles = AppleMusicAlbumMetadataLookup.enrich(profile.singles, appleMetadata),
             related = profile.related,
+            extraShelves = profile.extraShelves,
             status = status,
             about = profile.about,
         )

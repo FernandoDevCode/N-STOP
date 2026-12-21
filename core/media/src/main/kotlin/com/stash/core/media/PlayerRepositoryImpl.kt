@@ -1327,7 +1327,8 @@ class PlayerRepositoryImpl @Inject constructor(
      * rows before queueing so different songs cannot share one cached URL.
      */
     private suspend fun Track.withQueueIdentity(): Track =
-        if (id != 0L) this else copy(id = musicRepository.ensureTrackPersisted(this))
+        if (musicSearchSelection) forPlayback()
+        else if (id != 0L) this else copy(id = musicRepository.ensureTrackPersisted(this))
 
     /**
      * A track may join the queue unless it is confirmed unavailable. Streaming
@@ -2286,8 +2287,16 @@ class PlayerRepositoryImpl @Inject constructor(
         val result = if (local != null) {
             val pick = QueueSelection(trackId, videoId, selected.title, selected.artist, selected.album,
                 (selected.durationSeconds * 1000).roundToLong(), target?.spotifyUri, selected.explicit,
-                target?.year, selected.isrc)
+                target?.year, selected.isrc, musicSearchSelection = item.musicSearchSelection && target == null)
             StreamRoutingResult.Item(local.mediaItem.withSelection(pick))
+        } else if (target == null && item.musicSearchSelection) {
+            checkStreamingAccess()?.let { return it }
+            request.trace.mark(Stage.ACCESS)
+            // InnerTubeX owns transient retry and backoff. Do not multiply its attempts.
+            streamResolver.musicAccess(videoId, prepare = true)
+            checkStreamingAccess()?.let { return it }
+            val queued = selected.toSearchTrack().copy(id = trackId, musicSearchSelection = true)
+            StreamRoutingResult.Item(queued.toStreamPlaceholderMediaItem())
         } else {
             checkStreamingAccess()?.let { return it }
             request.trace.mark(Stage.ACCESS)
@@ -3528,7 +3537,10 @@ class PlayerRepositoryImpl @Inject constructor(
             spotifyUri = spotifyUri,
             explicit = explicit,
         )
-        return toMediaItem().buildUpon().setUri(placeholder).build()
+        val media = toMediaItem().buildUpon().setUri(placeholder).build()
+        if (!musicSearchSelection || spotifyUri != null) return media
+        return media.withSelection(QueueSelection(id, requireNotNull(youtubeId), title, artist, album, durationMs,
+            explicit = explicit, isrc = isrc, musicSearchSelection = true))
     }
 
     /**

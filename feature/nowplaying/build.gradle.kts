@@ -43,7 +43,7 @@ dependencies {
     // and :core:media use, so future ViewModel tests in this module
     // have a uniform foundation.
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
+    testImplementation(libs.kotlinx.coroutines.test)
     // Turbine: ergonomic SharedFlow assertions. NowPlayingViewModel's
     // userMessages is a DROP_OLDEST buffer; without an active collector
     // sitting on the channel between emits, the first message in a

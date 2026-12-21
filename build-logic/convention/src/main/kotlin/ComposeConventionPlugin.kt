@@ -1,4 +1,4 @@
-import com.android.build.gradle.LibraryExtension
+import com.android.build.api.dsl.LibraryExtension
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.kotlin.dsl.configure
@@ -21,7 +21,7 @@ class ComposeConventionPlugin : Plugin<Project> {
 
             dependencies {
                 val bom = libs.findLibrary("compose-bom").get()
-                add("implementation", platform(bom))
+                add("implementation", target.dependencies.platform(bom))
                 add("implementation", libs.findLibrary("compose-ui").get())
                 add("implementation", libs.findLibrary("compose-ui-graphics").get())
                 add("implementation", libs.findLibrary("compose-ui-tooling-preview").get())

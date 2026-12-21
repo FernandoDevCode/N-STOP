@@ -128,7 +128,10 @@ class LibraryViewModel @Inject constructor(
     private val sharedMixRepository: com.stash.core.data.share.SharedMixRepository,
     /** Link Stash on the web's mirror (null in tests that don't need it). */
     private val mirror: com.stash.core.data.weblink.mirror.MirrorEngine? = null,
+    private val localLikes: com.stash.core.data.social.LikeCoordinator? = null,
 ) : ViewModel() {
+    private val likeActions = LibraryLikeActions(localLikes)
+    fun toggleLocalLike(track: Track) = likeActions.toggle(viewModelScope, track) { _userMessages.tryEmit(it) }
 
     /** The playlist mirrors with Stash on the web: deleting it asks Everywhere / Only here (spec §2.4). */
     fun isMirrored(playlistId: Long): Boolean = mirror?.isMirrored(playlistId) == true

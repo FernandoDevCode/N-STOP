@@ -100,7 +100,7 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation(libs.truth)
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation("app.cash.turbine:turbine:1.1.0")
     testImplementation("org.mockito:mockito-core:5.14.2")
     testImplementation("org.mockito.kotlin:mockito-kotlin:5.4.0")
@@ -108,7 +108,7 @@ dependencies {
     // than Mockito's, and matches the pattern used in :core:media tests.
     testImplementation(libs.mockk)
     // MockWebServer for QobuzApiClient tests — fake server, real OkHttp client.
-    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation(libs.mockwebserver)
     // Robolectric — Android environment for DataStore-backed pref tests
     // (LosslessSourcePreferencesYoutubeFallbackTest), mirroring the
     // EqStoreTest setup in :core:media.

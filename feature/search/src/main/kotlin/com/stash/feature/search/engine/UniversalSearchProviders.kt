@@ -3,7 +3,6 @@ package com.stash.feature.search.engine
 import com.stash.core.common.ArtUrlUpgrader
 import com.stash.core.model.YouTubeVideoId
 import com.stash.data.spotify.SpotifyCatalogItem
-import com.stash.data.ytmusic.AudioProvenance
 import com.stash.data.ytmusic.YTMusicCatalogItem
 import com.stash.feature.search.contract.AudioIdentity
 import com.stash.feature.search.contract.CatalogIdentity
@@ -43,14 +42,11 @@ internal fun SpotifyCatalogItem.toUniversalSearchResult() = UniversalSearchResul
 
 /** Only the musical projection excludes videos. Keep the raw catalog available to other consumers. */
 internal fun List<YTMusicCatalogItem>.musicSearchResults(): List<UniversalSearchResult> {
-    // The same video may occur in a top card and a shelf with different amounts of evidence.
-    val excluded = filter {
-        it.kind == YTMusicCatalogItem.Kind.VIDEO || it.audioProvenance == AudioProvenance.CONFLICTING_CONTENT
-    }.mapTo(hashSetOf()) { it.id }
+    // A video card does not veto a separate song returned by the music catalog.
     return mapNotNull { item ->
         when (item.kind) {
             YTMusicCatalogItem.Kind.VIDEO -> null
-            YTMusicCatalogItem.Kind.TRACK -> item.takeUnless { it.id in excluded }?.toUniversalSearchResult()
+            YTMusicCatalogItem.Kind.TRACK -> item.toUniversalSearchResult()
             YTMusicCatalogItem.Kind.ARTIST, YTMusicCatalogItem.Kind.ALBUM -> item.toUniversalSearchResult()
         }
     }

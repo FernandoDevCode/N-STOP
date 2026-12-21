@@ -115,12 +115,17 @@ class SearchViewModel @Inject constructor(
                     thumbnailUrl = artworkUrl,
                     album = result.release?.title,
                     spotifyId = spotifyId,
+                    musicSearchSelection = result.identity.source == CatalogSource.YOUTUBE_MUSIC &&
+                        result.type == SearchResultType.TRACK,
                     explicit = result.isExplicit.takeIf { result.explicitKnown },
                     spotifyReleaseYear = result.release?.year.takeIf { spotifyId != null },
                     isrc = result.isrc.takeIf { spotifyId != null },
                 ),
             )
             currentCoroutineContext().ensureActive()
+            if (outcome is com.stash.core.media.StreamRoutingResult.Item) {
+                openedSession.value?.recordPlayedTrack(result, artworkUrl)
+            }
             val failure = outcome.searchFailure() ?: return@runResultAction
             val current = player.playerState.value
             playbackErrors.value = SearchNotice(

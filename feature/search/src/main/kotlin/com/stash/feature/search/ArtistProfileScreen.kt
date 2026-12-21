@@ -83,6 +83,10 @@ fun ArtistProfileScreen(
     vm: ArtistProfileViewModel = hiltViewModel(),
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
+    var playlist by remember(vm) { mutableStateOf<com.stash.data.ytmusic.model.ArtistShelfEntry?>(null) }
+    playlist?.let { entry ->
+        ArtistPlaylistSheet(entry, vm, onDismiss = { playlist = null })
+    }
     val discography by vm.discography.collectAsStateWithLifecycle()
     // Optional image lookup is UI-owned, never part of catalog or playback VM.
     val wordmarkUrl by produceState<String?>(initialValue = null, key1 = state.hero.name) {
@@ -361,6 +365,19 @@ fun ArtistProfileScreen(
                     wordmarkSource = ArtistWordmarkLookup.attribution(wordmarkUrl),
                     focus = focus,
                 )
+            }
+            if (selectedArtistTab == 0) {
+                artistShelves(state.extraShelves) { entry ->
+                    when (entry.kind) {
+                        com.stash.data.ytmusic.model.ArtistShelfEntry.Kind.PLAYLIST -> playlist = entry
+                        com.stash.data.ytmusic.model.ArtistShelfEntry.Kind.ALBUM ->
+                            onNavigateToAlbum(AlbumSummary(entry.id, entry.title, entry.subtitle.orEmpty(),
+                                entry.thumbnail, null))
+                        com.stash.data.ytmusic.model.ArtistShelfEntry.Kind.VIDEO ->
+                            vm.playShelfItem(com.stash.core.model.TrackItem(entry.id, entry.title,
+                                state.hero.name, 0.0, entry.thumbnail))
+                    }
+                }
             }
             if (selectedArtistTab == 1 && state.status !is ArtistProfileStatus.Loading) {
                 item(key = "musicbrainz-editions") {

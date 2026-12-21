@@ -38,6 +38,7 @@ internal fun NowPlayingUiState.v8State(positionMs: Long) = PlayerState(
 @Composable
 internal fun V8PlayerSurface(ui: NowPlayingUiState, position: State<Long>, viewModel: NowPlayingViewModel,
     onDismiss: () -> Unit, onMenu: () -> Unit, onFailure: () -> Unit,
+    onArtist: () -> Unit,
     cover: @Composable (Modifier, @Composable () -> Unit) -> Unit) {
     val context = LocalContext.current.applicationContext
     val source = ui.currentTrack?.albumArtPath ?: ui.currentTrack?.albumArtUrl
@@ -109,7 +110,7 @@ internal fun V8PlayerSurface(ui: NowPlayingUiState, position: State<Long>, viewM
             previous = viewModel::onSkipPrevious, next = viewModel::onSkipNext,
             onClose = onDismiss, onMenu = onMenu, font = Inter, titleFont = SpaceGrotesk, fontScale = fontScale,
             production = true, seekEnabled = ui.isSeekable && ui.durationMs > 0,
-            repeatOne = ui.repeatMode == RepeatMode.ONE, onInfo = viewModel::onTrackInfoTapped,
+            repeatOne = ui.repeatMode == RepeatMode.ONE, onInfo = onArtist, onAlbum = viewModel::onViewAlbumTapped,
             coverContent = { modifier -> cover(modifier) {
                 val bitmap = art.cover
                 if (bitmap != null) Image(bitmap, "Capa de ${track?.album.orEmpty()}", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)

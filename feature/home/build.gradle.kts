@@ -51,8 +51,8 @@ dependencies {
     // Stage-3 integration captures exercise the actual Home and compact transport together.
     testImplementation(project(":feature:nowplaying"))
     testImplementation(project(":feature:library"))
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
-    testImplementation("com.google.truth:truth:1.4.4")
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.truth)
     // Matches the test harness in :feature:library — see MixOfflineTapGuardTest.
     testImplementation("org.mockito:mockito-core:5.14.2")
     testImplementation("org.mockito.kotlin:mockito-kotlin:5.4.0")

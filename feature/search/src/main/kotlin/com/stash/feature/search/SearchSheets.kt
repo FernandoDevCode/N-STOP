@@ -48,6 +48,7 @@ internal fun SearchResultSheet(
     preparing: Boolean,
     onDismiss: () -> Unit,
     onAction: (SearchResultAction) -> Unit,
+    extraActions: @Composable () -> Unit = {},
 ) {
     SearchSheet(onDismiss) {
         Row(
@@ -83,6 +84,7 @@ internal fun SearchResultSheet(
         } else {
             Text(stringResource(R.string.universal_search_catalog_only), style = VisualDesign.Body)
         }
+        extraActions()
     }
 }
 

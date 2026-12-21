@@ -48,10 +48,10 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation(libs.truth)
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.mockk)
     // MockWebServer for the future LrclibLyricsSource HTTP test (Task 4).
-    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation(libs.mockwebserver)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     // TestListenableWorkerBuilder for the Task 8 worker tests.

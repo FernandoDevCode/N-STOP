@@ -73,7 +73,7 @@ dependencies {
     // Unit tests — TrackActionsDelegateTest.
     testImplementation("junit:junit:4.13.2")
     testImplementation(libs.truth)
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation("org.mockito:mockito-core:5.14.2")
     testImplementation("org.mockito.kotlin:mockito-kotlin:5.4.0")
     // Robolectric — Android environment for EqStoreTest (DataStore + ApplicationProvider).

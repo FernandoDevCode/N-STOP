@@ -41,6 +41,29 @@ import org.mockito.kotlin.whenever
  * Phase 9 of the plan), swap the fixtures — no parser changes should be needed.
  */
 class YTMusicApiClientTest {
+    @Test
+    fun `artist shelf preserves typed targets without guessing ownership or presenting audio as video`() {
+        val shelf = kotlinx.serialization.json.Json.parseToJsonElement("""
+            {"contents":[
+              {"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Mix"}]},
+                "navigationEndpoint":{"browseEndpoint":{"browseId":"VLPL1234"}}}},
+              {"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Release"}]},
+                "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_album"}}}},
+              {"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Video"}]},
+                "navigationEndpoint":{"watchEndpoint":{"videoId":"ABCDEFGHIJK","watchEndpointMusicSupportedConfigs":
+                  {"watchEndpointMusicConfig":{"musicVideoType":"MUSIC_VIDEO_TYPE_OMV"}}}}}},
+              {"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"No type"}]},
+                "navigationEndpoint":{"watchEndpoint":{"videoId":"12345678901"}}}},
+              {}
+            ]}
+        """) as kotlinx.serialization.json.JsonObject
+        val parsed = checkNotNull(parseArtistShelf("Participações", shelf))
+        assertEquals(listOf("VLPL1234", "MPREb_album", "ABCDEFGHIJK"), parsed.entries.map { it.id })
+        assertEquals(listOf("PLAYLIST", "ALBUM", "VIDEO"), parsed.entries.map { it.kind.name })
+        assertNull(parsed.entries.first().subtitle)
+        assertNull(parseArtistShelf("", shelf))
+    }
+
 
     /** Loads a fixture file from `src/test/resources/fixtures/`. */
     private fun loadFixture(name: String): String =
