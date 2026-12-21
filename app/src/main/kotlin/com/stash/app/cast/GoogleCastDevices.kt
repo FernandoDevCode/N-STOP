@@ -259,7 +259,7 @@ class GoogleCastDevices @Inject constructor(
 
     /** Hands the selection back to the phone, so the next connect starts clean. */
     private fun releaseSelectedRoute() {
-        if (castContext != null && !router.selectedRoute.isDefaultOrBluetooth) {
+        if (castContext != null && router.selectedRoute.isCastRoute()) {
             router.unselect(MediaRouter.UNSELECT_REASON_STOPPED)
         }
     }
@@ -268,9 +268,13 @@ class GoogleCastDevices @Inject constructor(
         Toast.makeText(context, context.getString(R.string.cast_connect_failed, deviceName), Toast.LENGTH_LONG).show()
     }
 
+    private fun MediaRouter.RouteInfo.isCastRoute(): Boolean =
+        !isDefault && deviceType != MediaRouter.RouteInfo.DEVICE_TYPE_BLUETOOTH_A2DP &&
+            matchesSelector(selector)
+
     private fun publishRoutes() {
         _devices.value = router.routes
-            .filter { !it.isDefaultOrBluetooth && it.isEnabled && it.matchesSelector(selector) }
+            .filter { it.isEnabled && it.isCastRoute() }
             .map { CastDevice(id = it.id, name = it.name) }
             .sortedBy { it.name.lowercase() }
     }

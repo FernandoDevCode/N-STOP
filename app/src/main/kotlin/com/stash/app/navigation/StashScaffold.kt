@@ -101,10 +101,22 @@ fun StashScaffold(
     // last top-level route in the live stack. Sync and Settings remain reachable
     // from Library without introducing a sixth button.
     val bottomTabRoutes = TopLevelDestination.bottomTabs.map { it.route::class.qualifiedName }.toSet()
-    val selectedTabRoute = if (currentRoute in bottomTabRoutes) currentRoute else
-        navController.currentBackStack.value
-            .lastOrNull { it.destination.route in bottomTabRoutes }
-            ?.destination?.route
+    // navigateToTab keeps the start destination and a single active tab.
+    // Observe entry changes (including Back and restoration) through public APIs.
+    val selectedTabRoute = remember(navBackStackEntry) {
+        if (currentRoute in bottomTabRoutes || navBackStackEntry == null) currentRoute
+        else {
+            val start = navController.graph.findStartDestination().route
+            bottomTabRoutes.filterNotNull().firstOrNull { route ->
+                route != start && try {
+                    navController.getBackStackEntry(route)
+                    true
+                } catch (_: IllegalArgumentException) {
+                    false
+                }
+            } ?: start?.takeIf { it in bottomTabRoutes }
+        }
+    }
     val onMusicNowPlaying = currentRoute == NowPlayingRoute::class.qualifiedName
     // The artist hero is edge-to-edge too. Its own controls already apply
     // statusBarsPadding; do not inset the entire screen above the artwork.
@@ -156,11 +168,9 @@ fun StashScaffold(
         // the live back stack (the start tab, Home unless Open Stash
         // on says otherwise, is always at the bottom; the active tab
         // sits above it, with detail screens above that).
-        val topLevelRoutes =
-            TopLevelDestination.entries.map { it.route::class.qualifiedName }.toSet()
-        val currentTabRoute = navController.currentBackStack.value
-            .lastOrNull { it.destination.route in topLevelRoutes }
-            ?.destination?.route
+        val currentTabRoute = currentRoute?.takeIf { route ->
+            TopLevelDestination.entries.any { it.route::class.qualifiedName == route }
+        } ?: selectedTabRoute
 
         if (currentTabRoute == destRoute && currentRoute != destRoute) {
             // Reselecting the tab we're already deep inside. The

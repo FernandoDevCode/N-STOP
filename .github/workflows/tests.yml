@@ -21,22 +21,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Compiles the unit-test source set of EVERY module. This is the gate the
-  # repo was missing: `unit-tests` below runs only :core:media, and
-  # `assembleDebug` compiles main sources only — so a test that no longer
-  # compiles (e.g. a ViewModel gaining a constructor param without its test
-  # being updated, PR #305) produced ZERO CI signal and shipped through five
-  # releases. This job catches that class on every push/PR. No `[skip test]`
-  # hatch: a compile break must never be skippable. Fast (no test execution),
-  # zero flakiness.
   compile-tests:
     name: Compile all unit tests
     if: >-
       github.event_name != 'push' ||
-      github.ref == 'refs/heads/master' ||
+      github.ref == 'refs/heads/nonstop' ||
       contains(github.event.head_commit.message, '[do test]')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
 
     steps:
       - name: Check out repository
@@ -73,7 +65,7 @@ jobs:
     name: Share worker tests
     if: >-
       github.event_name != 'push' ||
-      github.ref == 'refs/heads/master' ||
+      github.ref == 'refs/heads/nonstop' ||
       contains(github.event.head_commit.message, '[do test]')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -116,10 +108,10 @@ jobs:
     name: All module unit tests (shard ${{ matrix.shard }})
     if: >-
       github.event_name != 'push' ||
-      github.ref == 'refs/heads/master' ||
+      github.ref == 'refs/heads/nonstop' ||
       contains(github.event.head_commit.message, '[do test]')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -170,8 +162,8 @@ jobs:
   build-debug-apk:
     if: >-
       github.event_name != 'push' ||
-      (github.ref == 'refs/heads/master' && !contains(github.event.head_commit.message, '[skip test]')) ||
-      (github.ref != 'refs/heads/master' && contains(github.event.head_commit.message, '[do test]'))
+      (github.ref == 'refs/heads/nonstop' && !contains(github.event.head_commit.message, '[skip test]')) ||
+      (github.ref != 'refs/heads/nonstop' && contains(github.event.head_commit.message, '[do test]'))
     name: Build debug APK
     runs-on: ubuntu-latest
 
@@ -216,3 +208,24 @@ jobs:
         with:
           name: stash-debug-apk
           path: ${{ steps.find_apk.outputs.apk_path }}
+
+  release-check:
+    if: github.event_name != 'push' || github.ref == 'refs/heads/nonstop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Verify release without signing secrets
+        run: ./gradlew :app:assembleRelease :app:lintRelease compileDebugAndroidTestKotlin --continue --max-workers=2 --no-daemon '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8'
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-lint
+          path: app/build/reports/lint-results-release.*

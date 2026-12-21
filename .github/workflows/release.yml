@@ -24,7 +24,7 @@ jobs:
   # exactly how the PR #305 test break rode into v0.9.78–v0.9.82. Cheap
   # insurance (~a few minutes) against publishing an unverified build.
   verify-tests:
-    name: Compile all unit tests
+    name: Run unit tests and lint
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -44,8 +44,8 @@ jobs:
       - name: Fix gradlew permission
         run: chmod +x gradlew
 
-      - name: Compile every module's unit tests
-        run: ./gradlew compileDebugUnitTestKotlin --no-daemon
+      - name: Run all modules and lint release
+        run: ./gradlew testDebugUnitTest :app:lintRelease --no-daemon
 
   build-release:
     name: Build and publish signed release
@@ -121,10 +121,7 @@ jobs:
       - name: Rename APK for release
         id: rename_apk
         run: |
-          # A fixed name, so https://github.com/rawnaldclark/Stash/releases/latest/download/Stash.apk
-          # always downloads the newest release (the website's Download button uses it).
-          # One APK per release: tools like Obtainium ask which file to take when there are two.
-          NEW_NAME="Stash.apk"
+          NEW_NAME="Sonora.apk"
           cp "${{ steps.find_apk.outputs.apk_path }}" "$RUNNER_TEMP/$NEW_NAME"
           echo "release_apk=$RUNNER_TEMP/$NEW_NAME" >> "$GITHUB_OUTPUT"
           echo "release_name=$NEW_NAME" >> "$GITHUB_OUTPUT"
@@ -155,7 +152,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Stash ${{ github.ref_name }}
+          name: Sonora ${{ github.ref_name }}
           tag_name: ${{ github.ref_name }}
           # Auto-append a "What's Changed" commit list under our custom body
           # so the raw commit history is still there if someone wants it.
@@ -168,10 +165,6 @@ jobs:
 
             ---
 
-            ## Install
+            ## Instalação
 
-            Download `Stash.apk` below and open it on your Android device. If you've got a previous Stash release installed, this upgrades in place — your library, sync history, and settings are preserved.
-
-            **Requires:** Android 8.0 (API 26) or newer.
-
-            See the [README](https://github.com/rawnaldclark/Stash#installation) for first-time setup.
+            Baixe o Sonora.apk para Android 8.0 ou superior. A versão de produção usa um pacote distinto das prévias de desenvolvimento.

@@ -110,8 +110,8 @@ android {
         applicationId = "com.stash.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 250
-        versionName = "0.9.214-sonora-recentes-artistas"
+        versionCode = 251
+        versionName = "0.9.251-sonora-sabr"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // AppAuth redirect scheme removed -- Spotify now uses sp_dc cookie auth
         buildConfigField("String", "FANART_API_KEY", "\"$fanartApiKey\"")
