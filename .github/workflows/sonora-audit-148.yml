@@ -6,6 +6,56 @@ permissions:
   contents: read
   actions: read
 jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 38
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: candidate
+            ref: a36cd0ed53ad573288ce79fa40c823904219b8c7
+            jdk: 21
+    name: Inspect ${{ matrix.label }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.jdk }}
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      - run: chmod +x gradlew && mkdir -p audit
+      - name: Assemble release without credentials
+        if: always() && matrix.label == 'candidate'
+        run: |
+          ./gradlew :app:assembleRelease --warning-mode all
+      - name: Check release manifest
+        run: |
+          ls -lh app/build/outputs/apk/release
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
+          "$aapt" dump badging app/build/outputs/apk/release/*.apk > audit/release.txt
+          grep -E '^(package:|sdkVersion:|targetSdkVersion:|native-code:)' audit/release.txt
+      - name: Inspect lint
+        if: always()
+        run: ./gradlew :app:lintRelease --continue
+      - name: Collect findings
+        if: always()
+        run: |
+          mkdir -p audit
+          cp app/build/reports/lint-results-release.* audit/ || true
+          git status --short core/data/schemas
+          git diff --stat core/data/schemas
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: audit-fix
+          path: audit/
+          retention-days: 3
   upgrade:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -45,16 +95,23 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -list-avds
           sed -i -e '/^disk.dataPartition.size/d' -e '/^hw.ramSize/d' "$dir/config.ini"
           echo disk.dataPartition.size=2560M >> "$dir/config.ini"
+          sed -i '/^hw.lcd/d' "$dir/config.ini"
+          echo hw.lcd.width=720 >> "$dir/config.ini"
+          echo hw.lcd.height=1280 >> "$dir/config.ini"
+          echo hw.lcd.density=300 >> "$dir/config.ini"
           echo hw.ramSize=2048 >> "$dir/config.ini"
           adb start-server
           "$ANDROID_HOME/emulator/emulator" -accel-check
-          "$ANDROID_HOME/emulator/emulator" -avd sonora -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -no-metrics -verbose -cores 2 -camera-back none -camera-front none -partition-size 2560 > emulator.log 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd sonora -no-window -noaudio -no-boot-anim -no-snapshot -gpu software -feature -Vulkan -no-metrics -cores 2 -camera-back none -camera-front none -partition-size 2560 > emulator.log 2>&1 &
           pid=$!
           sleep 12
           kill -0 "$pid" || (tail -80 emulator.log && exit 1)
           adb devices
           timeout 240 adb wait-for-device || (tail -60 emulator.log && exit 1)
           timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
+          sleep 15
+          adb shell wm size 720x1280
+          adb shell wm density 300
           adb shell input keyevent 82
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
@@ -65,12 +122,13 @@ jobs:
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard || true
           for stage in before after; do
-            adb logcat -c
+            echo "$stage"
+            adb logcat -c || true
             timeout 100 adb install -r "$stage/app-debug.apk"
             component=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$pkg" | tail -1 | tr -d '\r')
             echo "$component"
             adb shell am start -W -n "$component"
-            sleep 14
+            sleep 11
             adb shell dumpsys activity activities | grep -iE 'mResumedActivity|topResumedActivity' | head -3 || true
             adb exec-out screencap -p > "$stage.png"
             adb logcat -b crash -d | head -80 || true
@@ -82,7 +140,9 @@ jobs:
           adb shell pidof "$pkg"
       - if: failure()
         run: |
-          tail -65 emulator.log || true
+          df -h .
+          free -h
+          tail -35 emulator.log || true
           timeout 6 adb logcat -b crash -d | head -100 || true
       - if: always()
         uses: actions/upload-artifact@v6
