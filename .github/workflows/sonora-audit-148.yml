@@ -183,23 +183,7 @@ jobs:
           if music:
               music=check(snapshot('again'),r'^Monkeys Spinning Monkeys [(]','repeated')
           adb('shell','input','swipe','579','309','140','309','330')
-          tap(snapshot('tabs'),r'^YouTube          python3 probe.py
-      - if: failure()
-        run: |
-          df -h .
-          free -h
-          adb shell dumpsys activity exit-info com.stash.app.debug | head -50
-          adb logcat -b all -d | grep -E 'am_kill|am_crash|am_anr|lowmemorykiller|lmkd|com.stash.app.debug|AndroidRuntime|Fatal signal' |tail -90
-          tail -35 emulator.log || true
-          timeout 6 adb logcat -b crash -d | tail -75 || true
-      - if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: screens-${{ matrix.api }}-${{ matrix.pages }}
-          path: '*.png'
-          retention-days: 3
-
-)
+          tap(snapshot('tabs'),r'^YouTube$')
           time.sleep(6)
           videos=snapshot('youtube')
           assert any('monkeys spinning' in n.get('text','').lower() and n.get('class')!='android.widget.EditText' for n in videos), 'No video results'
