@@ -1,4 +1,4 @@
-name: Sonora migration audit
+name: Metrolist Android backend
 on:
   push:
     branches: [audit/sonora-pr148-ac38e9d]
@@ -6,57 +6,22 @@ permissions:
   contents: read
   actions: read
 jobs:
-  pages:
+  guest:
     runs-on: ubuntu-24.04
-    timeout-minutes: 38
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {api: 35, flavor: google_apis, ram: 4096, pages: 4096}
-    name: Android ${{ matrix.api }} pages ${{ matrix.pages }}
-    env:
-      API: ${{ matrix.api }}
-      RAM: ${{ matrix.ram }}
-      PAGES: ${{ matrix.pages }}
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
         with:
-          ref: bb10a033add5a51c3a8db2c965217e338cc473d1
-          persist-credentials: false
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: gradle/actions/setup-gradle@v6
-      - name: Build diagnostic APK in disposable checkout
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          def patch(path, old, new):
-              f=Path(path)
-              s=f.read_text()
-              assert s.count(old)==1, old
-              f.write_text(s.replace(old,new))
-          music='data/ytmusic/src/main/kotlin/com/stash/data/ytmusic/MetrolistMusic.kt'
-          registry='core/media/src/main/kotlin/com/stash/core/media/streaming/StreamSourceRegistry.kt'
-          patch(music,'val binding = playbackSession(id)', 'val binding = playbackSession(id)\n        android.util.Log.i("SonoraCheck", "sessionReady=" + (binding != null))')
-          patch(music,'throw MusicRequestException(when (error.status.value)', 'android.util.Log.i("SonoraCheck", "http=" + error.status.value)\n            throw MusicRequestException(when (error.status.value)')
-          patch(music,'when (player.playabilityStatus.status)', 'android.util.Log.i("SonoraCheck", "playability=" + player.playabilityStatus.status.takeIf { it.matches(Regex("[A-Z_]{1,40}")) })\n    when (player.playabilityStatus.status)')
-          patch(registry,'throw StreamAccessException(when (e.kind)', 'android.util.Log.i("SonoraCheck", "musicFailure=" + e.kind.name)\n            throw StreamAccessException(when (e.kind)')
-          patch(registry,'} catch (_: Exception) {\n            throw StreamAccessException(StreamAccessReason.TECHNICAL)', '} catch (failure: Exception) {\n            android.util.Log.i("SonoraCheck", "type=" + failure.javaClass.simpleName + " cause=" + failure.cause?.javaClass?.simpleName + " at=" + failure.stackTrace.take(4).joinToString { it.className + "." + it.methodName })\n            throw StreamAccessException(StreamAccessReason.TECHNICAL)')
-          PY
-          chmod +x gradlew
-          bash tools/gradle-ci.sh :app:assembleDebug --no-daemon
-          mkdir -p after
-          cp app/build/outputs/apk/debug/app-debug.apk after/
-      - name: Start emulator
+          name: backend-instrumentation-only
+          github-token: ${{ github.token }}
+          run-id: 50917100743
+      - name: Start clean Android 15 device
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           ls -l /dev/kvm
           if test -e /dev/kvm && ! test -w /dev/kvm; then sudo chown "$(id -un)" /dev/kvm; fi
-          image="system-images;android-$API;${{ matrix.flavor }};x86_64"
+          image="system-images;android-35;google_apis;x86_64"
           echo "$image"
           sdkmanager "platform-tools" "emulator" "$image" > sdk.log || (tail -c 700 sdk.log && exit 1)
           echo no | avdmanager create avd -n sonora -k "$image" --device pixel
@@ -73,10 +38,10 @@ jobs:
           echo hw.lcd.width=720 >> "$dir/config.ini"
           echo hw.lcd.height=1280 >> "$dir/config.ini"
           echo hw.lcd.density=300 >> "$dir/config.ini"
-          echo hw.ramSize=$RAM >> "$dir/config.ini"
+          echo hw.ramSize=4096 >> "$dir/config.ini"
           adb start-server
           "$ANDROID_HOME/emulator/emulator" -accel-check
-          "$ANDROID_HOME/emulator/emulator" -avd sonora -memory "$RAM" -no-window -noaudio -no-boot-anim -no-snapshot -gpu software -feature -Vulkan -no-metrics -cores 2 -camera-back none -camera-front none -partition-size 2560 > emulator.log 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd sonora -memory "4096" -no-window -noaudio -no-boot-anim -no-snapshot -gpu software -feature -Vulkan -no-metrics -cores 2 -camera-back none -camera-front none -partition-size 2560 > emulator.log 2>&1 &
           pid=$!
           sleep 12
           kill -0 "$pid" || (tail -80 emulator.log && exit 1)
@@ -90,139 +55,20 @@ jobs:
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
-      - name: Verify launch, navigation and restart
+      - name: Check first launch and repeated guest playback
         run: |
-          pkg=com.stash.app.debug
-          adb shell input keyevent KEYCODE_WAKEUP
-          adb shell wm dismiss-keyguard || true
-          adb shell settings put system screen_off_timeout 600000
-          if test "$API" = 26; then
-            adb shell 'grep -m1 KernelPageSize /proc/self/smaps' | grep -E ':[[:space:]]+4 kB'
-          else
-            test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = "$PAGES"
-            adb shell getconf PAGE_SIZE
-          fi
-          adb shell cat /proc/meminfo | head -5
-          stages=after
-          for stage in $stages; do
-            echo "$stage"
-            timeout 5 adb logcat -c || true
-            timeout 100 adb install -r "$stage/app-debug.apk"
-            if [ "$API" -ge 33 ]; then
-              adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
-            fi
-            component="$pkg/com.stash.app.MainActivity"
-            echo "$component"
-            timeout 35 adb shell am start -W -S -n "$component"
-            for n in 1 2 3 4; do
-              sleep 6
-              adb shell cat /proc/meminfo | head -4
-              adb shell dumpsys meminfo "$pkg" | grep -E 'TOTAL|Native Heap|Dalvik Heap|Graphics' || true
-            done
-            adb shell dumpsys activity activities | grep -iE 'mResumedActivity|topResumedActivity|mFocusedActivity' | head -3 || true
-            timeout 10 adb exec-out screencap -p > "$stage.png"
-            timeout 5 adb logcat -b crash -d | head -80 || true
-            adb shell pidof "$pkg"
-            adb shell dumpsys activity activities | grep -iE "(mResumedActivity|topResumedActivity|mFocusedActivity).*$pkg/" | head -1 | grep -F "$pkg/"
-            y=1160
-            if [ "$API" -eq 26 ]; then y=1118; fi
-            for dest in library search reselect back; do
-              case "$dest" in
-                library) adb shell input tap 532 "$y" ;;
-                search|reselect) adb shell input tap 418 "$y" ;;
-                back) adb shell input keyevent 4 ;;
-              esac
-              sleep 5
-              timeout 10 adb exec-out screencap -p > "$stage-$dest.png"
-              adb shell pidof "$pkg"
-              adb shell dumpsys activity activities | grep -iE "(mResumedActivity|topResumedActivity|mFocusedActivity).*$pkg/" | head -1 | grep -F "$pkg/"
-            done
-            adb shell run-as "$pkg" ls -i databases/ || true
-            adb shell am force-stop "$pkg"
-          done
-          timeout 35 adb shell am start -W -S -n "$component"
-          sleep 15
-          adb shell pidof "$pkg"
-      - name: Exercise Music search and repeat a public track on Android 15
-        if: matrix.api == 35 && matrix.pages == 4096
+          adb shell wm dismiss-keyguard
+          adb install -g client.apk
+          adb install -g probe.apk
+          adb shell pm list instrumentation
+          component=$(adb shell pm list instrumentation | grep -F 'com.metrolist.music.debug.test/' | cut -d: -f2 | cut -d' ' -f1 | tr -d '\r')
+          test -n "$component"
+          adb logcat -c
+          timeout 300 adb shell am instrument -w -e class com.sonora.music.GuestPlaybackTest "$component" > "$RUNNER_TEMP/result.txt"
+          grep -E 'OK \(|FAILURES|No guest playback|Position did not advance|Tests run:|INSTRUMENTATION_FAILED|^at com.sonora.music|[a-zA-Z.]+(Exception|Error):' "$RUNNER_TEMP/result.txt" | sed -E 's#https?://[^ ]+#(url)#g' | cut -c1-105 || true
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/result.txt"
+      - if: failure()
         run: |
-          set -eu
-          cat > probe.py <<'PY'
-          import re, subprocess as sp, time, xml.etree.ElementTree as ET
-          def adb(*args):
-              return sp.check_output(['adb', *args], timeout=20)
-          def snapshot(name):
-              time.sleep(3)
-              with open(name+'.png','wb') as f:
-                  f.write(adb('exec-out','screencap','-p'))
-              adb('shell','uiautomator','dump','/sdcard/ui.xml')
-              root=ET.fromstring(adb('exec-out','cat','/sdcard/ui.xml'))
-              assert any(n.get('package')=='com.stash.app.debug' for n in root.iter('node')), 'Sonora not in foreground'
-              return list(root.iter('node'))
-          def tap(nodes,pattern,field=False):
-              for n in nodes:
-                  if n.get('package')!='com.stash.app.debug': continue
-                  if field:
-                      if n.get('class')!='android.widget.EditText': continue
-                  elif not any(re.search(pattern,n.get(k,''),re.I) for k in ('text','content-desc')): continue
-                  x,y,r,b=map(int,re.findall(r'\d+',n.get('bounds')))
-                  print('tap',pattern,x,y,r,b,flush=True)
-                  adb('shell','input','tap',str((x+r)//2),str((y+b)//2))
-                  return
-              raise RuntimeError('Expected control missing: '+pattern)
-          def playing():
-              time.sleep(10)
-              info=adb('shell','dumpsys','media_session').decode(errors='replace')
-              assert 'com.stash.app.debug' in info
-              state=next((s.strip() for s in info.splitlines() if 'state=PlaybackState' in s and re.search(r'state=(3\b|PLAYING)',s)),None)
-              assert state, 'No active playback session'
-              print(state[:120])
-              return int(re.search(r'position=(\d+)',state)[1])
-          adb('shell','input','tap','418','1160')
-          tap(snapshot('query'),'query input',True)
-          adb('shell','input','text','Kevin%sMacLeod%sMonkeys%sSpinning%sMonkeys')
-          adb('shell','input','keyevent','66')
-          time.sleep(6)
-          tap(snapshot('results'),r'^(Songs|Músicas|Faixas)$')
-          time.sleep(6)
-          tracks=snapshot('songs')
-          def check(tracklist,pattern,label):
-              candidates=[n for n in tracklist if n.get('class')!='android.widget.EditText']
-              tap(candidates,pattern)
-              feedback=set()
-              for n in range(3):
-                  nodes=snapshot(f'{label}-{n}')
-                  for node in nodes:
-                      value=node.get('text','')
-                      if re.search('sign.in|unavailable|could not|finish checking|try again|cannot play',value,re.I):
-                          feedback.add(value[:120])
-              print(label,feedback,flush=True)
-              if feedback: return False
-              try:
-                  start=playing()
-                  return playing()>start+3000
-              except AssertionError:
-                  return False
-          first=check(tracks,r'^Monkeys Spinning Monkeys','first-song')
-          music=check(tracks,r'^Monkeys Spinning Monkeys [(]','second-song')
-          if music:
-              music=check(snapshot('again'),r'^Monkeys Spinning Monkeys [(]','repeated')
-          adb('shell','input','swipe','579','309','140','309','330')
-          tap(snapshot('tabs'),r'^YouTube$')
-          time.sleep(6)
-          videos=snapshot('youtube')
-          assert any('monkeys spinning' in n.get('text','').lower() and n.get('class')!='android.widget.EditText' for n in videos), 'No video results'
-          print('YouTube search returned video results',flush=True)
-          assert music, 'No confirmed repeat playback for the second song'
-          PY
-          python3 probe.py
-      - if: always()
-        name: Report only status codes and exception types
-        run: adb logcat -d -s SonoraCheck:I
-      - if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: screens-${{ matrix.api }}-${{ matrix.pages }}
-          path: '*.png'
-          retention-days: 3
-
+          uid=$(adb shell pm list packages -U | awk '$1=="package:com.metrolist.music.debug"{print $2}' | tr -dc 0-9)
+          test -n "$uid"
+          adb logcat -d --uid="$uid" | grep -Eo 'Playback failure stage=[A-Za-z_]+ category=[A-Za-z_]+|LOGIN_REQUIRED|UNPLAYABLE|AUTHENTICATION|AGE_RESTRICTED|AGE_CHECK_REQUIRED|NETWORK_ERROR|BOT_CHECK|NO_PLAYABLE_STREAM|SIGN_IN_REQUIRED|[a-zA-Z0-9.]+Exception|[Hh][Tt][Tt][Pp][= :]+[0-9]{3}|[Ss]tatus[= :]+[A-Z0-9_]{2,35}|[Cc]ategory[= :]+[A-Z_]{3,40}|[Rr]eason[= :]+[A-Z_]{3,45}' | sort | uniq -c | head -70 || true
