@@ -301,7 +301,8 @@ class SearchViewModelTest {
         verify(music).searchMusicPage("track live", null, null)
         val state = session.state.value
         assertEquals(YOUTUBE_MUSIC, state.selection.musicCatalog)
-        assertEquals(song.toUniversalSearchResult(), state.orderedResults.single())
+        assertEquals(setOf(song.id, clip.id, conflict.id), state.orderedResults.map { it.identity.catalogId }.toSet())
+        assertTrue(state.orderedResults.all { it.type == SearchResultType.TRACK })
         assertEquals(com.stash.feature.search.contract.SourceSearchState.Idle, state.sourceStates[YOUTUBE])
         assertEquals(com.stash.feature.search.contract.SourceSearchState.Idle, state.sourceStates[CatalogSource.SPOTIFY])
         session.onMusicCategoryRequested(state.generation, SearchResultType.TRACK)
@@ -346,6 +347,7 @@ class SearchViewModelTest {
         val item = org.mockito.kotlin.argumentCaptor<TrackItem>()
         verify(player).playExactSearchResult(item.capture())
         assertEquals(song.identity.catalogId, item.firstValue.videoId)
+        assertTrue(item.firstValue.musicSearchSelection)
         assertNull(item.firstValue.spotifyId)
         entry.viewModelStore.clear()
     }

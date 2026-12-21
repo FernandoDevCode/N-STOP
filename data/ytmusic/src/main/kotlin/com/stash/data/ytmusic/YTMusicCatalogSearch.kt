@@ -90,7 +90,7 @@ internal fun parseMusicPage(response: JsonObject, filter: MusicSearchFilter?): M
     fun readSection(wrapper: JsonObject, category: String?, depth: Int) {
         if (depth > 6) return
         val card = wrapper["musicCardShelfRenderer"]?.asObject()
-        if (card != null) parseTop(card, rank++)?.let { items.add(it) }
+        if (card != null) parseTop(card, rank++, native = true)?.let { items.add(it) }
         val shelf = card ?: (wrapper["musicShelfRenderer"] ?: wrapper["itemSectionRenderer"]
             ?: wrapper["musicPlaylistShelfRenderer"] ?: wrapper["musicCarouselShelfRenderer"])?.asObject()
         if (shelf == null) {
@@ -111,12 +111,10 @@ internal fun parseMusicPage(response: JsonObject, filter: MusicSearchFilter?): M
     }
     shelves.forEach { it.asObject()?.let { section -> readSection(section, filter?.shelf, 0) } }
     if (filter == null) return MusicSearchPage(items, null)
-    val excluded = items.filter { it.kind == YTMusicCatalogItem.Kind.VIDEO ||
-        it.audioProvenance == AudioProvenance.CONFLICTING_CONTENT }.mapTo(hashSetOf()) { it.id }
-    return MusicSearchPage(items.filter { it.kind == filter.kind && it.id !in excluded }, next?.takeIf { it.isNotBlank() })
+    return MusicSearchPage(items.filter { it.kind == filter.kind }, next?.takeIf { it.isNotBlank() })
 }
 
-private fun parseTop(card: JsonObject, rank: Int): YTMusicCatalogItem? {
+private fun parseTop(card: JsonObject, rank: Int, native: Boolean = false): YTMusicCatalogItem? {
     val subtitle = card.navigatePath("subtitle", "runs")?.asArray()
     val label = subtitle?.firstOrNull()?.asObject()?.get("text")?.asString()
     val watch = card.navigatePath("title", "runs")?.asArray()?.firstOrNull()?.asObject()
@@ -126,7 +124,7 @@ private fun parseTop(card: JsonObject, rank: Int): YTMusicCatalogItem? {
         is TopResultItem.TrackTop -> mediaKind(watch, label)?.let {
             val endpoints = listOfNotNull(watch)
             top.track.catalogItem(it, rank, card.hasExplicitBadge(), top.track.album, subtitle.artistBrowseId(),
-                provenance = endpoints.audioProvenanceFor(top.track.videoId),
+                provenance = if (native) AudioProvenance.UNSPECIFIED else endpoints.audioProvenanceFor(top.track.videoId),
                 isrc = endpoints.recordingIsrcFor(top.track.videoId))
         }
         null -> parseAlbumTopCard(card)?.catalogItem(rank, subtitle.artistBrowseId())
@@ -196,7 +194,7 @@ private fun parseRow(entry: JsonObject, category: String?, rank: Int, nativeOrde
     val kind = mediaKind(watch, fallback) ?: return null
     return track.catalogItem(
         kind, rank, row.hasExplicitBadge(), track.album, subtitle.artistBrowseId(),
-        provenance = endpoints.audioProvenanceFor(track.videoId),
+        provenance = if (nativeOrder) AudioProvenance.UNSPECIFIED else endpoints.audioProvenanceFor(track.videoId),
         isrc = endpoints.recordingIsrcFor(track.videoId),
     )
 }

@@ -75,7 +75,7 @@ internal fun ArtistPlaylistSheet(entry: ArtistShelfEntry, vm: ArtistProfileViewM
                             Column(Modifier.fillMaxWidth().clickable {
                                 onDismiss()
                                 vm.playShelfItem(TrackItem(track.videoId, track.title, track.artists,
-                                    (track.durationMs ?: 0L) / 1000.0, track.thumbnailUrl, track.album))
+                                    (track.durationMs ?: 0L) / 1000.0, track.thumbnailUrl, track.album, musicSearchSelection = true))
                             }.padding(vertical = 12.dp)) {
                                 Text(track.title, style = MaterialTheme.typography.titleSmall)
                                 val video = track.musicVideoType == com.stash.data.ytmusic.model.MusicVideoType.OMV ||

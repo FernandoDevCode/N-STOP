@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 internal fun UniversalSearchResult.musicItem(): TrackItem? {
     if (identity.source != CatalogSource.YOUTUBE_MUSIC || type != SearchResultType.TRACK) return null
     return TrackItem(exactPlaybackVideoId() ?: return null, title, subtitle.orEmpty(),
-        (durationMs ?: 0L) / 1000.0, artworkUrl, album = release?.title, explicit = isExplicit.takeIf { explicitKnown })
+        (durationMs ?: 0L) / 1000.0, artworkUrl, album = release?.title, musicSearchSelection = true, explicit = isExplicit.takeIf { explicitKnown })
 }
 
 internal data class SearchMembership(val liked: Boolean, val importedOnly: Boolean)

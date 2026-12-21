@@ -29,6 +29,7 @@ internal fun TrackSummary.toSearchResultItem() = SearchResultItem(
  * so the two adapters are easy to compare.
  */
 internal fun TrackSummary.toTrackItem() = TrackItem(
+    musicSearchSelection = true,
     videoId = videoId,
     title = title,
     artist = artist,

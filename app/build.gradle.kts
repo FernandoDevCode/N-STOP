@@ -9,6 +9,18 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// Hilt 2.58 otherwise runs its Java processor with a reader capped at metadata 2.3.
+// InnerTubeX and Ktor publish Kotlin 2.4 metadata. Keep this on the processor path.
+configurations.configureEach {
+    if (name.contains("hilt", ignoreCase = true) || name.contains("annotationProcessor", ignoreCase = true)) {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.jetbrains.kotlin" && requested.name == "kotlin-metadata-jvm") {
+                useVersion("2.4.21")
+            }
+        }
+    }
+}
+
 // ── Release signing configuration ───────────────────────────────────────────
 //
 // Reads signing credentials from one of two sources, in order of precedence:

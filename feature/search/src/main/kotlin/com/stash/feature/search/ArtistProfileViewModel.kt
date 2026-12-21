@@ -202,7 +202,8 @@ class ArtistProfileViewModel @Inject constructor(
             try {
                 val item = snapshot.resolved[index] ?: run {
                     val artist = _uiState.value.hero.name.ifBlank { initialName }
-                    val options = ytMusic.searchCatalog("$artist ${track.title}")
+                    val options = ytMusic.searchMusicPage("$artist ${track.title}",
+                        com.stash.data.ytmusic.MusicSearchFilter.SONG).items
                     val found = findMusicBrainzTrackAudio(artist, track, options)
                     if (found == null) {
                         _discography.update { it.copy(unavailable = it.unavailable + index) }
@@ -210,7 +211,7 @@ class ArtistProfileViewModel @Inject constructor(
                         return@launch
                     }
                     TrackItem(
-                        videoId = found.id, title = track.title,
+                        videoId = found.id, title = track.title, musicSearchSelection = true,
                         artist = artist, durationSeconds = (found.durationMs ?: track.durationMs ?: 0L) / 1000.0,
                         thumbnailUrl = found.artworkUrl,
                         album = edition.title, albumArtist = artist,
@@ -734,6 +735,7 @@ class ArtistProfileViewModel @Inject constructor(
         durationMs = (durationSeconds * 1000.0).toLong(),
         albumArtUrl = thumbnailUrl,
         youtubeId = videoId,
+        musicSearchSelection = true,
         source = MusicSource.YOUTUBE,
         isStreamable = true,
     )

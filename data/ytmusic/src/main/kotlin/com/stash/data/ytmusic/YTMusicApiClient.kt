@@ -520,10 +520,11 @@ class YTMusicApiClient @Inject constructor(
         filter: MusicSearchFilter?,
         continuation: String? = null,
     ): MusicSearchPage = withContext(Dispatchers.Default) {
-        val outcome = innerTubeClient.musicPage(query, filter?.params, continuation)
-        val response = outcome.body ?: throw SearchUnavailableException(outcome.statusCode)
-        parseMusicPage(response, filter)
+        innerTubeClient.music.search(query, filter, continuation)
     }
+
+    suspend fun musicAudio(videoId: String, saveData: Boolean, prepare: Boolean, renew: Boolean): MusicAudio =
+        innerTubeClient.music.audio(videoId, saveData, prepare, renew)
 
     suspend fun searchCatalog(query: String): List<YTMusicCatalogItem> = withContext(Dispatchers.Default) {
         val outcome = innerTubeClient.searchCatalogWithStatus(query)
