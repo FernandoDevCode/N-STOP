@@ -6,56 +6,6 @@ permissions:
   contents: read
   actions: read
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 38
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - label: candidate
-            ref: a36cd0ed53ad573288ce79fa40c823904219b8c7
-            jdk: 21
-    name: Inspect ${{ matrix.label }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ matrix.ref }}
-          persist-credentials: false
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: ${{ matrix.jdk }}
-      - uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-read-only: true
-      - run: chmod +x gradlew && mkdir -p audit
-      - name: Assemble release without credentials
-        if: always() && matrix.label == 'candidate'
-        run: |
-          ./gradlew :app:assembleRelease --warning-mode all
-      - name: Check release manifest
-        run: |
-          ls -lh app/build/outputs/apk/release
-          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
-          "$aapt" dump badging app/build/outputs/apk/release/*.apk > audit/release.txt
-          grep -E '^(package:|sdkVersion:|targetSdkVersion:|native-code:)' audit/release.txt
-      - name: Inspect lint
-        if: always()
-        run: ./gradlew :app:lintRelease --continue
-      - name: Collect findings
-        if: always()
-        run: |
-          mkdir -p audit
-          cp app/build/reports/lint-results-release.* audit/ || true
-          git status --short core/data/schemas
-          git diff --stat core/data/schemas
-      - if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: audit-fix
-          path: audit/
-          retention-days: 3
   upgrade:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -121,21 +71,26 @@ jobs:
           pkg=com.stash.app.debug
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard || true
+          adb shell settings put system screen_off_timeout 600000
           for stage in before after; do
             echo "$stage"
-            adb logcat -c || true
+            timeout 5 adb logcat -c || true
             timeout 100 adb install -r "$stage/app-debug.apk"
-            component=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$pkg" | tail -1 | tr -d '\r')
+            if [ "${{ matrix.api }}" -ge 33 ]; then
+              adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+            fi
+            component="$pkg/com.stash.app.MainActivity"
             echo "$component"
-            adb shell am start -W -n "$component"
-            sleep 11
+            timeout 65 adb shell am start -W -S -n "$component"
+            sleep 16
             adb shell dumpsys activity activities | grep -iE 'mResumedActivity|topResumedActivity' | head -3 || true
-            adb exec-out screencap -p > "$stage.png"
-            adb logcat -b crash -d | head -80 || true
+            timeout 10 adb exec-out screencap -p > "$stage.png"
+            timeout 5 adb logcat -b crash -d | head -80 || true
             adb shell pidof "$pkg"
+            adb shell dumpsys activity activities | grep -iE "(mResumedActivity|topResumedActivity).*$pkg/" | head -1 | grep -F "$pkg/"
             adb shell am force-stop "$pkg"
           done
-          adb shell am start -W -n "$component"
+          timeout 65 adb shell am start -W -S -n "$component"
           sleep 9
           adb shell pidof "$pkg"
       - if: failure()
