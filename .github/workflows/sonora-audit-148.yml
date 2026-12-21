@@ -40,6 +40,9 @@ jobs:
           avdmanager list avd
           dir=$(avdmanager list avd | awk '/Path:/{print $2;exit}')
           test -n "$dir"
+          export ANDROID_AVD_HOME=$(dirname "$dir")
+          ls -lh "$ANDROID_AVD_HOME"
+          "$ANDROID_HOME/emulator/emulator" -list-avds
           sed -i -e '/^disk.dataPartition.size/d' -e '/^hw.ramSize/d' "$dir/config.ini"
           echo disk.dataPartition.size=2560M >> "$dir/config.ini"
           echo hw.ramSize=2048 >> "$dir/config.ini"
@@ -63,7 +66,7 @@ jobs:
           adb shell wm dismiss-keyguard || true
           for stage in before after; do
             adb logcat -c
-            adb install -r "$stage/app-debug.apk"
+            timeout 100 adb install -r "$stage/app-debug.apk"
             component=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$pkg" | tail -1 | tr -d '\r')
             echo "$component"
             adb shell am start -W -n "$component"
