@@ -169,8 +169,10 @@ class KugouLyricsSource(
          * A colon INSIDE a lyric ("She said: hello", "Chorus: …") is not a credit:
          * taking any colon for one cut a song's whole opening (ultrareview, 2026-09-07).
          */
+        // Android 8's ICU rejects the IsHan/IsHangul aliases during class initialization.
+        // The explicit script property is understood by both ICU and the JVM.
         private val CREDIT_LINE = Regex(
-            "^\\[\\d\\d:\\d\\d\\.\\d{2,3}\\]\\s*(?:[\\p{IsHan}\\p{IsHangul}]{1,6}|(?:" +
+            "^\\[\\d\\d:\\d\\d\\.\\d{2,3}\\]\\s*(?:[\\p{sc=Han}\\p{sc=Hangul}]{1,6}|(?:" +
                 "lyrics?|lyricist|words|music|composer|composed|written|producer|produced|arranger|arranged|" +
                 "arrangement|mix|mixed|mixing|master|mastered|mastering|vocals?|guitars?|bass|drums|keys|" +
                 "keyboards?|piano|strings|engineer|engineered|recorded|recording|artist|album|title|song|" +
