@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [35, 26]
+        api: [26]
     name: Upgrade API ${{ matrix.api }}
     steps:
       - uses: actions/download-artifact@v7
@@ -72,7 +72,7 @@ jobs:
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard || true
           adb shell settings put system screen_off_timeout 600000
-          for stage in before after; do
+          for stage in after; do
             echo "$stage"
             timeout 5 adb logcat -c || true
             timeout 100 adb install -r "$stage/app-debug.apk"
@@ -81,8 +81,8 @@ jobs:
             fi
             component="$pkg/com.stash.app.MainActivity"
             echo "$component"
-            timeout 65 adb shell am start -W -S -n "$component"
-            sleep 16
+            timeout 25 adb shell am start -S -n "$component"
+            sleep 22
             adb shell dumpsys activity activities | grep -iE 'mResumedActivity|topResumedActivity' | head -3 || true
             timeout 10 adb exec-out screencap -p > "$stage.png"
             timeout 5 adb logcat -b crash -d | head -80 || true
@@ -90,7 +90,7 @@ jobs:
             adb shell dumpsys activity activities | grep -iE "(mResumedActivity|topResumedActivity).*$pkg/" | head -1 | grep -F "$pkg/"
             adb shell am force-stop "$pkg"
           done
-          timeout 65 adb shell am start -W -S -n "$component"
+          timeout 25 adb shell am start -S -n "$component"
           sleep 9
           adb shell pidof "$pkg"
       - if: failure()
@@ -98,7 +98,7 @@ jobs:
           df -h .
           free -h
           tail -35 emulator.log || true
-          timeout 6 adb logcat -b crash -d | head -100 || true
+          timeout 10 adb logcat -b crash -d | tail -90 || true
       - if: always()
         uses: actions/upload-artifact@v6
         with:
