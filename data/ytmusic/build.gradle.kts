@@ -23,8 +23,10 @@ dependencies {
     implementation("com.github.MetrolistGroup.innertubex:innertubex-desktop:v0.13.1") {
         exclude(group = "com.github.MetrolistGroup.quackjs")
     }
-    implementation("com.github.MetrolistGroup.quackjs:quackjs-desktop:0.1.4")
     implementation("io.ktor:ktor-client-cio:3.6.0")
+    implementation("io.ktor:ktor-client-content-negotiation:3.6.0")
+    implementation("io.ktor:ktor-serialization-kotlinx-json:3.6.0")
+    testImplementation("io.ktor:ktor-client-mock:3.6.0")
     implementation(project(":core:model"))
     implementation(project(":core:common"))
     implementation(project(":core:network"))

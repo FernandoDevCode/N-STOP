@@ -452,18 +452,7 @@ class InnerTubeClient @Inject constructor(
     internal suspend fun searchCatalogWithStatus(query: String): RequestOutcome =
         searchWithStatus(query, params = null, cancellable = true)
 
-    internal suspend fun musicPage(query: String, params: String?, continuation: String?): RequestOutcome {
-        if (continuation == null) return searchWithStatus(query, params, cancellable = true)
-        return withContext(Dispatchers.IO) {
-            val variant = InnerTubeVariant.WEB_REMIX
-            val token = java.net.URLEncoder.encode(continuation, "UTF-8")
-            val body = buildJsonObject { put("context", buildContext(variant)) }
-            executeRequestWithStatus(
-                "$BASE_URL/search?ctoken=$token&continuation=$token&type=next",
-                body, tokenManager.getYouTubeCookie(), variant, cancellable = true,
-            )
-        }
-    }
+    internal val music by lazy { MetrolistMusic(tokenManager, musicHttpClient()) }
 
     private suspend fun searchWithStatus(
         query: String,

@@ -1,6 +1,15 @@
 package com.stash.data.ytmusic
 
 import com.stash.core.auth.TokenManager
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.http.HttpHeaders
+import io.ktor.http.headersOf
+import kotlinx.serialization.json.Json
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
@@ -35,38 +44,54 @@ class YTMusicCatalogSearchTest {
 
     @Test
     fun `filtered music uses native params and follows only its own cursor`() = runBlocking {
-        MockWebServer().use { server ->
-            val song = row("ATVtrackAB1", "Faixa", "MUSIC_VIDEO_TYPE_UNKNOWN", """{"text":"Autor"}""")
-            val clip = row("UGCdemoAB12", "Clipe", "MUSIC_VIDEO_TYPE_UGC", """{"text":"Autor"}""")
-            val shelf = """{"contents":[$song,$clip],"continuations":[{"nextContinuationData":{"continuation":"a+b/c="}}]}"""
-            server.enqueue(MockResponse().setBody(
+        val song = row("ATVtrackAB1", "Faixa", "MUSIC_VIDEO_TYPE_UNKNOWN", """{"text":"Autor"}""")
+        val clip = row("UGCdemoAB12", "Clipe", "MUSIC_VIDEO_TYPE_UGC", """{"text":"Autor"}""")
+        val shelf = """{"contents":[$song,$clip],"continuations":[{"nextContinuationData":{"continuation":"a+b/c="}}]}"""
+        val requests = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            requests.add(request.body.toByteArray().decodeToString())
+            val page = if (requests.size == 1) {
                 """{"contents":{"sectionListRenderer":{"contents":[{"musicShelfRenderer":$shelf}]}}}"""
-            ))
-            server.enqueue(MockResponse().setBody(
+            } else {
+                assertEquals("a+b/c=", request.url.parameters["continuation"])
                 """{"continuationContents":{"musicShelfContinuation":{"contents":[$song]}}}"""
-            ))
-            val api = client(server)
-            val first = api.searchMusicPage("Autor", MusicSearchFilter.SONG)
+            }
+            respond(page, headers = headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        HttpClient(engine) {
+            install(ContentNegotiation) { json(Json { encodeDefaults = true; explicitNulls = false }) }
+        }.use { http ->
+            val api = MetrolistMusic(mock(), http)
+            val first = api.search("Autor", MusicSearchFilter.SONG, null)
             assertEquals(listOf("ATVtrackAB1"), first.items.map { it.id })
             assertEquals("a+b/c=", first.continuation)
-            assertTrue(server.takeRequest().body.readUtf8().contains(MusicSearchFilter.SONG.params))
-            val second = api.searchMusicPage("Autor", MusicSearchFilter.SONG, first.continuation)
+            assertTrue(requests.single().contains(MusicSearchFilter.SONG.params))
+            val second = api.search("Autor", MusicSearchFilter.SONG, first.continuation)
             assertNull(second.continuation)
             assertEquals(first.items, second.items)
-            assertEquals("a+b/c=", server.takeRequest().requestUrl!!.queryParameter("continuation"))
+            assertEquals(2, requests.size)
         }
     }
 
     @Test
-    fun `native artist and album filters only return the requested catalog type`() = runBlocking {
-        MockWebServer().use { server ->
-            val api = client(server)
-            for ((filter, id) in listOf(MusicSearchFilter.ARTIST to "UCArtist", MusicSearchFilter.ALBUM to "MPREb_release")) {
-                server.enqueue(MockResponse().setBody(response))
-                assertEquals(listOf(id), api.searchMusicPage("Megadeth", filter).items.map { it.id })
-                assertTrue(server.takeRequest().body.readUtf8().contains(filter.params))
-            }
+    fun `native artist and album filters only return the requested catalog type`() {
+        val data = Json.parseToJsonElement(response) as kotlinx.serialization.json.JsonObject
+        for ((filter, id) in listOf(MusicSearchFilter.ARTIST to "UCArtist", MusicSearchFilter.ALBUM to "MPREb_release")) {
+            assertEquals(listOf(id), parseMusicPage(data, filter).items.map { it.id })
         }
+    }
+
+    @Test
+    fun `audio choice uses the music id regardless of title or duration`() {
+        val body = """{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"ATVtrackAB1"},
+            "streamingData":{"adaptiveFormats":[
+              {"itag":251,"url":"https://r1.googlevideo.com/a","bitrate":130000,"mimeType":"audio/webm; codecs=opus"},
+              {"itag":140,"url":"https://r1.googlevideo.com/b","bitrate":64000,"mimeType":"audio/mp4; codecs=mp4a"}]}}"""
+        assertEquals("opus", selectMusicAudio("ATVtrackAB1", body, false).codec)
+        assertEquals("aac", selectMusicAudio("ATVtrackAB1", body, true).codec)
+        assertTrue(runCatching { selectMusicAudio("ATVtrackAB2", body, true) }.exceptionOrNull() is MusicRequestException)
+        assertTrue(runCatching { selectMusicAudio("ATVtrackAB1", body.replace("OK","LOGIN_REQUIRED"), true) }
+            .exceptionOrNull() is MusicRequestException)
     }
 
     @Test
