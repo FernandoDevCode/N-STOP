@@ -15,6 +15,7 @@ jobs:
         include:
           - {api: 26, flavor: google_apis, ram: 3072, pages: 4096}
           - {api: 35, flavor: google_apis, ram: 4096, pages: 4096}
+          - {api: 35, flavor: google_apis_ps16k, ram: 8192, pages: 16384}
     name: Android ${{ matrix.api }} pages ${{ matrix.pages }}
     env:
       API: ${{ matrix.api }}
@@ -26,14 +27,14 @@ jobs:
           name: stash-debug-apk
           path: after
           github-token: ${{ github.token }}
-          run-id: 50842353474
+          run-id: 50880156278
       - uses: actions/download-artifact@v7
-        if: matrix.api == 26
+        if: matrix.pages == 4096
         with:
           name: stash-debug-apk
           path: before
           github-token: ${{ github.token }}
-          run-id: 50750582939
+          run-id: ${{ matrix.api == 26 && 50842353474 || 50750582939 }}
       - name: Start emulator
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
@@ -88,7 +89,7 @@ jobs:
           fi
           adb shell cat /proc/meminfo | head -5
           stages=after
-          if test "$API" = 26; then stages="before after"; fi
+          if test "$PAGES" = 4096; then stages="before after"; fi
           for stage in $stages; do
             echo "$stage"
             timeout 5 adb logcat -c || true
@@ -151,11 +152,12 @@ jobs:
                       if n.get('class')!='android.widget.EditText': continue
                   elif not any(re.search(pattern,n.get(k,''),re.I) for k in ('text','content-desc')): continue
                   x,y,r,b=map(int,re.findall(r'\d+',n.get('bounds')))
+                  print('tap',pattern,x,y,r,b,flush=True)
                   adb('shell','input','tap',str((x+r)//2),str((y+b)//2))
                   return
               raise RuntimeError('Expected control missing: '+pattern)
           def playing():
-              time.sleep(8)
+              time.sleep(10)
               info=adb('shell','dumpsys','media_session').decode(errors='replace')
               assert 'com.stash.app.debug' in info
               state=next((s.strip() for s in info.splitlines() if 'state=PlaybackState' in s and re.search(r'state=(3\b|PLAYING)',s)),None)
@@ -172,7 +174,14 @@ jobs:
           tracks=snapshot('songs')
           for i in range(2):
               tap([n for n in tracks if n.get('class')!='android.widget.EditText' and 'Kevin MacLeod Monkeys Spinning Monkeys' not in n.get('text','')],r'^Monkeys Spinning Monkeys')
-              time.sleep(12)
+              for n in range(4):
+                  time.sleep(1+n)
+                  with open(f'tap-{i}-{n}.png','wb') as f:
+                      f.write(adb('exec-out','screencap','-p'))
+                  info=adb('shell','dumpsys','media_session').decode(errors='replace')
+                  print(re.findall(r'state=PlaybackState.{0,95}',info),flush=True)
+              log=adb('logcat','-d','--pid',adb('shell','pidof','com.stash.app.debug').decode().strip().split()[0]).decode(errors='replace')
+              print('reported errors',re.findall(r'\b[\w.]+(?:Exception|Error)\b|\b(?:LOGIN|RESTRICTED|UNAVAILABLE|BUSY|UNPLAYABLE|AUTHENTICATION|TECHNICAL|NETWORK|RATE_LIMITED)\b',log)[-40:],flush=True)
               snapshot('play-'+str(i))
               start=playing()
               assert playing()>start+3000, 'Position did not advance'
