@@ -35,6 +35,39 @@ import org.mockito.kotlin.whenever
 @OptIn(ExperimentalCoroutinesApi::class)
 class UniversalSearchSessionEngineTest {
     @Test
+    fun `filtered pages restore independently and never fetch web videos`() = runTest {
+        val history = mock<UniversalSearchHistory>()
+        whenever(history.recent).thenReturn(flowOf(emptyList()))
+        val summary = result(YOUTUBE_MUSIC, "summary")
+        val calls = mutableListOf<String?>()
+        val session = UniversalSearchSession(
+            backgroundScope, mapOf(YOUTUBE_MUSIC to { listOf(summary) }),
+            SearchSourceSelection.Default, {}, history, {}, {},
+            filtered = { _, type, cursor ->
+                assertEquals(SearchResultType.TRACK, type)
+                calls.add(cursor?.token)
+                val song = result(YOUTUBE_MUSIC, if (cursor == null) "one" else "two")
+                CatalogPage(listOf(song), VideoContinuation("cursor", 1))
+            },
+            videos = { _, _ -> error("Unrequested WEB search") },
+        )
+        query(session, "Echoes")
+        val generation = session.state.value.generation
+        session.onMusicCategoryRequested(generation, SearchResultType.TRACK)
+        runCurrent()
+        session.onLoadMore("Echoes", SearchResultType.TRACK)
+        runCurrent()
+        session.onMusicCategoryRequested(generation, null)
+        assertEquals(listOf(summary), session.state.value.orderedResults)
+        session.onMusicCategoryRequested(generation, SearchResultType.TRACK)
+        session.onLoadMore("Echoes", SearchResultType.TRACK)
+        runCurrent()
+        assertEquals(listOf(null, "cursor"), calls)
+        assertEquals(setOf("one", "two"), session.state.value.orderedResults.map { it.identity.catalogId }.toSet())
+        assertEquals(SourceSearchState.Idle, session.state.value.sourceStates[YOUTUBE])
+    }
+
+    @Test
     fun `YT Music and YouTube are independent and no Spotify search is required`() = runTest {
         var musicCalls = 0
         var webCalls = 0

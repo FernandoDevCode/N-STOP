@@ -21,6 +21,19 @@ import org.mockito.kotlin.mock
 
 class YTMusicCatalogSearchTest {
     @Test
+    fun `nested shelf selects the row identity over a different overlay`() {
+        val overlay = """{"musicItemThumbnailOverlayRenderer":{"content":{"musicPlayButtonRenderer":{"playNavigationEndpoint":{"watchEndpoint":{"videoId":"overlayAB12"}}}}}}"""
+        val song = row("ATVtrackAB1", "Faixa", "MUSIC_VIDEO_TYPE_ATV", """{"text":"Autor"}""")
+            .replace("\"flexColumns\"", "\"overlay\":$overlay,\"flexColumns\"")
+        val shelf = """{"musicShelfRenderer":{"contents":[$song],"continuations":[{"nextContinuationData":{"continuation":"more"}}]}}"""
+        val content = """{"contents":{"sectionListRenderer":{"contents":[{"itemSectionRenderer":{"contents":[$shelf]}}]}}}"""
+        val page = parseMusicPage(kotlinx.serialization.json.Json.parseToJsonElement(content) as kotlinx.serialization.json.JsonObject,
+            MusicSearchFilter.SONG)
+        assertEquals("ATVtrackAB1", page.items.single().id)
+        assertEquals("more", page.continuation)
+    }
+
+    @Test
     fun `filtered music uses native params and follows only its own cursor`() = runBlocking {
         MockWebServer().use { server ->
             val song = row("ATVtrackAB1", "Faixa", "MUSIC_VIDEO_TYPE_UNKNOWN", """{"text":"Autor"}""")
