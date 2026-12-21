@@ -23,6 +23,8 @@ jobs:
       - name: Check native catalog and player integration
         run: |
           cd "$RUNNER_TEMP/music"
+          mkdir -p androidApp/src/androidTest/kotlin/com/sonora/music
+          cp "$GITHUB_WORKSPACE/backend/metrolist/GuestPlaybackTest.kt" androidApp/src/androidTest/kotlin/com/sonora/music/
           env -u CI bash gradlew :androidApp:testStandardDebugUnitTest --tests 'com.sonora.music.*' \
             --no-daemon --max-workers=2 --no-scan --console=plain
           python3 - <<'PY'
@@ -34,3 +36,33 @@ jobs:
           assert all(int(tests.get(k)) == 0 for k in ('failures', 'errors', 'skipped'))
           print('Passed:', [t.get('name') for t in tests.findall('testcase')])
           PY
+      - name: Build isolated debug instrumentation
+        run: |
+          cd "$RUNNER_TEMP/music"
+          df -h .
+          env -u CI bash gradlew :androidApp:assembleStandardDebug :androidApp:assembleStandardDebugAndroidTest \
+            --no-daemon --max-workers=2 --no-scan --console=plain
+      - name: Check first launch and repeated guest playback
+        timeout-minutes: 14
+        run: |
+          set -eu
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          if ! test -w /dev/kvm; then sudo chown "$(id -un)" /dev/kvm; fi
+          image='system-images;android-35;google_apis;x86_64'
+          sdkmanager emulator platform-tools "$image" > "$RUNNER_TEMP/sdk.log"
+          echo no | avdmanager create avd -n music -k "$image" --device pixel
+          emulator -avd music -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics -memory 4096 -gpu software -feature -Vulkan -cores 2 -partition-size 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 200 adb wait-for-device
+          timeout 200 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
+          adb shell input keyevent 82
+          adb shell wm dismiss-keyguard
+          cd "$RUNNER_TEMP/music/androidApp/build/outputs/apk"
+          find . -name '*.apk'
+          adb install -g "$(find standard/debug -name '*.apk' -print -quit)"
+          adb install -g "$(find androidTest/standard/debug -name '*.apk' -print -quit)"
+          component=$(adb shell pm list instrumentation | grep -F 'com.metrolist.music.debug.test/' | cut -d: -f2 | cut -d' ' -f1 | tr -d '\r')
+          test -n "$component"
+          timeout 300 adb shell am instrument -w -e class com.sonora.music.GuestPlaybackTest "$component" > "$RUNNER_TEMP/result.txt"
+          grep -E 'OK \(|FAILURES|No guest playback|Position did not advance|Tests run:|INSTRUMENTATION_FAILED|[a-zA-Z.]+(Exception|Error):' "$RUNNER_TEMP/result.txt" | cut -c1-96 || true
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/result.txt"
