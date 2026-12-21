@@ -1,0 +1,25 @@
+name: Metrolist Android backend
+on:
+  push:
+    branches: [migration/metrolist-backend]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Compile upstream Android code without signing or publishing
+        working-directory: vendor/Metrolist
+        run: |
+          test "$(git rev-parse HEAD)" = "1f125f4d587dfa741ea2186731fa5d288b4c4baf"
+          env -u CI bash gradlew :shared:compileAndroidMain --no-daemon --max-workers=2 --no-scan

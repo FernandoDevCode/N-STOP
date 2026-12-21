@@ -1,0 +1,4 @@
+[submodule "vendor/Metrolist"]
+	path = vendor/Metrolist
+	url = https://github.com/MetrolistGroup/Metrolist.git
+	shallow = true
