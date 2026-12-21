@@ -7,7 +7,7 @@ import com.stash.feature.search.contract.UniversalSearchResult
 import java.text.Normalizer
 import java.util.Locale
 
-private val combiningMarks = Regex("(?<=\\p{IsLatin})\\p{M}+")
+private val combiningMarks = Regex("(?<=\\p{sc=Latin})\\p{M}+")
 private val whitespace = Regex("\\s+")
 private val word = Regex("[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N}]*")
 

@@ -61,6 +61,7 @@ data class ArtistSummary(
 )
 
 /** Which catalog an album entry came from. Drives AlbumCache routing + play path. */
+@androidx.annotation.Keep
 @Serializable
 enum class AlbumSource { YOUTUBE, QOBUZ, QOBUZ_PLAYLIST }
 

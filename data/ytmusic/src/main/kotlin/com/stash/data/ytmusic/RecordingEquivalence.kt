@@ -79,7 +79,7 @@ object RecordingEquivalence {
     internal data class Assessment(val score: Int, val reason: String)
     private const val AUTO_THRESHOLD = 84
     private const val MIN_MARGIN = 5
-    private val marks = Regex("(?<=\\p{IsLatin})\\p{M}+")
+    private val marks = Regex("(?<=\\p{sc=Latin})\\p{M}+")
     // Latin accent variation only; do not erase kana voicing or other scripts.
     private fun folded(value: String): String = Normalizer.normalize(
         Normalizer.normalize(key(value), Normalizer.Form.NFD).replace(marks, ""), Normalizer.Form.NFC,

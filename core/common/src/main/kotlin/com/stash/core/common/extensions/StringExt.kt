@@ -6,7 +6,7 @@ import java.util.Locale
 fun String.toCanonical(): String {
     var result = this.lowercase(Locale.ENGLISH)
     result = Normalizer.normalize(result, Normalizer.Form.NFD)
-        .replace(Regex("[\\p{InCombiningDiacriticalMarks}]"), "")
+        .replace(Regex("[\\u0300-\\u036F]"), "")
     result = result.replace(Regex("\\([^)]*\\)"), "")
     result = result.replace(Regex("\\[[^]]*]"), "")
     result = result.replace(Regex("\\b(feat\\.?|ft\\.?|featuring)\\b"), "")
