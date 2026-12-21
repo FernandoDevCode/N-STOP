@@ -14,6 +14,12 @@ if subprocess.check_output(["git", "-C", SOURCE, "rev-parse", "HEAD"], text=True
     raise SystemExit("Initialize the pinned Metrolist submodule before building")
 subprocess.run(["git", "clone", "--local", "--no-checkout", SOURCE, TARGET], check=True)
 subprocess.run(["git", "-C", TARGET, "checkout", "--detach", PIN], check=True)
+for sub in ("metroproto", "opusDecoder/src/main/jni/libopus"):
+    revision = subprocess.check_output(["git", "-C", SOURCE, "rev-parse", f"HEAD:{sub}"], text=True).strip()
+    if subprocess.check_output(["git", "-C", SOURCE / sub, "rev-parse", "HEAD"], text=True).strip() != revision:
+        raise SystemExit(f"Initialize recursive submodule {sub}")
+    subprocess.run(["git", "clone", "--local", "--no-checkout", SOURCE / sub, TARGET / sub], check=True)
+    subprocess.run(["git", "-C", TARGET / sub, "checkout", "--detach", revision], check=True)
 src = TARGET / "androidApp/src"
 app = src / "main/kotlin/com/metrolist/android/App.kt"
 code = app.read_text()
