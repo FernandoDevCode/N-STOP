@@ -444,7 +444,9 @@ internal fun UniversalSearchContent(
         LaunchedEffect(list, actions, category, status.nextPage) {
             snapshotFlow {
                 val layout = list.layoutInfo
-                list.isScrollInProgress && (layout.visibleItemsInfo.lastOrNull()?.index ?: -1) >= layout.totalItemsCount - 4
+                val nearEnd = (layout.visibleItemsInfo.lastOrNull()?.index ?: -1) >= layout.totalItemsCount - 4
+                val shortPage = !list.canScrollForward && !list.canScrollBackward && layout.totalItemsCount > 0
+                (list.isScrollInProgress && nearEnd) || shortPage
             }.collect { nearEnd ->
                 if (nearEnd) actions.onLoadMore(query, requireNotNull(category.musicType))
             }

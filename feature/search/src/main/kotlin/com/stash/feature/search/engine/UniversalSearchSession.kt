@@ -392,7 +392,7 @@ class UniversalSearchSession internal constructor(
                             val next = page.next?.takeUnless { (category to it.token) in consumedTokens }
                             val prior = previous?.items.orEmpty()
                             val items = (prior + page.items).distinctBy(UniversalSearchResult::stableKey)
-                            if (items.isEmpty() && next == null) SourceSearchState.Empty(query)
+                            if (items.isEmpty() && (next == null || !web)) SourceSearchState.Empty(query)
                             else SourceSearchState.Data(query, items, next)
                         }
                     }
