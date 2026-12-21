@@ -6,69 +6,8 @@ permissions:
   contents: read
   actions: read
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 38
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - label: candidate
-            ref: ac38e9d17a3bd9aac94019984d30c892c28a7c26
-            jdk: 21
-          - label: baseline
-            ref: 1d0689817801be627e52cdbdf5f2f246b15840d3
-            jdk: 17
-    name: Inspect ${{ matrix.label }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ matrix.ref }}
-          persist-credentials: false
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: ${{ matrix.jdk }}
-      - uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-read-only: true
-      - name: Inspect classpaths
-        run: |
-          chmod +x gradlew
-          mkdir -p audit
-          git rev-parse HEAD
-          for variant in debugRuntimeClasspath releaseRuntimeClasspath; do
-            ./gradlew -q :app:dependencies --configuration "$variant" > "audit/$variant.txt"
-            grep ' FAILED' "audit/$variant.txt" && exit 1 || true
-          done
-      - name: Assemble release without credentials
-        if: always() && matrix.label == 'candidate'
-        run: |
-          ./gradlew :app:assembleRelease --warning-mode all
-          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
-          "$aapt" dump badging app/build/outputs/apk/release/*.apk > audit/release.txt
-          grep -E '^(package:|sdkVersion:|targetSdkVersion:|native-code:)' audit/release.txt
-      - name: Check Android test sources
-        if: always() && matrix.label == 'candidate'
-        run: ./gradlew compileDebugAndroidTestKotlin --continue
-      - name: Inspect lint
-        if: always()
-        run: ./gradlew :app:lintRelease --continue
-      - name: Collect findings
-        if: always()
-        run: |
-          mkdir -p audit
-          cp app/build/reports/lint-results-release.* audit/ || true
-          git status --short core/data/schemas
-          git diff --stat core/data/schemas
-      - if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: audit-${{ matrix.label }}
-          path: audit/
-          retention-days: 3
   upgrade:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -90,11 +29,14 @@ jobs:
           run-id: 50797771075
       - name: Start emulator
         run: |
-          if test -e /dev/kvm && ! test -w /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          ls -l /dev/kvm
+          if test -e /dev/kvm && ! test -w /dev/kvm; then sudo chown "$(id -un)" /dev/kvm; fi
           image="system-images;android-${{ matrix.api }};google_apis;x86_64"
-          sdkmanager "emulator" "$image"
+          sdkmanager "platform-tools" "emulator" "$image" > sdk.log || (tail -c 700 sdk.log && exit 1)
           echo no | avdmanager create avd -n sonora -k "$image" --device pixel
-          "$ANDROID_HOME/emulator/emulator" -avd sonora -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 2048 > emulator.log 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd sonora -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -memory 2048 > emulator.log 2>&1 &
           timeout 240 adb wait-for-device || (tail -60 emulator.log && exit 1)
           timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
           adb shell input keyevent 82
@@ -104,6 +46,8 @@ jobs:
       - name: Verify upgrade and launch
         run: |
           pkg=com.stash.app.debug
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard || true
           for stage in before after; do
             adb logcat -c
             adb install -r "$stage/app-debug.apk"
