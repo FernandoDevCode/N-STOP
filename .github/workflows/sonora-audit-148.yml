@@ -41,10 +41,10 @@ jobs:
           echo hw.lcd.width=720 >> "$dir/config.ini"
           echo hw.lcd.height=1280 >> "$dir/config.ini"
           echo hw.lcd.density=300 >> "$dir/config.ini"
-          echo hw.ramSize=2048 >> "$dir/config.ini"
+          echo hw.ramSize=4096 >> "$dir/config.ini"
           adb start-server
           "$ANDROID_HOME/emulator/emulator" -accel-check
-          "$ANDROID_HOME/emulator/emulator" -avd sonora -no-window -noaudio -no-boot-anim -no-snapshot -gpu software -feature -Vulkan -no-metrics -cores 2 -camera-back none -camera-front none -partition-size 2560 > emulator.log 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd sonora -memory 4096 -no-window -noaudio -no-boot-anim -no-snapshot -gpu software -feature -Vulkan -no-metrics -cores 2 -camera-back none -camera-front none -partition-size 2560 > emulator.log 2>&1 &
           pid=$!
           sleep 12
           kill -0 "$pid" || (tail -80 emulator.log && exit 1)
@@ -58,7 +58,7 @@ jobs:
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
-      - name: Verify upgrade and launch
+      - name: Verify launch, navigation and restart
         run: |
           pkg=com.stash.app.debug
           adb shell input keyevent KEYCODE_WAKEUP
@@ -66,6 +66,7 @@ jobs:
           adb shell settings put system screen_off_timeout 600000
           test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = 16384
           adb shell getconf PAGE_SIZE
+          adb shell cat /proc/meminfo | head -5
           for stage in after; do
             echo "$stage"
             timeout 5 adb logcat -c || true
