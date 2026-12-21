@@ -58,6 +58,9 @@ class SonoraMusic private constructor(
         return MusicPage(page.items.filter { it.isMusicResult() }, page.continuation)
     }
 
+    suspend fun results(query: String, generation: Long, tab: MusicTab) =
+        MusicSearchRows.from(query, generation, search(query, tab), tab)
+
     suspend fun album(id: String) = catalog.getAlbum(id)
     suspend fun artist(id: String) = catalog.getArtist(id)
     suspend fun artistSongs(id: String) = catalog.getArtistSongs(id)

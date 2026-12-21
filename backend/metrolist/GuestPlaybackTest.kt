@@ -24,8 +24,7 @@ class GuestPlaybackTest {
             withContext(Dispatchers.Main) { music.player.awaitConnected() }
             check(GlobalYouTube.innerTube.cookie.isNullOrBlank())
             val query = "Kevin MacLeod Monkeys Spinning Monkeys"
-            val page = withTimeout(40_000) { music.search(query, MusicTab.SONGS) }
-            val snapshot = MusicSearchRows.from(query, 1, page)
+            val snapshot = withTimeout(40_000) { music.results(query, 1, MusicTab.SONGS) }
             val row = snapshot.state.orderedResults.first { it.supports(SearchResultAction.PLAY) }
             val native = snapshot.original(row) as SongItem
             println("guest results=" + snapshot.state.orderedResults.size)

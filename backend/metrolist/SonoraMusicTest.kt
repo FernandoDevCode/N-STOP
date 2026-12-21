@@ -65,4 +65,24 @@ class SonoraMusicTest {
         assertEquals(listOf("ATVtrackAB1", "ATVtrackAB2", "ATVtrackAB3", "ATVtrackAB1"),
             restored.state.queue.map { it.youtubeId })
     }
+
+    @Test fun paginationKeepsTheOriginalRecordingAndStopsOnRepeatedCursor() {
+        val first = MusicSearchRows.from("example", 4, MusicPage(listOf(track), "one"), MusicTab.SONGS)
+        val row = first.state.orderedResults.single()
+        val other = track.copy(id = "ATVtrackAB2")
+        val page = first.append(MusicPage(listOf(track.copy(endpointParams = "different"), other), "two"))
+        assertSame(row, page.state.orderedResults.first())
+        assertSame(track, page.original(row))
+        assertSame(other, page.original(page.state.orderedResults.last()))
+        val last = page.append(MusicPage(emptyList(), "one"))
+        assertEquals(2, last.state.orderedResults.size)
+        val source = last.state.sourceStates.getValue(com.stash.feature.search.contract.CatalogSource.YOUTUBE_MUSIC)
+        assertNull((source as com.stash.feature.search.contract.SourceSearchState.Data).nextPage)
+    }
+
+    @Test fun filteredPageCanContinueEvenIfThereAreNoVisibleMusicRows() {
+        val first = MusicSearchRows.from("example", 5, MusicPage(emptyList(), "one"), MusicTab.SONGS)
+        val next = first.append(MusicPage(listOf(track), null))
+        assertSame(track, next.original(next.state.orderedResults.single()))
+    }
 }

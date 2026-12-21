@@ -4,6 +4,7 @@ import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.ArtistItem
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.YTItem
+import com.stash.feature.search.contract.VideoContinuation
 import com.stash.feature.search.contract.AudioIdentity
 import com.stash.feature.search.contract.CatalogIdentity
 import com.stash.feature.search.contract.CatalogSource
@@ -18,29 +19,53 @@ import com.stash.feature.search.contract.UniversalSearchUiState
 class MusicSearchRows private constructor(
     val state: UniversalSearchUiState,
     private val originals: Map<String, YTItem>,
+    private val tab: MusicTab,
+    private val consumed: Set<String>,
 ) {
     fun original(row: UniversalSearchResult): YTItem? =
         if (row.identity.source == CatalogSource.YOUTUBE_MUSIC && state.orderedResults.any { it === row })
             originals[row.stableKey] else null
 
+    private val cursor: VideoContinuation?
+        get() = (state.sourceStates[CatalogSource.YOUTUBE_MUSIC] as? SourceSearchState.Data)?.nextPage
+
+    /** The caller publishes only if this snapshot is still the current one. */
+    suspend fun next(music: SonoraMusic): MusicSearchRows {
+        val token = cursor?.token ?: return this
+        return append(music.search(state.query, tab, token))
+    }
+
+    internal fun append(page: MusicPage): MusicSearchRows {
+        val token = requireNotNull(cursor).token
+        return render(state.query, state.generation, tab, page, this, consumed + token)
+    }
+
     companion object {
-        fun from(query: String, generation: Long, page: MusicPage): MusicSearchRows {
+        fun from(query: String, generation: Long, page: MusicPage, tab: MusicTab = MusicTab.ALL) =
+            render(query, generation, tab, page, null, emptySet())
+
+        private fun render(query: String, generation: Long, tab: MusicTab, page: MusicPage,
+                           previous: MusicSearchRows?, seen: Set<String>): MusicSearchRows {
             require(query.isNotBlank())
-            val items = linkedMapOf<String, YTItem>()
-            val rows = buildList {
+            val items = LinkedHashMap(previous?.originals.orEmpty())
+            val rows = buildList<UniversalSearchResult> {
+                addAll(previous?.state?.orderedResults.orEmpty())
                 for (item in page.items) {
                     val row = item.row(size) ?: continue
                     if (items.putIfAbsent(row.stableKey, item) == null) add(row)
                 }
             }
-            val source = if (rows.isEmpty()) SourceSearchState.Empty(query) else SourceSearchState.Data(query, rows)
+            val more = page.continuation?.takeIf { tab.filter != null && it.isNotBlank() && it !in seen }
+                ?.let { VideoContinuation(it, rows.size) }
+            val source = if (rows.isEmpty() && more == null) SourceSearchState.Empty(query)
+                else SourceSearchState.Data(query, rows, nextPage = more)
             val ui = UniversalSearchUiState(
                 query = query,
                 generation = generation,
                 orderedResults = rows,
                 sourceStates = UniversalSearchUiState().sourceStates + (CatalogSource.YOUTUBE_MUSIC to source),
             )
-            return MusicSearchRows(ui, items)
+            return MusicSearchRows(ui, items, tab, seen)
         }
     }
 }
