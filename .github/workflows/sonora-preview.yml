@@ -113,6 +113,7 @@ jobs:
           - SHA-256 do APK: \`$SHA256\`.
           - Testes de módulos, build e assinatura verificados nesta execução.
           - Reprodução do YouTube Music com suporte a SABR pelo InnerTubeX e manutenção da busca YouTube do Sonora.
+          - O servidor pode exigir login. A reprodução com uma conta real ainda precisa de confirmação.
           - Correções na inicialização do Android 8 e na compilação de distribuição.
           - APK de desenvolvimento com o pacote com.stash.app.debug.
           EOF

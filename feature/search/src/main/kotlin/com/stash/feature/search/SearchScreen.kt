@@ -143,7 +143,7 @@ fun SearchScreen(
     onNavigateToArtist: (artistId: String, name: String, avatarUrl: String?) -> Unit,
     onNavigateToAlbum: (album: AlbumSummary) -> Unit,
 ) {
-    val tools = androidx.hilt.navigation.compose.hiltViewModel<SearchTrackTools>()
+    val tools = androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel<SearchTrackTools>()
     val session by viewModel.session.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val keyboard = LocalSoftwareKeyboardController.current

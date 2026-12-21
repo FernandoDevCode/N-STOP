@@ -226,7 +226,9 @@ jobs:
       - name: Verify release without signing secrets
         run: bash tools/gradle-ci.sh :app:assembleRelease :app:lintRelease compileDebugAndroidTestKotlin --continue --max-workers=2 --no-daemon '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8'
       - name: Check release native binaries
-        run: python3 tools/check_android_native_alignment.py app/build/outputs/apk/release/*.apk
+        run: |
+          python3 tools/check_android_native_alignment.py app/build/outputs/apk/release/*.apk
+          unzip -p app/build/outputs/apk/release/*.apk 'META-INF/androidx.navigationevent*.version' || true
       - if: always()
         uses: actions/upload-artifact@v6
         with:
