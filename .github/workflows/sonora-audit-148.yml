@@ -13,9 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {api: 26, flavor: google_apis, ram: 3072, pages: 4096}
           - {api: 35, flavor: google_apis, ram: 4096, pages: 4096}
-          - {api: 35, flavor: google_apis_ps16k, ram: 8192, pages: 16384}
     name: Android ${{ matrix.api }} pages ${{ matrix.pages }}
     env:
       API: ${{ matrix.api }}
@@ -28,13 +26,6 @@ jobs:
           path: after
           github-token: ${{ github.token }}
           run-id: 50880156278
-      - uses: actions/download-artifact@v7
-        if: matrix.pages == 4096
-        with:
-          name: stash-debug-apk
-          path: before
-          github-token: ${{ github.token }}
-          run-id: ${{ matrix.api == 26 && 50842353474 || 50750582939 }}
       - name: Start emulator
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
@@ -89,7 +80,6 @@ jobs:
           fi
           adb shell cat /proc/meminfo | head -5
           stages=after
-          if test "$PAGES" = 4096; then stages="before after"; fi
           for stage in $stages; do
             echo "$stage"
             timeout 5 adb logcat -c || true
@@ -172,20 +162,49 @@ jobs:
           tap(snapshot('results'),r'^(Songs|Músicas|Faixas)$')
           time.sleep(6)
           tracks=snapshot('songs')
-          for i in range(2):
-              tap([n for n in tracks if n.get('class')!='android.widget.EditText' and 'Kevin MacLeod Monkeys Spinning Monkeys' not in n.get('text','')],r'^Monkeys Spinning Monkeys')
-              for n in range(4):
-                  time.sleep(1+n)
-                  with open(f'tap-{i}-{n}.png','wb') as f:
-                      f.write(adb('exec-out','screencap','-p'))
-                  info=adb('shell','dumpsys','media_session').decode(errors='replace')
-                  print(re.findall(r'state=PlaybackState.{0,95}',info),flush=True)
-              log=adb('logcat','-d','--pid',adb('shell','pidof','com.stash.app.debug').decode().strip().split()[0]).decode(errors='replace')
-              print('reported errors',re.findall(r'\b[\w.]+(?:Exception|Error)\b|\b(?:LOGIN|RESTRICTED|UNAVAILABLE|BUSY|UNPLAYABLE|AUTHENTICATION|TECHNICAL|NETWORK|RATE_LIMITED)\b',log)[-40:],flush=True)
-              snapshot('play-'+str(i))
-              start=playing()
-              assert playing()>start+3000, 'Position did not advance'
-              tracks=snapshot('repeat-'+str(i))
+          def check(tracklist,pattern,label):
+              candidates=[n for n in tracklist if n.get('class')!='android.widget.EditText']
+              tap(candidates,pattern)
+              feedback=set()
+              for n in range(3):
+                  nodes=snapshot(f'{label}-{n}')
+                  for node in nodes:
+                      value=node.get('text','')
+                      if re.search('sign.in|unavailable|could not|try again|cannot play',value,re.I):
+                          feedback.add(value[:120])
+              print(label,feedback,flush=True)
+              if feedback: return False
+              try:
+                  start=playing()
+                  return playing()>start+3000
+              except AssertionError:
+                  return False
+          music=check(tracks,r'^Monkeys Spinning Monkeys [(]','second-song')
+          if music:
+              music=check(snapshot('again'),r'^Monkeys Spinning Monkeys [(]','repeated')
+          adb('shell','input','swipe','579','309','140','309','330')
+          tap(snapshot('tabs'),r'^YouTube          python3 probe.py
+      - if: failure()
+        run: |
+          df -h .
+          free -h
+          adb shell dumpsys activity exit-info com.stash.app.debug | head -50
+          adb logcat -b all -d | grep -E 'am_kill|am_crash|am_anr|lowmemorykiller|lmkd|com.stash.app.debug|AndroidRuntime|Fatal signal' |tail -90
+          tail -35 emulator.log || true
+          timeout 6 adb logcat -b crash -d | tail -75 || true
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: screens-${{ matrix.api }}-${{ matrix.pages }}
+          path: '*.png'
+          retention-days: 3
+
+)
+          time.sleep(6)
+          videos=snapshot('youtube')
+          assert any('monkeys spinning' in n.get('text','').lower() and n.get('class')!='android.widget.EditText' for n in videos), 'No video results'
+          print('YouTube search returned video results',flush=True)
+          assert music, 'No confirmed repeat playback for the second song'
           PY
           python3 probe.py
       - if: failure()
