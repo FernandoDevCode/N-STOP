@@ -19,6 +19,7 @@ dependencies {
     implementation(project(":data:lyrics"))
     // For MoveLibraryCoordinator + MoveLibraryState (storage migration UI).
     implementation(project(":data:download"))
+    implementation(libs.activity.compose)
     implementation(libs.compose.material.icons.extended)
     // Shared image loader: clear only its temporary bitmap memory/disk caches.
     implementation(libs.coil.compose)

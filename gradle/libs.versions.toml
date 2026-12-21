@@ -34,6 +34,7 @@ camerax = "1.5.3"
 zxing = "3.5.3"
 
 compileSdk = "37"
+compileSdkMinor = "1"
 minSdk = "26"
 ktor = "3.6.2"
 innerTubeX = "v0.14.0"
