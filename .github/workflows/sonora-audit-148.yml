@@ -9,7 +9,18 @@ jobs:
   pages:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    name: Native 16 KB page launch
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {api: 26, flavor: google_apis, ram: 3072, pages: 4096}
+          - {api: 35, flavor: google_apis, ram: 4096, pages: 4096}
+          - {api: 35, flavor: google_apis_ps16k, ram: 8192, pages: 16384}
+    name: Android ${{ matrix.api }} pages ${{ matrix.pages }}
+    env:
+      API: ${{ matrix.api }}
+      RAM: ${{ matrix.ram }}
+      PAGES: ${{ matrix.pages }}
     steps:
       - uses: actions/download-artifact@v7
         with:
@@ -17,14 +28,20 @@ jobs:
           path: after
           github-token: ${{ github.token }}
           run-id: 50842353474
+      - uses: actions/download-artifact@v7
+        if: matrix.pages == 4096
+        with:
+          name: stash-debug-apk
+          path: before
+          github-token: ${{ github.token }}
+          run-id: 50750582939
       - name: Start emulator
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           ls -l /dev/kvm
           if test -e /dev/kvm && ! test -w /dev/kvm; then sudo chown "$(id -un)" /dev/kvm; fi
-          image=$(sdkmanager --list | awk '/system-images;android-(35|36);google_apis_ps16k;x86_64/ {print $1}' | sort -u | head -1)
-          test -n "$image" || { sdkmanager --list | grep -i 16k; exit 1; }
+          image="system-images;android-$API;${{ matrix.flavor }};x86_64"
           echo "$image"
           sdkmanager "platform-tools" "emulator" "$image" > sdk.log || (tail -c 700 sdk.log && exit 1)
           echo no | avdmanager create avd -n sonora -k "$image" --device pixel
@@ -41,10 +58,10 @@ jobs:
           echo hw.lcd.width=720 >> "$dir/config.ini"
           echo hw.lcd.height=1280 >> "$dir/config.ini"
           echo hw.lcd.density=300 >> "$dir/config.ini"
-          echo hw.ramSize=4096 >> "$dir/config.ini"
+          echo hw.ramSize=$RAM >> "$dir/config.ini"
           adb start-server
           "$ANDROID_HOME/emulator/emulator" -accel-check
-          "$ANDROID_HOME/emulator/emulator" -avd sonora -memory 4096 -no-window -noaudio -no-boot-anim -no-snapshot -gpu software -feature -Vulkan -no-metrics -cores 2 -camera-back none -camera-front none -partition-size 2560 > emulator.log 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd sonora -memory "$RAM" -no-window -noaudio -no-boot-anim -no-snapshot -gpu software -feature -Vulkan -no-metrics -cores 2 -camera-back none -camera-front none -partition-size 2560 > emulator.log 2>&1 &
           pid=$!
           sleep 12
           kill -0 "$pid" || (tail -80 emulator.log && exit 1)
@@ -64,27 +81,33 @@ jobs:
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard || true
           adb shell settings put system screen_off_timeout 600000
-          test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = 16384
+          test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = "$PAGES"
           adb shell getconf PAGE_SIZE
           adb shell cat /proc/meminfo | head -5
-          for stage in after; do
+          stages=after
+          if test "$PAGES" = 4096; then stages="before after"; fi
+          for stage in $stages; do
             echo "$stage"
             timeout 5 adb logcat -c || true
             timeout 100 adb install -r "$stage/app-debug.apk"
-            if [ "35" -ge 33 ]; then
+            if [ "$API" -ge 33 ]; then
               adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
             fi
             component="$pkg/com.stash.app.MainActivity"
             echo "$component"
             timeout 35 adb shell am start -W -S -n "$component"
-            sleep 24
-            adb shell dumpsys activity activities | grep -iE 'mResumedActivity|topResumedActivity' | head -3 || true
+            for n in 1 2 3 4; do
+              sleep 6
+              adb shell cat /proc/meminfo | head -4
+              adb shell dumpsys meminfo "$pkg" | grep -E 'TOTAL|Native Heap|Dalvik Heap|Graphics' || true
+            done
+            adb shell dumpsys activity activities | grep -iE 'mResumedActivity|topResumedActivity|mFocusedActivity' | head -3 || true
             timeout 10 adb exec-out screencap -p > "$stage.png"
             timeout 5 adb logcat -b crash -d | head -80 || true
             adb shell pidof "$pkg"
-            adb shell dumpsys activity activities | grep -iE "(mResumedActivity|topResumedActivity).*$pkg/" | head -1 | grep -F "$pkg/"
+            adb shell dumpsys activity activities | grep -iE "(mResumedActivity|topResumedActivity|mFocusedActivity).*$pkg/" | head -1 | grep -F "$pkg/"
             y=1160
-            if [ "35" -eq 26 ]; then y=1118; fi
+            if [ "$API" -eq 26 ]; then y=1118; fi
             for dest in library search reselect back; do
               case "$dest" in
                 library) adb shell input tap 532 "$y" ;;
@@ -94,8 +117,9 @@ jobs:
               sleep 5
               timeout 10 adb exec-out screencap -p > "$stage-$dest.png"
               adb shell pidof "$pkg"
-              adb shell dumpsys activity activities | grep -iE "(mResumedActivity|topResumedActivity).*$pkg/" | head -1 | grep -F "$pkg/"
+              adb shell dumpsys activity activities | grep -iE "(mResumedActivity|topResumedActivity|mFocusedActivity).*$pkg/" | head -1 | grep -F "$pkg/"
             done
+            adb shell run-as "$pkg" ls -i databases/ || true
             adb shell am force-stop "$pkg"
           done
           timeout 35 adb shell am start -W -S -n "$component"
@@ -112,7 +136,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: pages-16k
+          name: screens-${{ matrix.api }}-${{ matrix.pages }}
           path: '*.png'
           retention-days: 3
 
