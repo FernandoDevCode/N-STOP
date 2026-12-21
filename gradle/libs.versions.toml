@@ -2,7 +2,7 @@
 agp = "9.5.3"
 kotlin = "2.5.0"
 ksp = "2.3.15"
-composeBom = "2026.10.00"
+composeBom = "2026.12.00"
 hilt = "2.61"
 navigationCompose = "2.9.7"
 coil = "3.6.3"
