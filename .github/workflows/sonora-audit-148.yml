@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          ref: 4abe6a7a8ce86cc8cc1d9aa683e6659df3862d02
+          ref: 65a352895cd804bc11ee4fc3888d2bad74997406
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -67,6 +67,8 @@ jobs:
             root=et.parse(file)
             for e in root.iter('failure'):
               print(e.get('type'))
+              if 'MusicRequestException' in e.get("type",""):
+                print([t for t in ['LOGIN','RESTRICTED','UNAVAILABLE','BUSY','NETWORK'] if t in e.get('message','')])
               print([l.strip() for l in e.text.splitlines() if 'PublicPlaybackTest.kt:' in l or 'MetrolistMusic.kt:' in l][:6])
             for e in root.iter('system-out'):
               print([l for l in (e.text or '').splitlines() if l in ['Song selected','Direct audio received','SABR audio received']])
