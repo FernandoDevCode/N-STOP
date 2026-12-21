@@ -22,7 +22,11 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
                 defaultConfig {
                     minSdk = versions.findVersion("minSdk").get().requiredVersion.toInt()
                     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-                    consumerProguardFiles("consumer-rules.pro")
+                    // Some modules have no consumer rules. AGP 9 rejects missing inputs.
+                    val rules = target.layout.projectDirectory.file("consumer-rules.pro").asFile
+                    if (rules.isFile) {
+                        consumerProguardFiles(rules)
+                    }
                 }
 
                 compileOptions {
