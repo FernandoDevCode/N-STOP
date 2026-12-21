@@ -29,4 +29,20 @@ class SonoraMusicTest {
         assertEquals(listOf("ATVtrackAB1", "ATVtrackAB2", "ATVtrackAB1"), rows.map { it.id })
         assertSame(track, rows.last())
     }
+
+    @Test fun displayedTrackIsTheNativeSongAndNotAReconstructedMatch() {
+        val original = track.copy(duration = 184, endpointParams = "playlist-context")
+        val alternate = original.copy(id = "ATVtrackAB2")
+        val rows = MusicSearchRows.from("Example", 3, MusicPage(listOf(original, alternate, original), null))
+        val results = rows.state.orderedResults
+        assertEquals(2, results.size)
+        assertEquals(184000L, results.first().durationMs)
+        assertSame(original, rows.original(results.first()))
+        assertSame(alternate, rows.original(results.last()))
+        assertNull(rows.original(results.first().copy()))
+        val video = results.first().copy(identity = results.first().identity.copy(
+            source = com.stash.feature.search.contract.CatalogSource.YOUTUBE,
+        ))
+        assertNull(rows.original(video))
+    }
 }

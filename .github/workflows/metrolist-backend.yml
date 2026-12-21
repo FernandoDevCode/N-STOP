@@ -25,3 +25,12 @@ jobs:
           cd "$RUNNER_TEMP/music"
           env -u CI bash gradlew :androidApp:testStandardDebugUnitTest --tests 'com.sonora.music.*' \
             --no-daemon --max-workers=2 --no-scan --console=plain
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          results = list(pathlib.Path('androidApp/build/test-results').rglob('TEST-com.sonora.music.SonoraMusicTest.xml'))
+          assert len(results) == 1, results
+          tests = ET.parse(results[0]).getroot()
+          assert int(tests.get('tests')) >= 4
+          assert all(int(tests.get(k)) == 0 for k in ('failures', 'errors', 'skipped'))
+          print('Passed:', [t.get('name') for t in tests.findall('testcase')])
+          PY

@@ -38,3 +38,7 @@ for variant, name in [("main", "SonoraMusic.kt"), ("test", "SonoraMusicTest.kt")
     directory = src / variant / "kotlin/com/sonora/music"
     directory.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / "backend/metrolist" / name, directory / name)
+# Reuse the Sonora presentation contract, never the old search or player implementation.
+ui = ROOT / "feature/search/src/main/kotlin/com/stash/feature/search/contract/SearchContractModels.kt"
+shutil.copyfile(ui, src / "main/kotlin/com/sonora/music/SearchContractModels.kt")
+shutil.copyfile(ROOT / "backend/metrolist/MusicSearchRows.kt", src / "main/kotlin/com/sonora/music/MusicSearchRows.kt")
