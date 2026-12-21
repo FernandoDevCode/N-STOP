@@ -26,7 +26,7 @@ jobs:
           name: stash-debug-apk
           path: after
           github-token: ${{ github.token }}
-          run-id: 50836385304
+          run-id: 50838979197
       - name: Start emulator
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
@@ -62,6 +62,7 @@ jobs:
           sleep 15
           adb shell wm size 720x1280
           adb shell wm density 300
+          adb shell getconf PAGE_SIZE
           adb shell input keyevent 82
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
@@ -88,6 +89,18 @@ jobs:
             timeout 5 adb logcat -b crash -d | head -80 || true
             adb shell pidof "$pkg"
             adb shell dumpsys activity activities | grep -iE "(mResumedActivity|topResumedActivity).*$pkg/" | head -1 | grep -F "$pkg/"
+            y=1160
+            if [ "${{ matrix.api }}" -eq 26 ]; then y=1118; fi
+            for dest in library search reselect back; do
+              case "$dest" in
+                library) adb shell input tap 532 "$y" ;;
+                search|reselect) adb shell input tap 418 "$y" ;;
+                back) adb shell input keyevent 4 ;;
+              esac
+              sleep 5
+              timeout 10 adb exec-out screencap -p > "$stage-$dest.png"
+              adb shell pidof "$pkg"
+            done
             adb shell am force-stop "$pkg"
           done
           timeout 35 adb shell am start -S -n "$component"
@@ -106,142 +119,26 @@ jobs:
           path: '*.png'
           retention-days: 3
 
-  sound:
-    name: SABR + AAC + ExoPlayer twice on API 35
-    runs-on: ubuntu-latest
+  pages:
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
+    name: Native 16 KB page launch
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
         with:
-          persist-credentials: false
-          ref: 65a352895cd804bc11ee4fc3888d2bad74997406
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-read-only: true
-      - name: Build instrumentation with actual Sonora transport and generated audio
-        run: |
-          set -euo pipefail
-          if ! command -v ffmpeg; then sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; fi
-          ffmpeg -loglevel error -f lavfi -i sine=frequency=440:duration=1 -c:a aac -b:a 64k -movflags +faststart -y /tmp/test.m4a
-          cat >> data/ytmusic/build.gradle.kts <<'END'
-          
-          android { defaultConfig { testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" } }
-          dependencies {
-              androidTestImplementation(libs.media3.exoplayer)
-              androidTestImplementation(libs.ktor.client.mock)
-              androidTestImplementation(libs.androidx.test.runner)
-              androidTestImplementation(libs.androidx.test.ext.junit)
-          }
-          END
-          d=data/ytmusic/src/androidTest
-          mkdir -p "$d/assets" "$d/kotlin"
-          sed '1s/com.stash.core.media.streaming/com.stash.data.ytmusic/' core/media/src/main/kotlin/com/stash/core/media/streaming/SabrDataSource.kt > "$d/kotlin/SabrDataSource.kt"
-          cat > "$d/kotlin/SabrPlaybackTest.kt" <<'END'
-          package com.stash.data.ytmusic
-          import androidx.media3.common.*
-          import androidx.media3.datasource.DataSource
-          import androidx.media3.exoplayer.ExoPlayer
-          import androidx.media3.exoplayer.source.ProgressiveMediaSource
-          import androidx.test.platform.app.InstrumentationRegistry
-          import io.ktor.client.HttpClient
-          import io.ktor.client.engine.mock.MockEngine
-          import io.ktor.client.engine.mock.respond
-          import io.ktor.http.HttpHeaders
-          import io.ktor.http.headersOf
-          import java.util.concurrent.*
-          import org.junit.Test
-          import org.junit.runner.RunWith
-          import androidx.test.ext.junit.runners.AndroidJUnit4
-          
-          @RunWith(AndroidJUnit4::class)
-          @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-          class SabrPlaybackTest {
-              @Test fun twoCompletePlays() {
-                  val inst = InstrumentationRegistry.getInstrumentation()
-                  val ump = inst.context.assets.open("tone.ump").use { it.readBytes() }
-                  val size = inst.context.assets.open("size.txt").bufferedReader().use { it.readText().trim() }
-                  val id = "ATVtrackAB1"
-                  val body = """{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"$id","lengthSeconds":"1"},
-                    "playerConfig":{"mediaCommonConfig":{"mediaUstreamerRequestConfig":{"videoPlaybackUstreamerConfig":"AQID"}}},
-                    "streamingData":{"serverAbrStreamingUrl":"https://example.googlevideo.com/videoplayback?sabr=1",
-                      "adaptiveFormats":[
-                        {"itag":140,"lastModified":"100","xtags":"x","mimeType":"audio/mp4; codecs=mp4a.40.2","bitrate":128000,"contentLength":"$size","approxDurationMs":"1000"},
-                        {"itag":160,"lastModified":"200","mimeType":"video/mp4; codecs=avc1","height":144,"width":256,"bitrate":90000}]}}"""
-                  val posts = java.util.concurrent.atomic.AtomicInteger()
-                  HttpClient(MockEngine {
-                      posts.incrementAndGet()
-                      respond(ump, headers = headersOf(HttpHeaders.ContentType, "application/vnd.yt-ump"))
-                  }).use { http ->
-                      repeat(2) {
-                          val stream = requireNotNull(selectMusicAudio(id, body, false, http).sabr)
-                          val end = CountDownLatch(1)
-                          var error: Throwable? = null
-                          var duration = 0L
-                          var position = 0L
-                          lateinit var player: ExoPlayer
-                          inst.runOnMainSync {
-                              player = ExoPlayer.Builder(inst.targetContext).build()
-                              player.addListener(object : Player.Listener {
-                                  override fun onPlayerError(e: PlaybackException) { error = e; end.countDown() }
-                                  override fun onPlaybackStateChanged(state: Int) {
-                                      if (state == Player.STATE_ENDED) {
-                                          duration = player.duration
-                                          position = player.currentPosition
-                                          end.countDown()
-                                      }
-                                  }
-                              })
-                              val source = ProgressiveMediaSource.Factory(DataSource.Factory {
-                                  SabrDataSource(stream.contentLength, stream::bytes)
-                              }).createMediaSource(MediaItem.fromUri("sonora-sabr://music/song.m4a"))
-                              player.setMediaSource(source)
-                              player.prepare()
-                              player.play()
-                          }
-                          try {
-                              check(end.await(35, TimeUnit.SECONDS))
-                              error?.let { throw it }
-                              android.util.Log.i("SonoraTest", "end duration=$duration position=$position")
-                              check(duration >= 900 && position >= 900)
-                          } finally {
-                              inst.runOnMainSync { player.release() }
-                          }
-                      }
-                      check(posts.get() >= 2)
-                  }
-              }
-          }
-          END
-          python3 - <<'PY'
-          from pathlib import Path
-          data=Path('/tmp/test.m4a').read_bytes()
-          split=data.index(b'mdat')-4
-          p=Path('data/ytmusic/src/androidTest/assets')
-          (p/'size.txt').write_text(str(len(data)))
-          def varint(x):
-              return bytes([x]) if x<128 else bytes([128+x%128])+varint(x//128)
-          def part(t,b):
-              return bytes([t,len(b)])+b
-          def segment(x,h,b):
-              return part(20,bytes(h)+varint(len(b)))+b''.join(part(21,bytes([x])+b[i:i+100]) for i in range(0,len(b),100))+part(22,bytes([x]))
-          ump=part(42,bytes([18,8,8,140,1,16,100,26,1,120,24,232,7,32,0]))
-          ump+=segment(1,[8,1,24,140,1,32,100,42,1,120,64,1,72,0,112],data[:split])
-          ump+=segment(2,[8,2,24,140,1,32,100,42,1,120,72,0,96,232,7,112],data[split:])
-          (p/'tone.ump').write_bytes(ump+part(62,b''))
-          PY
-          chmod +x gradlew
-          bash tools/gradle-ci.sh :data:ytmusic:assembleDebugAndroidTest --no-daemon
+          name: stash-debug-apk
+          path: after
+          github-token: ${{ github.token }}
+          run-id: 50838979197
       - name: Start emulator
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           ls -l /dev/kvm
           if test -e /dev/kvm && ! test -w /dev/kvm; then sudo chown "$(id -un)" /dev/kvm; fi
-          image="system-images;android-35;google_apis;x86_64"
+          image=$(sdkmanager --list | awk '/system-images;android-(35|36);google_apis_ps16k;x86_64/ {print $1}' | sort -u | head -1)
+          test -n "$image" || { sdkmanager --list | grep -i 16k; exit 1; }
+          echo "$image"
           sdkmanager "platform-tools" "emulator" "$image" > sdk.log || (tail -c 700 sdk.log && exit 1)
           echo no | avdmanager create avd -n sonora -k "$image" --device pixel
           df -h .
@@ -270,14 +167,61 @@ jobs:
           sleep 15
           adb shell wm size 720x1280
           adb shell wm density 300
+          adb shell getconf PAGE_SIZE
           adb shell input keyevent 82
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
-      - name: Run playback
+      - name: Verify upgrade and launch
         run: |
-          adb install -r "$(find data/ytmusic/build/outputs/apk/androidTest -name '*.apk'|head -1)"
-          adb shell pm list instrumentation
-          adb shell am instrument -w -e class com.stash.data.ytmusic.SabrPlaybackTest com.stash.data.ytmusic.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/out
-          adb logcat -d -s SonoraTest AndroidRuntime ExoPlayerImplInternal | tail -100
-          grep -F 'OK (1 test)' /tmp/out
+          pkg=com.stash.app.debug
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard || true
+          adb shell settings put system screen_off_timeout 600000
+          test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = 16384
+          for stage in after; do
+            echo "$stage"
+            timeout 5 adb logcat -c || true
+            timeout 100 adb install -r "$stage/app-debug.apk"
+            if [ "35" -ge 33 ]; then
+              adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+            fi
+            component="$pkg/com.stash.app.MainActivity"
+            echo "$component"
+            timeout 35 adb shell am start -S -n "$component"
+            sleep 24
+            adb shell dumpsys activity activities | grep -iE 'mResumedActivity|topResumedActivity' | head -3 || true
+            timeout 10 adb exec-out screencap -p > "$stage.png"
+            timeout 5 adb logcat -b crash -d | head -80 || true
+            adb shell pidof "$pkg"
+            adb shell dumpsys activity activities | grep -iE "(mResumedActivity|topResumedActivity).*$pkg/" | head -1 | grep -F "$pkg/"
+            y=1160
+            if [ "35" -eq 26 ]; then y=1118; fi
+            for dest in library search reselect back; do
+              case "$dest" in
+                library) adb shell input tap 532 "$y" ;;
+                search|reselect) adb shell input tap 418 "$y" ;;
+                back) adb shell input keyevent 4 ;;
+              esac
+              sleep 5
+              timeout 10 adb exec-out screencap -p > "$stage-$dest.png"
+              adb shell pidof "$pkg"
+            done
+            adb shell am force-stop "$pkg"
+          done
+          timeout 35 adb shell am start -S -n "$component"
+          sleep 15
+          adb shell pidof "$pkg"
+      - if: failure()
+        run: |
+          df -h .
+          free -h
+          tail -35 emulator.log || true
+          timeout 6 adb logcat -b crash -d | tail -75 || true
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: pages-16k
+          path: '*.png'
+          retention-days: 3
+
