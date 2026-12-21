@@ -6,6 +6,7 @@ plugins {
 }
 
 android {
+    compileOptions { isCoreLibraryDesugaringEnabled = true }
     namespace = "com.stash.data.ytmusic"
 
     testOptions {
@@ -19,6 +20,8 @@ android {
 }
 
 dependencies {
+    implementation("com.sonora.native:androidApp:1")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     implementation(libs.innertubex)
     implementation(libs.ktor.client.cio)
     implementation(libs.ktor.client.content.negotiation)

@@ -522,7 +522,7 @@ class ArtistProfileViewModel @Inject constructor(
             }
     }
 
-    internal suspend fun playlistSongs(id: String) = ytMusic.getPlaylistTracks(id, maxPages = 4)
+    internal suspend fun playlistSongs(id: String) = ytMusic.publicPlaylist(id)
 
     private var shelfPlayback: Job? = null
 

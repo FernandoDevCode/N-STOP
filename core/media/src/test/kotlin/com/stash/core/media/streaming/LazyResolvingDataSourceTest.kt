@@ -16,7 +16,6 @@ import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
-import com.stash.data.ytmusic.MusicSabr
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -83,66 +82,23 @@ class LazyResolvingDataSourceTest {
         coVerify(exactly = 0) { trackDao.getById(any()) }
     }
 
-    private fun sabrSpec(video: String): DataSpec {
+    private fun savedMusicSelection(video: String): DataSpec {
         val pick = """{"row":0,"video":"$video","title":"Fixture","artist":"Artist","album":null,"duration":null,"musicSearchSelection":true}"""
         val uri = stashResolveUri(0L, video, "Fixture", "Artist").buildUpon()
             .appendQueryParameter("pick", pick).build()
         return DataSpec.Builder().setUri(uri).setPosition(1).setLength(3).build()
     }
 
-    private fun sabrStream(video: String, token: String, bytes: ByteArray, format: String = "opus"): StreamUrl {
-        val transport = mockk<MusicSabr>()
-        every { transport.contentLength } returns 5L
-        every { transport.formatKey } returns format
-        every { transport.bytes() } returns flow {
-            emit(bytes)
-            throw IOException("connection dropped")
-        }
-        return stream("sonora-sabr://music/$video?itag=251&clen=5&open=$token", "youtube")
-            .copy(videoId = video, sabr = transport)
-    }
 
-    @Test fun sabrDropResumesAtDeliveredOffsetWithinOriginalRange() {
-        val video = "ABCDEFGHIJK"
-        val stale = sabrStream(video, "old", byteArrayOf(0, 1))
-        val fresh = sabrStream(video, "new", byteArrayOf(0, 1, 2, 3, 4))
-        coEvery { resolver.musicAccess(video) } returns stale
-        coEvery { resolver.musicAccess(video, rejected = stale.url, variant = false) } returns fresh
-        val loader = source()
+    @Test fun musicSelectionCannotOpenTheYouTubeChipTransport() {
+        val video = "ATVtrackAB1"
+        val dataSource = source()
         try {
-            val buf = ByteArray(5)
-            assertThat(loader.open(sabrSpec(video))).isEqualTo(3L)
-            assertThat(loader.read(buf, 1, 4)).isEqualTo(1)
-            assertThat(loader.read(buf, 2, 3)).isEqualTo(2)
-            assertThat(loader.read(buf, 4, 1)).isEqualTo(-1)
-            assertThat(buf).isEqualTo(byteArrayOf(0, 1, 2, 3, 0))
-            coVerify(exactly = 2) { resolver.musicAccess(any(), any(), any(), any()) }
-            verify(exactly = 0) { httpSource.open(any()) }
+            org.junit.Assert.assertThrows(java.io.IOException::class.java) { dataSource.open(savedMusicSelection(video)) }
+            coVerify(exactly = 0) { resolver.accessApproved(any()) }
         } finally {
-            loader.close()
+            dataSource.close()
         }
-    }
-
-    @Test fun sabrRenewalRejectsChangedRecordingOrFormatAndStopsAfterOneFailure() {
-        val video = "ABCDEFGHIJK"
-        val stale = sabrStream(video, "old", byteArrayOf())
-        coEvery { resolver.musicAccess(video) } returns stale
-        val replacements = listOf(
-            sabrStream("ZYXWVUTSRQP", "other", byteArrayOf(0, 1, 2)),
-            sabrStream(video, "changed", byteArrayOf(0, 1, 2), "different"),
-            sabrStream(video, "broken", byteArrayOf()),
-        )
-        coEvery { resolver.musicAccess(video, rejected = stale.url, variant = false) } returnsMany replacements
-        repeat(replacements.size) {
-            val loader = source()
-            try {
-                loader.open(sabrSpec(video))
-                assertThrows(IOException::class.java) { loader.read(ByteArray(1), 0, 1) }
-            } finally {
-                loader.close()
-            }
-        }
-        coVerify(exactly = 3) { resolver.musicAccess(video, rejected = stale.url, variant = false) }
     }
 
     private fun source(deadlineMs: Long = 45_000L) = LazyResolvingDataSource(

@@ -452,12 +452,6 @@ class InnerTubeClient @Inject constructor(
     internal suspend fun searchCatalogWithStatus(query: String): RequestOutcome =
         searchWithStatus(query, params = null, cancellable = true)
 
-    internal val music by lazy {
-        MetrolistMusic(tokenManager, musicHttpClient()) { id ->
-            val visitor = visitorData ?: return@MetrolistMusic null
-            mintPoTokens(id)?.takeIf { visitor == visitorData }?.let { visitor to it }
-        }
-    }
 
     private suspend fun searchWithStatus(
         query: String,

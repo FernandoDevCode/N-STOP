@@ -56,7 +56,6 @@ data class StreamUrl(
     /** The actual recording and variant used by the extractor. Never infer these from a row id. */
     val videoId: String? = null,
     val saveData: Boolean = false,
-    val sabr: com.stash.data.ytmusic.MusicSabr? = null,
 )
 
 /**

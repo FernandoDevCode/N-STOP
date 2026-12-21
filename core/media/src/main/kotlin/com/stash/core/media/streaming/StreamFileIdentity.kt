@@ -19,8 +19,7 @@ package com.stash.core.media.streaming
  * corrupted stream, so every field the sources report has to agree.
  */
 internal fun StreamUrl.isSameFileAs(other: StreamUrl): Boolean =
-    sabr?.formatKey == other.sabr?.formatKey &&
-        origin == other.origin &&
+    origin == other.origin &&
         videoId == other.videoId &&
         saveData == other.saveData &&
         codec == other.codec &&

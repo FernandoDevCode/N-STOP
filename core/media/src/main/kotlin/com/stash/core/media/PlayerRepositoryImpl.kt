@@ -2212,104 +2212,35 @@ class PlayerRepositoryImpl @Inject constructor(
         route("exact" to item) { request -> playExact(item, request) }
 
     private suspend fun playExact(item: TrackItem, request: PlaybackSelections.Request): StreamRoutingResult {
-        val spotifyId = item.spotifyId
-        val search = spotifyId != null && item.videoId.isEmpty()
-        if (!search && !YouTubeVideoId.isValid(item.videoId)) return StreamRoutingResult.NotAvailable
-        if (spotifyId != null && !spotifyId.matches(Regex("[A-Za-z0-9]{22}"))) return StreamRoutingResult.NotAvailable
-        val target = spotifyId?.let {
-            RecordingTarget(item.title, item.artist, item.album, (item.durationSeconds * 1000).roundToLong(),
-                item.explicit, item.spotifyReleaseYear, "spotify:track:$it", item.isrc)
+        // Only explicit YouTube-chip selections may reach this controller.
+        val videoId = item.videoId
+        if (item.musicSearchSelection || item.spotifyId != null || !YouTubeVideoId.isValid(videoId)) {
+            return StreamRoutingResult.NotAvailable
         }
         request.trace.mark(Stage.LOCAL)
-        val prior = if (search) trackDao.findBySpotifyUri(requireNotNull(target?.spotifyUri)) else null
-        if (prior != null && target != null) {
-            val local = localMediaItem(prior)
-            if (local != null) {
-                return commitSingle(request, local) {
-                    val current = trackDao.getById(prior.id)
-                    current?.spotifyUri == target.spotifyUri && current?.filePath == prior.filePath &&
-                        current?.isDownloaded == true
-                }
-            }
-            if (prior.matchFlagged || prior.matchDismissed) return StreamRoutingResult.NotAvailable
-        }
-        request.trace.mark(Stage.BINDING)
-        val known = if (target != null) prior?.knownRecordingVideoId(target) else null
-        if (prior?.matchPickedAt != null && known == null) return StreamRoutingResult.NotAvailable
-        val candidate = if (search && known == null) {
-            checkStreamingAccess()?.let { return it }
-            request.trace.mark(Stage.LOOKUP)
-            val lookup = withTimeoutOrNull(25_000L) {
-                recordingResolver?.resolveForDownload(requireNotNull(target))
-            } ?: return StreamRoutingResult.Failure(PlaybackFailure.INCOMPLETE)
-            lookup.candidate ?: return StreamRoutingResult.Failure(when (lookup.issue) {
-                RecordingLookupIssue.INCOMPLETE -> PlaybackFailure.INCOMPLETE
-                RecordingLookupIssue.AMBIGUOUS, RecordingLookupIssue.INSUFFICIENT_EVIDENCE -> PlaybackFailure.AMBIGUOUS
-                else -> if (lookup.incomplete) PlaybackFailure.INCOMPLETE else PlaybackFailure.NO_MATCH
-            })
-        } else null
-        currentCoroutineContext().ensureActive()
-        val videoId = known ?: candidate?.videoId ?: item.videoId
-        if (!YouTubeVideoId.isValid(videoId)) return StreamRoutingResult.NotAvailable
-        val selected = item.copy(videoId = videoId)
-        val trackId = when {
-            known != null && prior != null -> prior.id
-            target != null -> musicRepository.ensureVerifiedSpotifyTrack(
-                selected.toSearchTrack().copy(source = MusicSource.SPOTIFY, spotifyUri = target.spotifyUri,
-                    durationMs = target.durationMs ?: 0L),
-            ) ?: run {
-                Log.d("SpotifyPlaybackDiag", "stage=search_routing outcome=verified_binding_rejected")
-                return StreamRoutingResult.NotAvailable
-            }
-            else -> musicRepository.ensureExactTrackPersisted(
-                SharedTrack(title = item.title, artist = item.artist, album = item.album,
-                    durationMs = (item.durationSeconds * 1000).toLong(), youtubeId = videoId,
-                    artUrl = item.thumbnailUrl, isrc = item.isrc),
-            )
-        }
-        fun matches(row: TrackEntity): Boolean {
-            if (target == null) return row.youtubeId == videoId
-            if (!row.acceptsVerifiedSpotifySelection(requireNotNull(target.spotifyUri), videoId)) return false
-            val binding = row.knownRecordingVideoId(target)
-            return if (known != null || binding != null) binding == videoId else row.matchPickedAt == null
-        }
+        val trackId = musicRepository.ensureExactTrackPersisted(
+            SharedTrack(title = item.title, artist = item.artist, album = item.album,
+                durationMs = (item.durationSeconds * 1000).toLong(), youtubeId = videoId,
+                artUrl = item.thumbnailUrl, isrc = item.isrc),
+        )
+        fun matches(row: TrackEntity) = row.youtubeId == videoId
         val track = trackDao.getById(trackId)?.takeIf(::matches) ?: return StreamRoutingResult.NotAvailable
         currentCoroutineContext().ensureActive()
-        if (candidate != null && target != null && track.matchPickedAt == null) {
-            // Validate the proof independently against the library's current metadata.
-            // A selected edition may differ from the older row and remain session-only.
-            if (!trackDao.persistRecordingBinding(track, candidate)) {
-                val current = trackDao.getById(trackId) ?: return StreamRoutingResult.NotAvailable
-                if (!matches(current) || current.recordingTarget() != track.recordingTarget()) return StreamRoutingResult.NotAvailable
-            }
-        }
         val local = localMediaItem(track)
         val result = if (local != null) {
-            val pick = QueueSelection(trackId, videoId, selected.title, selected.artist, selected.album,
-                (selected.durationSeconds * 1000).roundToLong(), target?.spotifyUri, selected.explicit,
-                target?.year, selected.isrc, musicSearchSelection = item.musicSearchSelection && target == null)
+            val pick = QueueSelection(trackId, videoId, item.title, item.artist, item.album,
+                (item.durationSeconds * 1000).roundToLong(), null, item.explicit,
+                null, item.isrc, musicSearchSelection = false)
             StreamRoutingResult.Item(local.mediaItem.withSelection(pick))
-        } else if (target == null && item.musicSearchSelection) {
-            checkStreamingAccess()?.let { return it }
-            request.trace.mark(Stage.ACCESS)
-            // InnerTubeX owns transient retry and backoff. Do not multiply its attempts.
-            streamResolver.musicAccess(videoId, prepare = true)
-            checkStreamingAccess()?.let { return it }
-            val queued = selected.toSearchTrack().copy(id = trackId, musicSearchSelection = true)
-            StreamRoutingResult.Item(queued.toStreamPlaceholderMediaItem())
         } else {
             checkStreamingAccess()?.let { return it }
             request.trace.mark(Stage.ACCESS)
-            val stream = when {
-                search -> streamResolver.accessApproved(videoId)
-                target != null -> streamResolver.resolveVerifiedSpotifySearch(track.copy(youtubeId = videoId), target)
-                // A YouTube selection can share a row with Spotify. Its own video is authoritative.
-                else -> streamResolver.resolveYouTubeRefresh(track.copy(spotifyUri = null, matchPickedAt = null,
-                    matchFlagged = false, matchDismissed = false))
-            } ?: return checkStreamingAccess() ?: StreamRoutingResult.NotAvailable
+            val stream = streamResolver.resolveYouTubeRefresh(track.copy(spotifyUri = null, matchPickedAt = null,
+                matchFlagged = false, matchDismissed = false))
+                ?: return checkStreamingAccess() ?: StreamRoutingResult.NotAvailable
             if (stream.videoId != null && stream.videoId != videoId) return StreamRoutingResult.NotAvailable
-            streamingMediaItem(selected.toSearchEntity(trackId), stream, item.thumbnailUrl, exactYouTube = true,
-                spotifySearchTarget = target)
+            streamingMediaItem(item.toSearchEntity(trackId), stream, item.thumbnailUrl, exactYouTube = true,
+                spotifySearchTarget = null)
         }
         return commitSingle(request, result) {
             val current = trackDao.getById(trackId)

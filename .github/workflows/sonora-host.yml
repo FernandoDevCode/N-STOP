@@ -2,7 +2,7 @@ name: Sonora embedded music
 on:
   push:
     branches: [migration/metrolist-backend]
-    paths: ['backend/host/**', '.github/workflows/sonora-host.yml', 'app/**', 'core/**', 'feature/**', 'settings.gradle.kts', 'backend/metrolist/SonoraMusic.kt']
+    paths: ['backend/host/**', '.github/workflows/sonora-host.yml', 'app/**', 'core/**', 'data/ytmusic/**', 'feature/**', 'settings.gradle.kts', 'backend/metrolist/SonoraMusic.kt']
 permissions:
   contents: read
 jobs:

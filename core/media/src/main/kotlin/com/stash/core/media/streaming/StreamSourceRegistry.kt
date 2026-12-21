@@ -9,9 +9,6 @@ import com.stash.core.data.prefs.StreamingPreference
 import com.stash.core.media.diagnostics.PlaybackDiagnosticsLog
 import com.stash.data.download.lossless.LosslessSourcePreferences
 import com.stash.data.ytmusic.RecordingTarget
-import com.stash.data.ytmusic.MusicFailure
-import com.stash.data.ytmusic.MusicRequestException
-import com.stash.data.ytmusic.YTMusicApiClient
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -42,7 +39,6 @@ class StreamSourceRegistry internal constructor(
     resolveDispatcher: CoroutineDispatcher,
     private val diagnosticsLog: PlaybackDiagnosticsLog = PlaybackDiagnosticsLog(),
     private val quality: StreamingQualityPreferences? = null,
-    private val music: YTMusicApiClient? = null,
 ) {
     @Inject
     constructor(
@@ -56,10 +52,9 @@ class StreamSourceRegistry internal constructor(
         losslessPrefs: LosslessSourcePreferences,
         diagnosticsLog: PlaybackDiagnosticsLog,
         quality: StreamingQualityPreferences,
-        music: YTMusicApiClient,
     ) : this(
         kennyy, qobuz, qbdlx, jiosaavn, youtube, streamingPreference,
-        losslessSourceHealth, losslessPrefs, Dispatchers.IO, diagnosticsLog, quality, music,
+        losslessSourceHealth, losslessPrefs, Dispatchers.IO, diagnosticsLog, quality,
     )
 
     /** Share effective access only after resolving the recording. */
@@ -100,32 +95,6 @@ class StreamSourceRegistry internal constructor(
 
     suspend fun resolveVerifiedSpotifySearch(track: TrackEntity, target: RecordingTarget): StreamUrl? =
         youtube.resolve(track, allowYtDlp = true, selectedTarget = target)
-
-    /** No Spotify matching, Sonora extractor or WEB fallback for a music occurrence. */
-    internal suspend fun musicAccess(
-        videoId: String, prepare: Boolean = false, rejected: String? = null, variant: Boolean? = null,
-    ): StreamUrl {
-        val save = variant ?: quality?.saveDataNow() ?: false
-        val audio = try {
-            requireNotNull(music).musicAudio(videoId, save, prepare, rejected != null)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: MusicRequestException) {
-            throw StreamAccessException(when (e.kind) {
-                MusicFailure.LOGIN -> StreamAccessReason.AUTHENTICATION
-                MusicFailure.RESTRICTED -> StreamAccessReason.RESTRICTED
-                MusicFailure.BUSY -> StreamAccessReason.RATE_LIMITED
-                MusicFailure.UNAVAILABLE -> StreamAccessReason.UNPLAYABLE
-                MusicFailure.NETWORK -> StreamAccessReason.TECHNICAL
-            })
-        } catch (_: Exception) {
-            throw StreamAccessException(StreamAccessReason.TECHNICAL)
-        }
-        if (audio.url == rejected) throw StreamAccessException(StreamAccessReason.UNCHANGED)
-        return StreamUrl(audio.url, System.currentTimeMillis() + audio.lifetimeSeconds * 1000L,
-            codec = audio.codec, sampleRateHz = audio.sampleRate, bitrateKbps = audio.bitrate,
-            origin = YouTubeStreamResolver.ORIGIN, videoId = videoId, saveData = save, sabr = audio.sabr)
-    }
 
     internal suspend fun accessApproved(videoId: String): StreamUrl? =
         youtube.access(videoId, allowYtDlp = true)
