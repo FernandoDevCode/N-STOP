@@ -65,7 +65,7 @@ import javax.inject.Inject
  * configuration takes effect.
  */
 @HiltAndroidApp
-class StashApplication : Application(), Configuration.Provider {
+class StashApplication : com.metrolist.android.App(), Configuration.Provider {
 
     @Inject
     lateinit var workerFactory: HiltWorkerFactory

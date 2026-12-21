@@ -23,6 +23,7 @@ dependencyResolutionManagement {
             content {
                 includeGroup("com.github.MetrolistGroup.innertubex")
                 includeGroup("com.github.MetrolistGroup.quackjs")
+                includeGroup("com.github.nyxiereal.glyphmind")
             }
         }
     }
@@ -54,3 +55,15 @@ include(":feature:search")
 include(":feature:community")
 
 include(":core:art")
+
+val embeddedMusic = providers.gradleProperty("metrolistDir").orNull ?: "build/embeddedMusic"
+if (!file("$embeddedMusic/androidApp/build.gradle.kts").isFile) {
+    providers.exec {
+        commandLine("python3", "backend/host/stage.py", file(embeddedMusic).absolutePath)
+    }.result.get().assertNormalExitValue()
+}
+includeBuild(embeddedMusic) {
+    dependencySubstitution {
+        substitute(module("com.sonora.native:androidApp")).using(project(":androidApp"))
+    }
+}

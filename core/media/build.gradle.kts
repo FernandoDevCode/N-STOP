@@ -9,6 +9,7 @@ plugins {
 }
 
 android {
+    compileOptions { isCoreLibraryDesugaringEnabled = true }
     namespace = "com.stash.core.media"
 
     buildFeatures {
@@ -29,6 +30,8 @@ android {
 }
 
 dependencies {
+    implementation("com.sonora.native:androidApp:1")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     implementation(project(":core:model"))
     implementation(project(":core:common"))
     // TrackActionsDelegate dependencies — shared preview+download surface.

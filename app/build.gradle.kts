@@ -189,11 +189,14 @@ android {
         }
     }
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true; buildConfig = true }
     packaging {
+        resources.excludes += setOf("META-INF/INDEX.LIST", "META-INF/io.netty.versions.properties",
+            "META-INF/CONTRIBUTORS.md", "META-INF/LICENSE.md", "google/protobuf/*.proto", "META-INF/{AL2.0,LGPL2.1}")
         jniLibs {
             // Both the Sonora module and youtubedl-android 0.18 ship the QuickJS executable.
             pickFirsts += "**/libqjs.so"
@@ -206,6 +209,8 @@ android {
 
 
 dependencies {
+    implementation("com.sonora.native:androidApp:1")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     implementation(project(":core:ui"))

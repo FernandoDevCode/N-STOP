@@ -21,7 +21,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Stage library
         run: python3 backend/host/stage.py "$RUNNER_TEMP/native"
-      - name: Compile embedded music
+      - name: Assemble Sonora with native music
         run: |
-          cd "$RUNNER_TEMP/native"
-          env -u CI bash gradlew :androidApp:assembleDebug --no-daemon --max-workers=2 --no-scan --console=plain
+          df -h .
+          env -u CI bash gradlew -PmetrolistDir="$RUNNER_TEMP/native" :app:assembleDebug \
+            --no-daemon --max-workers=2 --no-scan --console=plain -Dorg.gradle.parallel=false \
+            -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1250m -Dfile.encoding=UTF-8'

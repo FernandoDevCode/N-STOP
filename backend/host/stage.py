@@ -10,7 +10,9 @@ subprocess.run([sys.executable, root / 'backend/metrolist/prepare.py', target], 
 android = target / 'androidApp'
 main = android / 'src/main'
 code = main / 'kotlin/com/metrolist/android/App.kt'
-code.write_text(code.read_text().replace('class App :\n', 'open class App :\n'))
+code.write_text(code.read_text().replace('class App :\n', 'open class App :\n')
+    .replace('listOf(MusicService::class.java, DownloadService::class.java)', 'listOf(MusicService::class.java)')
+    .replace('IconUtils.syncWithPreference(this@App)', 'Unit'))
 # Sonora already owns these UI model classes. Only native Metrolist types cross the library boundary.
 bridge = main / 'kotlin/com/sonora/music'
 shutil.rmtree(bridge)
@@ -18,6 +20,7 @@ bridge.mkdir(parents=True)
 music = (root / 'backend/metrolist/SonoraMusic.kt').read_text()
 music = music[:music.index('    suspend fun results(')] + music[music.index('    suspend fun album('):]
 (bridge / 'SonoraMusic.kt').write_text(music)
+shutil.copyfile(root / "backend/host/LibraryAccess.kt", bridge / "LibraryAccess.kt")
 # The host owns launcher, account screens, intents and media buttons. No second launcher.
 (main / 'AndroidManifest.xml').write_text("""<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>

@@ -33,7 +33,7 @@ camerax = "1.7.0"
 zxing = "3.6.0"
 
 compileSdk = "37"
-compileSdkMinor = "1"
+compileSdkMinor = "2"
 minSdk = "26"
 targetSdk = "35"
 ktor = "3.6.3"

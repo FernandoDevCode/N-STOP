@@ -10,6 +10,7 @@ val fanartProjectKey = (
 ).takeIf { it.matches(Regex("[A-Za-z0-9]{12,128}")) }.orEmpty()
 
 android {
+    compileOptions { isCoreLibraryDesugaringEnabled = true }
     buildFeatures { buildConfig = true }
     defaultConfig {
         buildConfigField("String", "FANART_TV_API_KEY", "\"$fanartProjectKey\"")
@@ -30,6 +31,8 @@ android {
     }
 }
 dependencies {
+    implementation("com.sonora.native:androidApp:1")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     implementation(project(":core:auth"))
     implementation(project(":core:common"))
     implementation(project(":core:data"))
