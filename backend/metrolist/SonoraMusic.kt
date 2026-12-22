@@ -26,7 +26,7 @@ enum class MusicTab(internal val filter: SearchFilter?) {
     ALL(null), SONGS(SearchFilter.SONG), ARTISTS(SearchFilter.ARTIST), ALBUMS(SearchFilter.ALBUM)
 }
 
-internal fun YTItem.isMusicResult(): Boolean = when (this) {
+fun YTItem.isMusicResult(): Boolean = when (this) {
     is SongItem -> !isVideoSong && !isPodcast
     is ArtistItem, is AlbumItem -> true
     else -> false

@@ -104,7 +104,7 @@ class MusicPlayer @Inject constructor(
                 }
                 result
             } finally {
-                if (resume && video.value == null && selection.get() == request) prior?.play()
+                if (resume && video.value == null && selection.get() == request) prior.play()
             }
         }
     }

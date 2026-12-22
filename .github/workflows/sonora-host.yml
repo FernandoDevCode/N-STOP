@@ -9,6 +9,8 @@ jobs:
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      built: ${{ steps.ready.outputs.built }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -27,14 +29,88 @@ jobs:
           env -u CI bash gradlew -PmetrolistDir="$RUNNER_TEMP/native" :app:assembleDebug \
             --no-daemon --max-workers=2 --no-scan --console=plain -Dorg.gradle.parallel=false \
             -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1250m -Dfile.encoding=UTF-8'
-      - name: Run search screen contract tests
-        run: |
-          env -u CI bash gradlew -PmetrolistDir="$RUNNER_TEMP/native" :feature:search:testDebugUnitTest --tests '*SearchViewModelTest' \
-            --no-daemon --max-workers=2 --no-scan --console=plain -Dorg.gradle.parallel=false \
-            -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1250m -Dfile.encoding=UTF-8'
       - uses: actions/upload-artifact@v6
         with:
           name: internal-sonora-debug
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 1
           if-no-files-found: error
+      - id: ready
+        run: echo built=yes >> "$GITHUB_OUTPUT"
+      - name: Run search screen contract tests
+        run: |
+          env -u CI bash gradlew -PmetrolistDir="$RUNNER_TEMP/native" :feature:search:testDebugUnitTest --tests '*SearchViewModelTest' \
+            --no-daemon --max-workers=2 --no-scan --console=plain -Dorg.gradle.parallel=false \
+            -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1250m -Dfile.encoding=UTF-8'
+  visual:
+    needs: android
+    if: ${{ !cancelled() && needs.android.outputs.built == 'yes' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: internal-sonora-debug
+          path: candidate
+      - uses: actions/download-artifact@v7
+        with:
+          name: stash-debug-apk
+          run-id: 50921167076
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Start clean Android 15 device
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          ls -l /dev/kvm
+          if test -e /dev/kvm && ! test -w /dev/kvm; then sudo chown "$(id -un)" /dev/kvm; fi
+          image="system-images;android-35;google_apis;x86_64"
+          echo "$image"
+          sdkmanager "platform-tools" "emulator" "$image" > sdk.log || (tail -c 700 sdk.log && exit 1)
+          echo no | avdmanager create avd -n sonora -k "$image" --device pixel
+          df -h .
+          avdmanager list avd
+          dir=$(avdmanager list avd | awk '/Path:/{print $2;exit}')
+          test -n "$dir"
+          export ANDROID_AVD_HOME=$(dirname "$dir")
+          ls -lh "$ANDROID_AVD_HOME"
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+          sed -i -e '/^disk.dataPartition.size/d' -e '/^hw.ramSize/d' "$dir/config.ini"
+          echo disk.dataPartition.size=2560M >> "$dir/config.ini"
+          sed -i '/^hw.lcd/d' "$dir/config.ini"
+          echo hw.lcd.width=720 >> "$dir/config.ini"
+          echo hw.lcd.height=1280 >> "$dir/config.ini"
+          echo hw.lcd.density=300 >> "$dir/config.ini"
+          echo hw.ramSize=4096 >> "$dir/config.ini"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          "$ANDROID_HOME/emulator/emulator" -avd sonora -memory "4096" -no-window -noaudio -no-boot-anim -no-snapshot -gpu software -feature -Vulkan -no-metrics -cores 2 -camera-back none -camera-front none -partition-size 2560 > emulator.log 2>&1 &
+          pid=$!
+          sleep 12
+          kill -0 "$pid" || (tail -80 emulator.log && exit 1)
+          adb devices
+          timeout 240 adb wait-for-device || (tail -60 emulator.log && exit 1)
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
+          sleep 15
+          adb shell wm size 720x1280
+          adb shell wm density 300
+          adb shell input keyevent 82
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+      - name: Check the same Sonora screens after clean installation
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 backend/host/screens.py
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: screen-check
+          path: screen-check/*.png
+          retention-days: 2

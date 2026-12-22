@@ -13,6 +13,10 @@ code = main / 'kotlin/com/metrolist/android/App.kt'
 code.write_text(code.read_text().replace('class App :\n', 'open class App :\n')
     .replace('listOf(MusicService::class.java, DownloadService::class.java)', 'listOf(MusicService::class.java)')
     .replace('IconUtils.syncWithPreference(this@App)', 'Unit'))
+service = main / "kotlin/com/metrolist/android/playback/MusicService.kt"
+service.write_text(service.read_text()
+    .replace('Intent(this, MainActivity::class.java)', 'Intent().setClassName(this, "com.stash.app.MainActivity")')
+    .replace('Intent(this@MusicService, MainActivity::class.java)', 'Intent().setClassName(this@MusicService, "com.stash.app.MainActivity")'))
 # Sonora already owns these UI model classes. Only native Metrolist types cross the library boundary.
 bridge = main / 'kotlin/com/sonora/music'
 shutil.rmtree(bridge)

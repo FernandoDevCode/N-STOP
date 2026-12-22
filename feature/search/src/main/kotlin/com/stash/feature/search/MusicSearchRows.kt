@@ -55,7 +55,7 @@ class MusicSearchRows private constructor(
                     if (items.putIfAbsent(row.stableKey, item) == null) add(row)
                 }
             }
-            val more = page.continuation?.takeIf { tab.filter != null && it.isNotBlank() && it !in seen }
+            val more = page.continuation?.takeIf { tab != MusicTab.ALL && it.isNotBlank() && it !in seen }
                 ?.let { VideoContinuation(it, rows.size) }
             val source = if (rows.isEmpty() && more == null) SourceSearchState.Empty(query)
                 else SourceSearchState.Data(query, rows, nextPage = more)
