@@ -56,7 +56,7 @@ include(":feature:community")
 
 include(":core:art")
 
-val embeddedMusic = providers.gradleProperty("metrolistDir").orNull ?: "build/embeddedMusic"
+val embeddedMusic = providers.gradleProperty("metrolistDir").orNull ?: "build/embeddedMusic-1b07c03f9"
 if (!file("$embeddedMusic/androidApp/build.gradle.kts").isFile) {
     providers.exec {
         commandLine("python3", "backend/host/stage.py", file(embeddedMusic).absolutePath)

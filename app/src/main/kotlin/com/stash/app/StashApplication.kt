@@ -279,6 +279,11 @@ class StashApplication : com.metrolist.android.App(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        // Metrolist initializes its own secondary WebView process. Do not start
+        // Sonora imports, recorders, or a second playback controller there.
+        val process = if (android.os.Build.VERSION.SDK_INT >= 28) android.app.Application.getProcessName()
+            else java.io.File("/proc/self/cmdline").readText().substringBefore('\u0000')
+        if (process != packageName) return
         // First thing after super: install the crash-to-file handler so any
         // exception thrown by the init steps below still produces a report
         // the user can share from Settings → Diagnostics. The handler

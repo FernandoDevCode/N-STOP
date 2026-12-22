@@ -7,7 +7,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "vendor/Metrolist"
 TARGET = pathlib.Path(sys.argv[1]).resolve()
-PIN = "1f125f4d587dfa741ea2186731fa5d288b4c4baf"
+PIN = "1b07c03f977f7dbe761405c633a81a8a0d749486"
 if TARGET.exists():
     raise SystemExit("Choose a new staging directory")
 if subprocess.check_output(["git", "-C", SOURCE, "rev-parse", "HEAD"], text=True).strip() != PIN:

@@ -56,7 +56,7 @@ android {
         buildConfigField("String", "BUNDLED_LANGUAGE_TAGS", "\\"${bundledLanguageTags.joinToString(",")}\\"")
         buildConfigField("String", "APPLICATION_ID", "\\"com.stash.app\\"")
         buildConfigField("String", "VERSION_NAME", "\\"$appVersion\\"")
-        buildConfigField("int", "VERSION_CODE", "156")
+        buildConfigField("int", "VERSION_CODE", "157")
         buildConfigField("String", "FLAVOR", "\\"foss\\"")
     }
     buildFeatures { compose = true; buildConfig = true }

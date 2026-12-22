@@ -2,7 +2,7 @@ name: Metrolist Android backend
 on:
   push:
     branches: [migration/metrolist-backend]
-    paths: ['backend/metrolist/**', 'vendor/Metrolist', 'core/model/**', 'feature/search/**/contract/**']
+    paths: ['backend/metrolist/**', 'core/media/**/VisibleQueue.kt', 'feature/search/**/MusicSearchRows.kt', 'vendor/Metrolist', 'core/model/**', 'feature/search/**/contract/**']
 permissions:
   contents: read
 jobs:
