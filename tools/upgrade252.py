@@ -60,8 +60,33 @@ for build in ('baseline', 'candidate'):
         results = [n for n in ui.iter() if 'monkeys spinning monkeys' in n.get('text','').lower() and n.get('class') != 'android.widget.EditText']
         print(build,'results',len(results))
         if results:
-            tap(results[0])
-            time.sleep(35)
+            if build == 'baseline':
+                _,top,_,bottom=map(int,re.findall(r'\d+',results[0].get('bounds')))
+                adb('shell','input','tap','565',str((top+bottom)//2+12))
+                time.sleep(3)
+                capture(build,'heart')
+            adb('shell','input','keyevent','KEYCODE_ESCAPE')
+            time.sleep(1)
+            ui=screen()
+            hearts=[n for n in ui.iter() if n.get('text','').lower() in ('curtidas','liked','liked songs')]
+            if hearts: tap(hearts[-1])
+            else: adb('shell','input','tap','647','1160')
+            time.sleep(5)
+            ui=capture(build,'liked')
+            rows=[n for n in ui.iter() if 'monkeys spinning' in n.get('text','').lower()]
+            print(build,'liked matches',len(rows))
+            if not rows: 
+                adb('shell','am','force-stop',package)
+                continue
+            tap(rows[0])
+            for elapsed in (10,30,47,65):
+                time.sleep(max(1,elapsed-previous) if elapsed!=10 else 10)
+                previous=elapsed
+                sessions=adb('shell','dumpsys','media_session').decode(errors='ignore')
+                print(build,elapsed,re.findall(r'state=PlaybackState {state=([^,]+), position=([0-9-]+)',sessions))
+                capture(build,str(elapsed))
+            logs=adb('logcat','-d').decode(errors='ignore')
+            print(build,sorted(set(re.findall(r'LOGIN_REQUIRED|UNAVAILABLE|\w+Exception|Response code: \d+',logs))))
             capture(build,'after-tap')
             services = adb('shell','dumpsys','activity','services',package).decode(errors='ignore')
             print(build,'native music service', 'com.metrolist.android.playback.MusicService' in services)
