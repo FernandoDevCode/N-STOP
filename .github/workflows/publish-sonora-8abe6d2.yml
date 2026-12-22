@@ -1,0 +1,77 @@
+name: Publish verified Sonora 8abe6d2
+on:
+  push:
+    branches: ['audit/sonora-guest-8abe6d2']
+    paths: ['.github/workflows/publish-sonora-8abe6d2.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      SOURCE: 8abe6d258ec672b0b1bf0b4bf0e320eecc43b6fa
+      TAG: sonora-exp-8abe6d258ec6
+      APK: Sonora-0.9.251-Metrolist-8abe6d2-debug.apk
+    steps:
+      - name: Verify source and successful build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50932411667" | jq -e --arg sha "$SOURCE" '.head_sha==$sha and .conclusion=="success" and .head_branch=="migration/metrolist-backend"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17493654031" | jq -e '.name=="internal-sonora-debug" and .expired==false and .workflow_run.id==50932411667'
+      - uses: actions/download-artifact@v7
+        with:
+          name: internal-sonora-debug
+          run-id: 50932411667
+          github-token: ${{ github.token }}
+          path: verified
+      - name: Check application, all screens, both playback routes and signature
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(find verified -name '*.apk')
+          test "${#files[@]}" = 1
+          cp "${files[0]}" "$APK"
+          BT=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -name apksigner | sort -V | tail -1 | xargs dirname)
+          "$BT/apksigner" verify --print-certs "$APK"
+          "$BT/aapt" dump badging "$APK" > info
+          grep "^package: name='com.stash.app.debug' versionCode='251'" info
+          grep "^launchable-activity: name='com.stash.app.MainActivity'" info
+          grep "^native-code: .*arm64-v8a" info
+          python3 - "$APK" <<'PY'
+          from zipfile import ZipFile
+          import sys
+          required = set('MainActivity StashApplication HomeScreenKt SearchScreenKt ArtistProfileViewModel AlbumDiscoveryViewModel MusicPlayer NativeCatalog YouTubeWebSearchClient YouTubeStreamResolver'.split())
+          required.update(['com/metrolist/android/playback/MusicService','com/sonora/music/SonoraMusic'])
+          with ZipFile(sys.argv[1]) as apk:
+              assert 'resources.arsc' in apk.namelist()
+              for name in apk.namelist():
+                  if name.startswith('classes') and name.endswith('.dex'):
+                      data = apk.read(name)
+                      required = {x for x in required if (x+';').encode() not in data}
+                      assert b'Lcom/stash/data/ytmusic/MetrolistMusic;' not in data
+          assert not required, required
+          PY
+          sha256sum "$APK" | tee digest
+      - name: Publish verified application
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<EOF
+          APK completo do Sonora para testes no Android. Inclui a interface do Sonora, busca e reprodução musical do Metrolist 14.2, chip YouTube separado e correções da migração técnica.
+
+          **Problema conhecido** — a busca sem login funcionou, mas a reprodução das três músicas testadas falhou no emulador do GitHub. A reprodução em celular ainda precisa de validação. O player não solicita as contas de importação.
+
+          A tela inicial e a busca vazia foram comparadas no Android 15 sem diferenças na área do app. As demais telas não foram validadas visualmente.
+
+          Pacote de depuração com.stash.app.debug. Se houver conflito de assinatura, preserve a instalação existente para evitar perda de dados.
+
+          Commit $SOURCE
+
+          SHA-256 $(cut -d' ' -f1 digest)
+          EOF
+          gh release create "$TAG" "$APK" --target "$SOURCE" --title "Sonora 0.9.251 · Metrolist 14.2 · Teste Android" --notes-file notes.md --prerelease --latest=false
+          gh release view "$TAG" --json url,isPrerelease,assets --jq '[.url,.isPrerelease,.assets[].url]'
