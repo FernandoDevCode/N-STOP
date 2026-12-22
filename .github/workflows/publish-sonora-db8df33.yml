@@ -1,0 +1,80 @@
+name: Publish verified Sonora db8df33
+on:
+  push:
+    branches: ['audit/sonora-guest-db8df33']
+    paths: ['.github/workflows/publish-sonora-db8df33.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      SOURCE: db8df3359891245acc57804ddad36749885e00f6
+      TAG: sonora-exp-db8df3359891
+      APK: Sonora-0.9.252-Metrolist-db8df33-debug.apk
+    steps:
+      - name: Verify source and successful build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50945551743" | jq -e --arg sha "$SOURCE" '.head_sha==$sha and .conclusion=="success" and .head_branch=="migration/metrolist-backend"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17501260656" | jq -e '.name=="internal-sonora-debug" and .expired==false and .workflow_run.id==50945551743'
+      - uses: actions/download-artifact@v7
+        with:
+          name: internal-sonora-debug
+          run-id: 50945551743
+          github-token: ${{ github.token }}
+          path: verified
+      - name: Check application, all screens, both playback routes and signature
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(find verified -name '*.apk')
+          test "${#files[@]}" = 1
+          cp "${files[0]}" "$APK"
+          BT=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -name apksigner | sort -V | tail -1 | xargs dirname)
+          "$BT/apksigner" verify --print-certs "$APK" | tee signer.txt
+          grep -F "certificate SHA-256 digest: 800f720a316b07f645382371fef41dfab64f39efdad704d6a5050265f16c70aa" signer.txt
+          "$BT/aapt" dump badging "$APK" > info
+          grep "^package: name='com.stash.app.debug' versionCode='252'" info
+          grep "^launchable-activity: name='com.stash.app.MainActivity'" info
+          grep "^native-code: .*arm64-v8a" info
+          python3 - "$APK" <<'PY'
+          from zipfile import ZipFile
+          import sys
+          required = set('MainActivity StashApplication HomeScreenKt SearchScreenKt ArtistProfileViewModel AlbumDiscoveryViewModel MusicPlayer LikedQueue NativeCatalog YouTubeWebSearchClient YouTubeStreamResolver'.split())
+          required.update(['com/metrolist/android/playback/MusicService','com/sonora/music/SonoraMusic'])
+          with ZipFile(sys.argv[1]) as apk:
+              assert 'resources.arsc' in apk.namelist()
+              for name in apk.namelist():
+                  if name.startswith('classes') and name.endswith('.dex'):
+                      data = apk.read(name)
+                      required = {x for x in required if (x+';').encode() not in data}
+                      assert b'Lcom/stash/data/ytmusic/MetrolistMusic;' not in data
+          assert not required, required
+          PY
+          sha256sum "$APK" | tee digest
+      - name: Publish verified application
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<EOF
+          APK completo do Sonora com Metrolist 14.2 e chip YouTube separado.
+
+          Em Curtidas, o player prepara somente a faixa escolhida e carrega as próximas sob demanda. Uma nova seleção cancela a tentativa anterior. O app avisa quando não consegue abrir a faixa.
+
+          A origem é recuperada pelo histórico disponível e pelos dados da biblioteca. Curtidas antigas sem identificação suficiente usam o Metrolist por padrão.
+
+          Versão para validação no aparelho. A reprodução de áudio online de ponta a ponta continua sem confirmação no emulador. Nenhum login adicional foi incluído no app.
+
+          Pacote de depuração com.stash.app.debug. Se houver conflito de assinatura, preserve a instalação existente para evitar perda de dados.
+
+          Commit $SOURCE
+
+          SHA-256 $(cut -d' ' -f1 digest)
+          EOF
+          gh release create "$TAG" "$APK" --target "$SOURCE" --title "Sonora 0.9.252 · Correção de Curtidas · Android" --notes-file notes.md --prerelease --latest=false
+          gh release view "$TAG" --json url,isPrerelease,assets --jq '[.url,.isPrerelease,.assets[].url]'
