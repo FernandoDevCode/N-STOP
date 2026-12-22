@@ -134,3 +134,27 @@ internal fun resultHistoryItem(
     artworkUrl = artworkUrl,
     browseIdentity = browseIdentity,
 )
+
+/** Recover explicit search origins from the previous build. Never infer a chip from an ID. */
+suspend fun restoreSavedSearchOrigins(context: Context) {
+    val prefs = context.getSharedPreferences("search_playback_origins", Context.MODE_PRIVATE)
+    if (prefs.getBoolean("historyImported", false)) return
+    val raw = context.recentSearchesDataStore.data.first()[stringPreferencesKey("universal_entries")]
+    val entries = raw?.let(::decodeHistory).orEmpty()
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+        val editor = prefs.edit()
+        val seen = mutableSetOf<String>()
+        for (entry in entries) {
+            val identity = entry.resultIdentity ?: continue
+            val route = when (identity.source) {
+                CatalogSource.YOUTUBE -> "video"
+                CatalogSource.YOUTUBE_MUSIC -> "music"
+                else -> continue
+            }
+            val id = identity.catalogId
+            if (entry.resultType !in listOf(SearchResultType.TRACK, SearchResultType.VIDEO)) continue
+            if (seen.add(id) && !prefs.contains(id)) editor.putString(id, route)
+        }
+        editor.putBoolean("historyImported", true).apply()
+    }
+}

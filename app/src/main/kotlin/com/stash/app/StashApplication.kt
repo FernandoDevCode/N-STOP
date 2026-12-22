@@ -290,6 +290,15 @@ class StashApplication : com.metrolist.android.App(), Configuration.Provider {
         // chains through to the platform default so the OS still records
         // the crash and the process exits cleanly.
         crashReporter.install()
+        applicationScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                com.stash.feature.search.engine.restoreSavedSearchOrigins(this@StashApplication)
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                android.util.Log.w("Sonora", "Could not read previous playback origins")
+            }
+        }
         // Begin capturing the logcat tail as early as possible so the most
         // recent logs are available to attach when the user shares a report.
         logcatCapture.start()

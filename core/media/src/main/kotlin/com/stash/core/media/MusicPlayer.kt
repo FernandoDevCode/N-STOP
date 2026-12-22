@@ -134,8 +134,8 @@ class MusicPlayer @Inject constructor(
         val task = scope.launch(start = CoroutineStart.LAZY) {
             val row = list.current
             try {
-                val web = catalog.videoRoute(row)
                 val success = withTimeout(45_000) {
+                    val web = catalog.videoRoute(row)
                     if (web) {
                         playVideo(TrackItem(requireNotNull(row.youtubeId), row.title, row.artist,
                             row.durationMs / 1000.0, row.albumArtUrl, album = row.album,
@@ -277,8 +277,8 @@ class MusicPlayer @Inject constructor(
     }
 
     override suspend fun startRadio(seed: RadioSeed, keepCurrent: Boolean): RadioStartResult {
-        val request = selection.incrementAndGet()
         resetQueue()
+        val request = selection.incrementAndGet()
         val song = when (seed) {
             is RadioSeed.Song -> catalog.library(listOf(Track(title = seed.title, artist = seed.artist,
                 youtubeId = seed.ytVideoId))).single()

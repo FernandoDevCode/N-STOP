@@ -3,6 +3,9 @@ package com.stash.core.media
 import com.stash.core.model.*
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.coroutines.*
+import kotlinx.coroutines.test.*
+import io.mockk.*
 
 class LikedQueueTest {
     private val track = Track(id=1, title="A", artist="B", youtubeId="abcdefghijk")
@@ -37,5 +40,33 @@ class LikedQueueTest {
         assertEquals(2,state.currentIndex)
         assertSame(track,state.currentTrack)
         assertEquals(2L,queue.step(1)?.current?.id)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun secondTapCancelsFirstLookupAndNeverResolvesTheList() = runBlocking {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        try {
+            val catalog = mockk<NativeCatalog>()
+            val entered = CompletableDeferred<Unit>()
+            val cancelled = CompletableDeferred<Unit>()
+            coEvery { catalog.videoRoute(any()) } returns false
+            coEvery { catalog.library(any()) } coAnswers {
+                val row = firstArg<List<Track>>().single()
+                if (row.id == 1L) {
+                    entered.complete(Unit)
+                    try { awaitCancellation() } finally { cancelled.complete(Unit) }
+                } else listOf(null)
+            }
+            val player = MusicPlayer(catalog, javax.inject.Provider { error("Unexpected video route") }, mockk())
+            val first = launch { player.setQueue(rows, 0, queue.source) }
+            withTimeout(5_000) { entered.await() }
+            player.setQueue(rows, 2, queue.source)
+            first.join()
+            assertTrue(cancelled.isCompleted)
+            coVerify(exactly = 1) { catalog.library(listOf(rows[2])) }
+            coVerify(exactly = 2) { catalog.library(any()) }
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 }
