@@ -62,7 +62,7 @@
     <string name="universal_search_no_match">No equivalent recording found. Try another version.</string>
     <string name="universal_search_ambiguous">We couldn’t confirm which version to play. Choose a recording.</string>
     <string name="universal_search_lookup_incomplete">Couldn’t finish checking for this recording.</string>
-    <string name="universal_search_auth_required">YouTube requires sign-in. Choose another track.</string>
+    <string name="universal_search_auth_required">YouTube declined guest playback for this video.</string>
     <string name="universal_search_restricted">Access to this recording is restricted. Choose another track.</string>
     <string name="universal_search_expired">Couldn’t renew access to this audio.</string>
     <string name="universal_search_missing_file">The downloaded file wasn’t found. Check the file and try again.</string>

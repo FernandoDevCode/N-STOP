@@ -62,7 +62,7 @@
     <string name="universal_search_no_match">Não encontramos uma gravação equivalente. Procure outra versão.</string>
     <string name="universal_search_ambiguous">Não foi possível confirmar a versão. Escolha uma gravação.</string>
     <string name="universal_search_lookup_incomplete">Não foi possível concluir a consulta da gravação.</string>
-    <string name="universal_search_auth_required">O YouTube exige login. Escolha outra faixa.</string>
+    <string name="universal_search_auth_required">O YouTube recusou a reprodução deste vídeo sem conta.</string>
     <string name="universal_search_restricted">O acesso a essa gravação é restrito. Escolha outra faixa.</string>
     <string name="universal_search_expired">Não foi possível renovar o acesso ao áudio.</string>
     <string name="universal_search_missing_file">O arquivo baixado não foi encontrado. Confira o arquivo e tente novamente.</string>

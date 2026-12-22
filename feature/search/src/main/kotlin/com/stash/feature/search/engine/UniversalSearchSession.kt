@@ -45,6 +45,19 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 
+// Only initial, read-only catalog requests may retry. Never replay a cursor or an
+// explicit server denial. The session's outer deadline still bounds both attempts.
+internal suspend fun <T : Any> initialMusicSearch(request: suspend () -> T): T {
+    val first = try {
+        withTimeoutOrNull(10_000L) { request() }
+    } catch (_: java.net.SocketTimeoutException) {
+        null
+    }
+    if (first != null) return first
+    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+    return request()
+}
+
 class UniversalSearchSessionFactory @Inject internal constructor(
     http: OkHttpClient,
     private val preferences: SearchSourcePreferences,
@@ -64,10 +77,10 @@ class UniversalSearchSessionFactory @Inject internal constructor(
     ): UniversalSearchSession {
         val session = UniversalSearchSession(
             scope, mapOf(CatalogSource.YOUTUBE_MUSIC to { query ->
-                MusicSearchRows.from(query, 0, music.search(query, MusicTab.ALL, null)).state.orderedResults
+                MusicSearchRows.from(query, 0, initialMusicSearch { music.search(query, MusicTab.ALL, null) }).state.orderedResults
             }),
             SearchSourceSelection.Default, preferences::save, history,
-            onNavigate, onOpenRecent, play = onPlay, webTimeoutMs = 30_000,
+            onNavigate, onOpenRecent, play = onPlay, timeoutMs = 22_000, webTimeoutMs = 30_000,
             filtered = { query, type, cursor ->
                 val filter = when (type) {
                     SearchResultType.TRACK -> MusicTab.SONGS
@@ -75,7 +88,8 @@ class UniversalSearchSessionFactory @Inject internal constructor(
                     SearchResultType.ALBUM -> MusicTab.ALBUMS
                     else -> error("Not a music category")
                 }
-                val page = music.search(query, filter, cursor?.token)
+                val page = if (cursor == null) initialMusicSearch { music.search(query, filter, null) }
+                    else music.search(query, filter, cursor.token)
                 val offset = cursor?.nextRank ?: 0
                 val rows = MusicSearchRows.from(query, 0, page, filter).state.orderedResults.mapIndexed { index, row ->
                     row.copy(providerRank = offset + index, rankingScore = 1.0 / (offset + index + 1))

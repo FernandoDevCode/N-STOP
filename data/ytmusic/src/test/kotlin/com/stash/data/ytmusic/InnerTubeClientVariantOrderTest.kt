@@ -38,6 +38,24 @@ class InnerTubeClientVariantOrderTest {
         }
     }
 
+    @Test fun guestPlaybackDoesNotConsultImportCredentials() = runBlocking {
+        val tokens: TokenManager = mock()
+        val guest = InnerTubeClient(OkHttpClient(), tokens, mock()).also {
+            it.apiBaseOverride = server.url("/youtubei/v1").toString().trimEnd('/')
+        }
+        server.enqueue(MockResponse().setBody("{}"))
+        server.enqueue(MockResponse().setBody(served))
+        guest.warmPoTokens()
+        guest.playerForAudio("vid1") { _, _ -> "https://example.org/audio" }
+        org.mockito.kotlin.verify(tokens, org.mockito.kotlin.never()).getYouTubeCookie()
+        assertThat(server.requestCount).isEqualTo(2)
+        repeat(2) {
+            val request = server.takeRequest()
+            assertThat(request.getHeader("Cookie")).isNull()
+            assertThat(request.getHeader("Authorization")).isNull()
+        }
+    }
+
     @After fun tearDown() { server.shutdown() }
 
     @Test

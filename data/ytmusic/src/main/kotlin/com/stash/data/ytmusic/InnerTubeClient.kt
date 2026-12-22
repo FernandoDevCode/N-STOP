@@ -496,7 +496,7 @@ class InnerTubeClient @Inject constructor(
         poTokens: PoTokenPair?,
         cancellable: Boolean,
     ): RequestOutcome = withContext(Dispatchers.IO) {
-        val cookie = tokenManager.getYouTubeCookie()
+        // The playback client never reads the library import account.
         // Minting is the audio path's business (playerForAudio); metadata callers pass nothing and get nothing.
         val playerToken = if (variant.acceptsPoToken) poTokens?.playerToken else null
         val body = buildJsonObject {
@@ -506,7 +506,7 @@ class InnerTubeClient @Inject constructor(
             put("racyCheckOk", true)
             playerToken?.let { put("serviceIntegrityDimensions", buildJsonObject { put("poToken", it) }) }
         }
-        executeRequestWithStatus("${apiBaseOverride ?: variant.apiBase}/player", body, cookie, variant, cancellable)
+        executeRequestWithStatus("${apiBaseOverride ?: variant.apiBase}/player", body, null, variant, cancellable, guestOnly = true)
     }
 
     /**
@@ -625,7 +625,7 @@ class InnerTubeClient @Inject constructor(
         if (visitorData == null) {
             val variant = InnerTubeVariant.WEB_REMIX
             val body = buildJsonObject { put("context", buildContext(variant)) }
-            executeRequest("${apiBaseOverride ?: variant.apiBase}/visitor_id", body, null, variant)
+            executeRequestWithStatus("${apiBaseOverride ?: variant.apiBase}/visitor_id", body, null, variant, guestOnly = true)
         }
         visitorData?.let { poTokenMinter.preWarm(it) }
     }
@@ -884,8 +884,9 @@ class InnerTubeClient @Inject constructor(
         cookie: String?,
         variant: InnerTubeVariant,
         cancellable: Boolean = false,
+        guestOnly: Boolean = false,
     ): RequestOutcome = withContext(Dispatchers.IO) {
-        val (effectiveCookie, sapiSid, authHeader) = resolveAuth(cookie, variant)
+        val (effectiveCookie, sapiSid, authHeader) = if (guestOnly) Triple(null, null, null) else resolveAuth(cookie, variant)
 
         val separator = if (url.contains('?')) '&' else '?'
         val fullUrl = when {
@@ -921,7 +922,7 @@ class InnerTubeClient @Inject constructor(
         try {
             val call = okHttpClient.newCall(requestBuilder.build())
             val readResponse: (okhttp3.Response) -> RequestOutcome = { resp ->
-                if (resp.code == 401) invalidateAuthCache()
+                if (!guestOnly && resp.code == 401) invalidateAuthCache()
                 if (!resp.isSuccessful) {
                     Log.e(TAG, "executeRequest http=" + resp.code)
                     RequestOutcome(body = null, statusCode = resp.code)

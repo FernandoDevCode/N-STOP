@@ -73,6 +73,9 @@ class MusicPlayer @Inject constructor(
         withContext(Dispatchers.Main.immediate) {
             val player = connection()
             if (request != selection.get()) return@withContext false
+            catalog.open().prepareGuestPlayback()
+            ensureActive()
+            if (request != selection.get()) return@withContext false
             video.value?.pause()
             ensureActive()
             if (request != selection.get()) return@withContext false
@@ -134,6 +137,7 @@ class MusicPlayer @Inject constructor(
         val task = scope.launch(start = CoroutineStart.LAZY) {
             val row = list.current
             try {
+                var selectedId: String? = null
                 val success = withTimeout(45_000) {
                     val web = catalog.videoRoute(row)
                     if (web) {
@@ -144,6 +148,7 @@ class MusicPlayer @Inject constructor(
                         val request = selection.incrementAndGet()
                         val song = withContext(Dispatchers.IO) { catalog.library(listOf(row)).single() }
                         song != null && !song.isUnavailable && select(request) {
+                            selectedId = song.id
                             it.playQueue(listOf(song), finite = true, shuffleModeEnabled = false, songsOnly = true)
                         }
                     }
@@ -166,6 +171,12 @@ class MusicPlayer @Inject constructor(
                         }
                     }
                     if (playing == null) {
+                        val player = native.value
+                        if (engine == null && video.value == null && player != null &&
+                            selectedId != null && player.currentSong.value?.id == selectedId &&
+                            !player.isPlaying.value) {
+                            player.stop()
+                        }
                         messages.emit("A reprodução de “" + row.title + "” demorou demais. Tente novamente.")
                         return@launch
                     }

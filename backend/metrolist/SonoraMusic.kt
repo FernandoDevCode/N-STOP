@@ -18,6 +18,7 @@ import com.metrolist.shared.model.YTItem
 import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.model.isVideoSong
 import com.metrolist.shared.state.GlobalYouTube
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.get
@@ -63,13 +64,23 @@ class SonoraMusic private constructor(
                     contentLanguage = settings.contentLanguage,
                     systemLocale = AppLocale.systemLocale(app),
                 )
-                AuthManager().restoreSession()
+                // Native restore applies persisted settings before optional network I/O.
+                // A slow visitor endpoint must not consume the entire search deadline.
+                withTimeoutOrNull(3_000L) { AuthManager().restoreSession() }
                 check(GlobalYouTube.innerTube.cookie.isNullOrBlank()) { "Expected guest music session" }
                 val connection = app.get<PlayerConnection>()
                 connection.ensureConnected()
                 SonoraMusic(GlobalYouTube.repository, connection).also { opened = it }
             }
         }
+    }
+
+    private val playbackInit = Mutex()
+    suspend fun prepareGuestPlayback() = playbackInit.withLock {
+        if (Settings.shared.visitorData.isBlank() && !player.isPlaying.value) {
+            withTimeoutOrNull(5_000L) { AuthManager().restoreSession() }
+        }
+        check(GlobalYouTube.innerTube.cookie.isNullOrBlank()) { "Expected guest music session" }
     }
 
     // A native cursor also holds the original guest session. The UI only carries
