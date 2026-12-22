@@ -1,6 +1,8 @@
 package com.stash.core.media
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.metrolist.android.App
 import com.metrolist.shared.model.*
 import com.metrolist.shared.playlistimport.PlaylistImportManager.CsvTrack
@@ -12,7 +14,19 @@ import javax.inject.Singleton
 import java.io.File
 
 @Singleton
-class NativeCatalog @Inject constructor(@ApplicationContext private val context: Context) {
+class NativeCatalog @Inject constructor(@ApplicationContext private val context: Context,
+    private val dao: com.stash.core.data.db.dao.TrackDao) {
+    private val origins by lazy { context.getSharedPreferences("search_playback_origins", Context.MODE_PRIVATE) }
+    fun remember(id: String, video: Boolean) {
+        if (id.isNotBlank()) origins.edit().putString(id, if (video) "video" else "music").apply()
+    }
+    suspend fun videoRoute(track: Track): Boolean = withContext(Dispatchers.IO) {
+        val id = track.youtubeId ?: return@withContext false
+        if (track.filePath?.let { it.startsWith("content://") || File(it).isFile } == true) return@withContext false
+        val route = origins.getString(id, null)
+        val kind = if (route == null && track.id > 0) dao.getById(track.id)?.takeIf { it.youtubeId == id }?.musicVideoType else null
+        useVideoChip(track, route, kind)
+    }
     private val app get() = context.applicationContext as App
     private val items = android.util.LruCache<String, SongItem>(512)
     suspend fun open() = SonoraMusic.open(app)

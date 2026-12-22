@@ -357,6 +357,7 @@ class PlayerRepositoryImpl @Inject constructor(
         }
     }
 
+    internal val ended = MutableStateFlow(false)
     private val _playerState = MutableStateFlow(PlayerState())
 
     /**
@@ -2652,6 +2653,7 @@ class PlayerRepositoryImpl @Inject constructor(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            ended.value = playbackState == Player.STATE_ENDED
             controllerDeferred?.let { updateState(it) }
         }
 

@@ -574,9 +574,12 @@ class LibraryViewModel @Inject constructor(
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    private var likedSelection: kotlinx.coroutines.Job? = null
+
     /** Play the liked list starting at [track] (offline-aware, like the detail screen). */
     fun playLiked(track: Track) {
-        viewModelScope.launch {
+        likedSelection?.cancel()
+        likedSelection = viewModelScope.launch {
             val all = likedTracks.value
             val playable = playbackPolicy.eligible(all)
             val index = playable.indexOfFirst { it.id == track.id }
@@ -602,7 +605,8 @@ class LibraryViewModel @Inject constructor(
      * [AlbumDetailViewModel.shuffleAll].
      */
     fun shuffleLiked() {
-        viewModelScope.launch {
+        likedSelection?.cancel()
+        likedSelection = viewModelScope.launch {
             val all = likedTracks.value
             val playable = playbackPolicy.eligible(all)
             if (playable.isEmpty()) return@launch

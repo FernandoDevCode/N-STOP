@@ -30,13 +30,25 @@ class MusicPlayer @Inject constructor(
     private val station = MutableStateFlow<String?>(null)
     private val selection = java.util.concurrent.atomic.AtomicLong()
 
+    private val liked = MutableStateFlow<LikedQueue?>(null)
+    private var pending: Job? = null
+    private var monitor: Job? = null
+    private fun resetQueue() {
+        pending?.cancel()
+        monitor?.cancel()
+        liked.value = null
+    }
+
     override val radioSeedLabel = station.asStateFlow()
     override val userMessages = merge(messages, video.flatMapLatest { it?.userMessages ?: emptyFlow() })
         .shareIn(scope, SharingStarted.Eagerly)
     override val streamingHaltedEvents = video.flatMapLatest { it?.streamingHaltedEvents ?: emptyFlow() }
         .shareIn(scope, SharingStarted.Eagerly)
-    override val playerState = video.flatMapLatest { web ->
+    private val actual = video.flatMapLatest { web ->
         web?.playerState ?: native.filterNotNull().flatMapLatest { it.sonoraState().map { row -> row.state } }
+    }.stateIn(scope, SharingStarted.Eagerly, PlayerState())
+    override val playerState = combine(actual, liked) { state, list ->
+        list?.project(state) ?: state
     }.stateIn(scope, SharingStarted.Eagerly, PlayerState())
     override val currentPosition = video.flatMapLatest { web ->
         web?.currentPosition ?: native.filterNotNull().flatMapLatest { it.currentPosition }
@@ -71,6 +83,7 @@ class MusicPlayer @Inject constructor(
         }
 
     private suspend fun start(track: Track): StreamRoutingResult {
+        resetQueue()
         val request = selection.incrementAndGet()
         val song = catalog.library(listOf(track)).single()
             ?: return StreamRoutingResult.Failure(PlaybackFailure.NO_MATCH)
@@ -87,7 +100,13 @@ class MusicPlayer @Inject constructor(
     override suspend fun playTrack(track: Track) = start(track)
     override suspend fun playFromStream(item: TrackItem) = start(item.track())
     override suspend fun playExactSearchResult(item: TrackItem): StreamRoutingResult {
+        if (item.spotifyId == null) catalog.remember(item.videoId, !item.musicSearchSelection)
         if (item.musicSearchSelection || item.spotifyId != null) return start(item.track())
+        resetQueue()
+        return playVideo(item)
+    }
+
+    private suspend fun playVideo(item: TrackItem): StreamRoutingResult {
         return withContext(Dispatchers.Main.immediate) {
             val request = selection.incrementAndGet()
             val web = videoProvider.get()
@@ -109,6 +128,68 @@ class MusicPlayer @Inject constructor(
         }
     }
 
+    private suspend fun playLiked(list: LikedQueue): Unit = withContext(Dispatchers.Main.immediate) {
+        pending?.cancel()
+        monitor?.cancel()
+        val task = scope.launch(start = CoroutineStart.LAZY) {
+            val row = list.current
+            try {
+                val web = catalog.videoRoute(row)
+                val success = withTimeout(45_000) {
+                    if (web) {
+                        playVideo(TrackItem(requireNotNull(row.youtubeId), row.title, row.artist,
+                            row.durationMs / 1000.0, row.albumArtUrl, album = row.album,
+                            explicit = row.explicit)) is StreamRoutingResult.Item
+                    } else {
+                        val request = selection.incrementAndGet()
+                        val song = withContext(Dispatchers.IO) { catalog.library(listOf(row)).single() }
+                        song != null && !song.isUnavailable && select(request) {
+                            it.playQueue(listOf(song), finite = true, shuffleModeEnabled = false, songsOnly = true)
+                        }
+                    }
+                }
+                ensureActive()
+                if (!success) {
+                    messages.emit("Não foi possível reproduzir “" + row.title + "”.")
+                    return@launch
+                }
+                liked.value = list
+                val engine = video.value as? PlayerRepositoryImpl
+                val ended = engine?.ended ?: requireNotNull(native.value).playbackState.map {
+                    it == PlayerConnection.PlaybackState.ENDED
+                }
+                monitor = scope.launch {
+                    val playing = withTimeoutOrNull(45_000) {
+                        actual.first { state ->
+                            state.isPlaying && (row.youtubeId.isNullOrBlank() ||
+                                state.currentTrack?.youtubeId == row.youtubeId || !row.filePath.isNullOrBlank())
+                        }
+                    }
+                    if (playing == null) {
+                        messages.emit("A reprodução de “" + row.title + "” demorou demais. Tente novamente.")
+                        return@launch
+                    }
+                    ended.first { !it }
+                    ended.first { it }
+                    val next = liked.value?.step(1, actual.value.repeatMode == RepeatMode.ALL)
+                    if (next != null) scope.launch { playLiked(next) }
+                }
+            } catch (_: TimeoutCancellationException) {
+                messages.tryEmit("Tempo esgotado ao abrir “" + row.title + "”.")
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                messages.tryEmit("Não foi possível abrir “" + row.title + "”. Tente novamente.")
+            }
+        }
+        pending = task
+        task.start()
+        try { task.join() } finally {
+            if (!currentCoroutineContext().isActive) task.cancel()
+            if (pending === task) pending = null
+        }
+    }
+
     private suspend fun control(web: suspend PlayerRepository.() -> Unit, music: PlayerConnection.() -> Unit) {
         withContext(Dispatchers.Main.immediate) {
             val active = video.value
@@ -118,15 +199,38 @@ class MusicPlayer @Inject constructor(
     override suspend fun play(): Unit = control({ play() }, { play() })
     override suspend fun pause(): Unit = control({ pause() }, { setPlayingFromRemote(false) })
     override suspend fun seekTo(positionMs: Long): Unit = control({ seekTo(positionMs) }, { seekTo(positionMs) })
-    override suspend fun skipNext(): Unit = control({ skipNext() }, { skipToNext() })
-    override suspend fun skipPrevious(): Unit = control({ skipPrevious() }, { skipToPrevious() })
-    override suspend fun toggleShuffle(): Unit = control({ toggleShuffle() }, { toggleShuffle() })
+    override suspend fun skipNext() {
+        val list = liked.value ?: return control({ skipNext() }, { skipToNext() })
+        list.step(1, actual.value.repeatMode == RepeatMode.ALL)?.let { playLiked(it) }
+    }
+    override suspend fun skipPrevious() {
+        val list = liked.value ?: return control({ skipPrevious() }, { skipToPrevious() })
+        list.step(-1, actual.value.repeatMode == RepeatMode.ALL)?.let { playLiked(it) } ?: seekTo(0)
+    }
+    override suspend fun toggleShuffle() {
+        if (liked.value != null) liked.update { it?.shuffle() }
+        else control({ toggleShuffle() }, { toggleShuffle() })
+    }
     override suspend fun cycleRepeatMode(): Unit = control({ cycleRepeatMode() }, { cycleRepeatMode() })
-    override suspend fun skipToQueueIndex(index: Int): Unit = control({ skipToQueueIndex(index) }, { skipToQueueItem(index) })
-    override suspend fun moveInQueue(from: Int, to: Int): Unit = control({ moveInQueue(from, to) }, { moveQueueItem(from, to) })
-    override suspend fun removeFromQueue(index: Int): Unit = control({ removeFromQueue(index) }, {
-        queueState.value.entries.getOrNull(index)?.let { removeQueueEntry(it.key) }
-    })
+    override suspend fun skipToQueueIndex(index: Int) {
+        val list = liked.value ?: return control({ skipToQueueIndex(index) }, { skipToQueueItem(index) })
+        if (index in list.tracks.indices) playLiked(list.copy(index = index))
+    }
+    override suspend fun moveInQueue(from: Int, to: Int) {
+        if (liked.value != null) liked.update { it?.move(from, to) }
+        else control({ moveInQueue(from, to) }, { moveQueueItem(from, to) })
+    }
+    override suspend fun removeFromQueue(index: Int) {
+        val list = liked.value ?: return control({ removeFromQueue(index) }, {
+            queueState.value.entries.getOrNull(index)?.let { removeQueueEntry(it.key) }
+        })
+        if (index !in list.tracks.indices) return
+        val rows = list.tracks.toMutableList().apply { removeAt(index) }
+        if (rows.isEmpty()) { resetQueue(); pause(); return }
+        val updated = list.copy(tracks = rows, original = null,
+            index = (list.index - if (index < list.index) 1 else 0).coerceAtMost(rows.lastIndex))
+        if (index == list.index) playLiked(updated) else liked.value = updated
+    }
     override fun setVolume(volume: Float) { scope.launch { control({ setVolume(volume) }, { setVolume(volume) }) } }
     override fun setPlaybackSpeed(speed: Float) { scope.launch { control({ setPlaybackSpeed(speed) }, { setPlaybackSpeed(speed) }) } }
     override fun resumeLastQueue() { scope.launch { loadRestoredQueue() } }
@@ -136,6 +240,7 @@ class MusicPlayer @Inject constructor(
 
     private suspend fun queue(tracks: List<Track>, index: Int, shuffle: Boolean): Boolean {
         if (index !in tracks.indices) return false
+        resetQueue()
         val request = selection.incrementAndGet()
         val items = catalog.library(tracks)
         if (items[index] == null) return false
@@ -144,14 +249,23 @@ class MusicPlayer @Inject constructor(
             shuffleModeEnabled = shuffle, songsOnly = true) }
     }
     override suspend fun setQueue(tracks: List<Track>, startIndex: Int, source: PlaybackSource) {
-        queue(tracks, startIndex, false)
+        if (source is PlaybackSource.Liked && startIndex in tracks.indices) {
+            playLiked(LikedQueue(tracks, startIndex, source))
+        } else queue(tracks, startIndex, false)
     }
     override suspend fun shuffleLibrary() = queue(library.getAllDownloadedTracks().shuffled(), 0, true)
     override suspend fun addNext(track: Track) = append(listOf(track), true)
     override suspend fun addToQueue(track: Track) = append(listOf(track), false)
     override suspend fun addToQueue(tracks: List<Track>) = append(tracks, false)
     private suspend fun append(tracks: List<Track>, next: Boolean): Boolean {
-        if (video.value != null || tracks.isEmpty()) return false
+        if (tracks.isEmpty()) return false
+        liked.value?.let { list ->
+            val rows = list.tracks.toMutableList()
+            rows.addAll(if (next) list.index + 1 else rows.size, tracks)
+            liked.value = list.copy(tracks = rows, original = null)
+            return true
+        }
+        if (video.value != null) return false
         val songs = catalog.library(tracks).filterNotNull()
         if (songs.isEmpty()) return false
         return withContext(Dispatchers.Main.immediate) {
@@ -164,6 +278,7 @@ class MusicPlayer @Inject constructor(
 
     override suspend fun startRadio(seed: RadioSeed, keepCurrent: Boolean): RadioStartResult {
         val request = selection.incrementAndGet()
+        resetQueue()
         val song = when (seed) {
             is RadioSeed.Song -> catalog.library(listOf(Track(title = seed.title, artist = seed.artist,
                 youtubeId = seed.ytVideoId))).single()

@@ -37,9 +37,9 @@ jobs:
           if-no-files-found: error
       - id: ready
         run: echo built=yes >> "$GITHUB_OUTPUT"
-      - name: Run search screen contract tests
+      - name: Test liked queue and search
         run: |
-          env -u CI bash gradlew -PmetrolistDir="$RUNNER_TEMP/native" :feature:search:testDebugUnitTest --tests '*SearchViewModelTest' \
+          env -u CI bash gradlew -PmetrolistDir="$RUNNER_TEMP/native" :feature:search:testDebugUnitTest --tests '*SearchViewModelTest' :core:media:testDebugUnitTest --tests '*LikedQueueTest' \
             --no-daemon --max-workers=2 --no-scan --console=plain -Dorg.gradle.parallel=false \
             -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1250m -Dfile.encoding=UTF-8'
   visual:
