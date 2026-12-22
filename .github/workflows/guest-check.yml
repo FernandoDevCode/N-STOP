@@ -1,0 +1,18 @@
+name: Guest check
+on:
+  push:
+    branches: [fix/guest-search-252]
+permissions:
+  contents: read
+jobs:
+  paths:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: true
+      - run: |
+          git grep -lE 'AUTH_REQUIRED|StreamAccessReason.AUTHENTICATION|LOGIN_REQUIRED|demorou para responder' -- '*.kt' '*.xml' | head -90
+          cd vendor/Metrolist
+          git ls-files | grep -E '/(AuthManager|YouTubeRepository|PlayerConnection|GlobalYouTube|App)\.kt$'
