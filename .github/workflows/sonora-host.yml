@@ -39,7 +39,7 @@ jobs:
         run: echo built=yes >> "$GITHUB_OUTPUT"
       - name: Test liked queue and search
         run: |
-          env -u CI bash gradlew -PmetrolistDir="$RUNNER_TEMP/native" :feature:search:testDebugUnitTest --tests '*SearchViewModelTest' :core:media:testDebugUnitTest --tests '*LikedQueueTest' \
+          env -u CI bash gradlew -PmetrolistDir="$RUNNER_TEMP/native" :feature:search:testDebugUnitTest --tests '*SearchViewModelTest' :core:media:testDebugUnitTest --tests '*LikedQueueTest' --tests '*PlayerRepositorySearchPlayIdentityTest.the video controller*' \
             --no-daemon --max-workers=2 --no-scan --console=plain -Dorg.gradle.parallel=false \
             -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1250m -Dfile.encoding=UTF-8'
   visual:
