@@ -1,0 +1,72 @@
+name: Sonora guest playback through the interface
+on:
+  push:
+    branches: [audit/sonora-guest-8abe6d2]
+    paths: ['.github/workflows/sonora-guest-ui.yml', 'tools/sonora_guest_ui.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  guest-ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: internal-sonora-debug
+          path: candidate
+          run-id: 50932411667
+          github-token: ${{ github.token }}
+      - name: Start clean Android 15 device
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          ls -l /dev/kvm
+          if test -e /dev/kvm && ! test -w /dev/kvm; then sudo chown "$(id -un)" /dev/kvm; fi
+          image="system-images;android-35;google_apis;x86_64"
+          echo "$image"
+          sdkmanager "platform-tools" "emulator" "$image" > sdk.log || (tail -c 700 sdk.log && exit 1)
+          echo no | avdmanager create avd -n sonora -k "$image" --device pixel
+          df -h .
+          avdmanager list avd
+          dir=$(avdmanager list avd | awk '/Path:/{print $2;exit}')
+          test -n "$dir"
+          export ANDROID_AVD_HOME=$(dirname "$dir")
+          ls -lh "$ANDROID_AVD_HOME"
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+          sed -i -e '/^disk.dataPartition.size/d' -e '/^hw.ramSize/d' "$dir/config.ini"
+          echo disk.dataPartition.size=2560M >> "$dir/config.ini"
+          sed -i '/^hw.lcd/d' "$dir/config.ini"
+          echo hw.lcd.width=720 >> "$dir/config.ini"
+          echo hw.lcd.height=1280 >> "$dir/config.ini"
+          echo hw.lcd.density=300 >> "$dir/config.ini"
+          echo hw.ramSize=4096 >> "$dir/config.ini"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          "$ANDROID_HOME/emulator/emulator" -avd sonora -memory "4096" -no-window -noaudio -no-boot-anim -no-snapshot -gpu software -feature -Vulkan -no-metrics -cores 2 -camera-back none -camera-front none -partition-size 2560 > emulator.log 2>&1 &
+          pid=$!
+          sleep 12
+          kill -0 "$pid" || (tail -80 emulator.log && exit 1)
+          adb devices
+          timeout 240 adb wait-for-device || (tail -60 emulator.log && exit 1)
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
+          sleep 15
+          adb shell wm size 720x1280
+          adb shell wm density 300
+          adb shell input keyevent 82
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+      - name: Search and play from Sonora on a clean installation
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 tools/sonora_guest_ui.py
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: guest-ui-check
+          path: screen-check/*.png
+          retention-days: 2
