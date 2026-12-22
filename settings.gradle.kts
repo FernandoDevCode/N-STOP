@@ -56,7 +56,12 @@ include(":feature:community")
 
 include(":core:art")
 
-val embeddedMusic = providers.gradleProperty("metrolistDir").orNull ?: "build/embeddedMusic-1b07c03f9"
+val musicInputs = listOf("backend/host/stage.py", "backend/host/LibraryAccess.kt",
+    "backend/metrolist/prepare.py", "backend/metrolist/SonoraMusic.kt")
+val musicDigest = java.security.MessageDigest.getInstance("SHA-256")
+musicInputs.forEach { musicDigest.update(file(it).readBytes()) }
+val embeddedVersion = musicDigest.digest().take(8).joinToString("") { "%02x".format(it) }
+val embeddedMusic = providers.gradleProperty("metrolistDir").orNull ?: "build/embeddedMusic-$embeddedVersion"
 if (!file("$embeddedMusic/androidApp/build.gradle.kts").isFile) {
     providers.exec {
         commandLine("python3", "backend/host/stage.py", file(embeddedMusic).absolutePath)

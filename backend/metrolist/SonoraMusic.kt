@@ -11,6 +11,7 @@ import com.metrolist.android.playback.PlayerConnection
 import com.metrolist.shared.api.YouTubeRepository
 import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.ArtistItem
+import com.metrolist.shared.model.SearchContinuation
 import com.metrolist.shared.model.SearchFilter
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.YTItem
@@ -71,14 +72,26 @@ class SonoraMusic private constructor(
         }
     }
 
+    // A native cursor also holds the original guest session. The UI only carries
+    // the catalog token. Never reconstruct a cursor or share one across tabs.
+    private data class PageKey(val query: String, val tab: MusicTab, val token: String)
+    private val pages = android.util.LruCache<PageKey, SearchContinuation>(128)
+
     suspend fun search(query: String, tab: MusicTab, continuation: String? = null): MusicPage {
         val filter = tab.filter
         if (filter == null) {
             require(continuation == null)
             return MusicPage(catalog.search(query).filter { it.isMusicResult() }, null)
         }
-        val page = catalog.searchFiltered(query, filter, continuation, allowOfflineFallback = false)
-        return MusicPage(page.items.filter { it.isMusicResult() }, page.continuation)
+        val cursor = continuation?.let {
+            checkNotNull(pages.get(PageKey(query, tab, it))) { "Expired search page" }
+        }
+        val page = catalog.searchFiltered(query, filter, cursor, allowOfflineFallback = false)
+        val next = page.continuation?.also {
+            check(!it.authenticated) { "Unexpected account-bound continuation" }
+            pages.put(PageKey(query, tab, it.token), it)
+        }
+        return MusicPage(page.items.filter { it.isMusicResult() }, next?.token)
     }
 
     suspend fun results(query: String, generation: Long, tab: MusicTab) =
