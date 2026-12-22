@@ -44,22 +44,35 @@ adb('shell','am','start','-W','-n',package+'/com.metrolist.android.MainActivity'
 time.sleep(7)
 for i in range(9):
     nodes=inspect('welcome'+str(i))
-    opt=next((n for label in ['skip','skip setup','continue without an account','not now','next','get started','continue','done','finish','start'] for t,n in nodes if t.lower()==label),None)
+    opt=next((n for label in ['begin setup','no','skip','skip setup','continue without an account','not now','next','get started','continue','done','finish','start'] for t,n in nodes if t.lower()==label),None)
     if opt is None: break
     tap(opt)
 link('https://music.youtube.com/search?q=Monkeys%20Spinning%20Monkeys')
 time.sleep(8)
 nodes=inspect('search')
+if not any('monkeys spinning' in t.lower() for t,n in nodes):
+    options=[n for t,n in nodes if 'search' in t.lower()]
+    if options:
+        tap(options[0])
+        time.sleep(2)
+        adb('shell','input','text','Monkeys%sSpinning%sMonkeys')
+        adb('shell','input','keyevent','KEYCODE_ENTER')
+        time.sleep(9)
+        nodes=inspect('submitted')
 tabs=[n for t,n in nodes if t.lower()=='songs']
 if tabs:
     tap(tabs[0])
     time.sleep(6)
     nodes=inspect('songs')
 rows=[n for t,n in nodes if 'monkeys spinning' in t.lower() and n.get('class')!='android.widget.EditText' and int(re.findall(r'\d+',n.get('bounds'))[1])>205]
+assert not any('Step ' in t for t,n in nodes)
 if rows: tap(rows[0])
 else: link('https://music.youtube.com/watch?v=npdgUY5VkGk')
-for i in range(4):
+for i in range(5):
     time.sleep(9)
     inspect('play'+str(i))
     dump=adb('shell','dumpsys','media_session').decode(errors='ignore')
     print('states',set(re.findall(r'state=PlaybackState \{state=([^,]+), position=([0-9-]+)',dump)))
+
+if not rows:
+    print("No matched search item, used watch link")
